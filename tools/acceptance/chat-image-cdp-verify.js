@@ -180,20 +180,24 @@ async function main() {
     check('页面显示真实生图模型', modelText.includes('mock-image'), modelText)
 
     // 2026-11-16 重构：比例/张数搬进输入框上方，成为可直接改的控制条
+    // 2026-11-17 按设计稿：整块输入卡底排 = 模式 / 模型 / 比例 / 张数 / 发送
     const control = await ui.eval(`
       const bar = document.querySelector('[data-test="chat-image-composer-meta"]')
       const ratio = bar && bar.querySelector('[data-test="chat-image-ratio"]')
       const count = bar && bar.querySelector('[data-test="chat-image-count"]')
-      const model = bar && bar.querySelector('[data-test="chat-image-composer-model"]')
+      const model = bar && bar.querySelector('[data-test="chat-image-model"]')
+      const composer = document.querySelector('.ci-composer')
       return {
         inBar: Boolean(ratio && count),
+        modelInBar: Boolean(model),
+        insideComposer: Boolean(composer && composer.contains(bar)),
         ratio: ratio ? ratio.value : '',
         count: count ? count.value : '',
         model: model ? (model.textContent || '').trim() : ''
       }
     `)
-    check('比例/张数在输入框上方，模型与顶栏一致',
-      control.inBar && control.ratio === '1:1' && control.count === '1' && control.model.includes('mock-image'),
+    check('比例/张数/模型同处输入卡底排',
+      control.inBar && control.modelInBar && control.insideComposer && control.ratio === '1:1' && control.count === '1' && control.model.includes('mock-image'),
       JSON.stringify(control))
 
     await setText(ui, '[data-test="chat-image-input"]', '白色背景的帆布托特包商品主图，柔和阴影')

@@ -311,6 +311,16 @@ describe('对话生图：独立模块接线', () => {
     expect(afterComposer).toContain('data-test="chat-image-count"')
   })
 
+  it('按设计稿：模型也搬进输入卡底排，顶栏不再重复', () => {
+    const [beforeComposer, afterComposer] = page.split('data-test="chat-image-composer-meta"')
+    expect(beforeComposer).not.toContain('data-test="chat-image-model"')
+    expect(afterComposer).toContain('data-test="chat-image-model"')
+    // 设计稿的圆形发送键与底部免责声明
+    expect(page).toContain('ci-send-round')
+    expect(page).toContain('内容由 AI 生成，请注意甄别')
+    expect(page).toContain('上传或粘贴参考图、输入文字或主体')
+  })
+
   it('滚动只在"还在看最新"时跟随，发自己的消息才强制到底', () => {
     expect(page).toContain('NEAR_BOTTOM_PX')
     expect(page).toContain('function nearBottom()')

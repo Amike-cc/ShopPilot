@@ -7,7 +7,6 @@
         <span class="ci-brand-sub">对话生图</span>
       </div>
       <div class="ci-head-actions">
-        <span class="ci-model" :class="{ off: !configured }" data-test="chat-image-model">模型：{{ model || '未配置' }}</span>
         <button type="button" class="ci-ghost" data-test="chat-image-new" :disabled="busy || !messages.length" @click="resetChat">新对话</button>
         <AiToolSettings title="对话生图 · 模型设置" :sections="['image']" @closed="reloadConfig" />
       </div>
@@ -106,45 +105,58 @@
         <div v-if="configError" class="ci-config-error" role="alert">{{ configError }}</div>
         <div v-if="attachError" class="ci-config-error" role="alert">{{ attachError }}</div>
         <div v-if="notice" :class="['ci-notice', { error: noticeIsError }]" role="status">{{ notice }}</div>
-        <div class="ci-composer-meta ci-controls" data-test="chat-image-composer-meta">
-          <span class="ci-control-model" data-test="chat-image-composer-model" :title="model || '未配置'"><i>模型</i>{{ model || '未配置' }}</span>
-          <label class="ci-control"><i>比例</i>
-            <select v-model="ratio" data-test="chat-image-ratio" :disabled="busy">
-              <option v-for="item in CHAT_IMAGE_RATIO_OPTIONS" :key="item.key" :value="item.key">{{ item.label }}</option>
-            </select>
-          </label>
-          <label class="ci-control"><i>张数</i>
-            <select v-model.number="imageCount" data-test="chat-image-count" :disabled="busy">
-              <option v-for="count in CHAT_IMAGE_COUNT_OPTIONS" :key="count" :value="count">{{ count }} 张</option>
-            </select>
-          </label>
-        </div>
+        <!-- 输入卡（2026-11-17 按设计稿重排）：+ 上传 / 多行输入 / 底部一排参数与发送 -->
         <div class="ci-composer">
-          <button type="button" class="ci-attach" title="上传参考图（下一轮生效）" aria-label="上传参考图" :disabled="busy" @click="materialInput?.click()">
-            <AppIcon name="upload" :size="16" />
-          </button>
-          <input ref="materialInput" class="visually-hidden" type="file" accept="image/png,image/jpeg" data-test="chat-image-material-input" @change="onMaterialFiles" />
-          <textarea
-            ref="composerInput"
-            v-model="draft"
-            rows="2"
-            maxlength="1000"
-            data-test="chat-image-input"
-            placeholder="描述你想要的图片；回车发送，Shift+回车换行；直接粘贴截图会作为下一轮参考图"
-            @paste="onPaste"
-            @keydown.enter.exact.prevent="sendMessage"
-          ></textarea>
-          <button v-if="busy" type="button" class="ci-send ci-send-cancel" data-test="chat-image-cancel" :disabled="!cancelable" @click="cancel">
-            <AppIcon name="close" :size="14" />{{ cancelable ? '取消' : '收尾中…' }}
-          </button>
-          <button v-else type="button" class="ci-send" data-test="chat-image-send" :disabled="!draft.trim() || !configured" @click="sendMessage">
-            <AppIcon name="arrow-right" :size="15" />发送
-          </button>
+          <div class="ci-composer-main">
+            <button type="button" class="ci-attach" title="上传参考图（也可直接粘贴截图）" aria-label="上传参考图" :disabled="busy" @click="materialInput?.click()">
+              <AppIcon name="plus" :size="18" />
+            </button>
+            <input ref="materialInput" class="visually-hidden" type="file" accept="image/png,image/jpeg" data-test="chat-image-material-input" @change="onMaterialFiles" />
+            <textarea
+              ref="composerInput"
+              v-model="draft"
+              rows="2"
+              maxlength="1000"
+              data-test="chat-image-input"
+              placeholder="上传或粘贴参考图、输入文字或主体，描述你想生成的图片。"
+              @paste="onPaste"
+              @keydown.enter.exact.prevent="sendMessage"
+            ></textarea>
+          </div>
+
+          <div class="ci-composer-bar" data-test="chat-image-composer-meta">
+            <!-- 只有一种生成模式：这里是标签，不是假下拉（点开什么都没有比不给箭头更糟） -->
+            <span class="ci-mode" title="当前只有图片生成模式"><AppIcon name="image" :size="13" />图片生成</span>
+            <span
+              class="ci-chip"
+              :class="{ off: !configured }"
+              data-test="chat-image-model"
+              :title="configured ? `生图模型：${model}` : '生图模型未配置，点右上角「模型设置」补齐'"
+            ><AppIcon name="sparkles" :size="13" />{{ model || '未配置模型' }}</span>
+            <label class="ci-pick" title="生成比例">
+              <AppIcon name="grid" :size="13" />
+              <select v-model="ratio" data-test="chat-image-ratio" :disabled="busy">
+                <option v-for="item in CHAT_IMAGE_RATIO_OPTIONS" :key="item.key" :value="item.key">{{ item.label }}</option>
+              </select>
+              <AppIcon name="chevron-down" :size="11" />
+            </label>
+            <label class="ci-pick" title="本轮生成张数">
+              <AppIcon name="copy" :size="13" />
+              <select v-model.number="imageCount" data-test="chat-image-count" :disabled="busy">
+                <option v-for="count in CHAT_IMAGE_COUNT_OPTIONS" :key="count" :value="count">{{ count }} 张</option>
+              </select>
+              <AppIcon name="chevron-down" :size="11" />
+            </label>
+            <span class="ci-bar-spacer"></span>
+            <button v-if="busy" type="button" class="ci-send-round cancel" data-test="chat-image-cancel" :disabled="!cancelable" :title="cancelable ? '取消本次生成' : '正在收尾'" @click="cancel">
+              <AppIcon name="close" :size="15" />
+            </button>
+            <button v-else type="button" class="ci-send-round" data-test="chat-image-send" :disabled="!draft.trim() || !configured" title="发送（回车）" aria-label="发送" @click="sendMessage">
+              <AppIcon name="arrow-up" :size="16" />
+            </button>
+          </div>
         </div>
-        <p class="ci-hint">
-          「基于这张改」会把该图作为下一轮参考图；粘贴截图等同上传参考图。
-          {{ configured ? '结果来自真实生图接口，保存时选择本地路径。' : '生图接口未配置，请点右上角「模型设置」。' }}
-        </p>
+        <p class="ci-disclaimer">内容由 AI 生成，请注意甄别</p>
       </div>
     </div>
 
@@ -351,15 +363,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
 .ci-brand-mark img{width:22px;height:22px;object-fit:contain}
 .ci-brand-sub{padding-left:8px;border-left:1px solid var(--ui-border);color:var(--ui-text-muted);font-size:11px;font-weight:500;white-space:nowrap}
 .ci-head-actions{display:flex;align-items:center;gap:9px;min-width:0;flex-wrap:wrap;justify-content:flex-end}
-.ci-model{max-width:185px;overflow:hidden;padding:3px 8px;border:1px solid var(--ui-border);border-radius:999px;color:var(--success-text);background:var(--success-soft);font-size:10.5px;text-overflow:ellipsis;white-space:nowrap}
-.ci-model.off{color:var(--warning-text);background:var(--warning-soft);border-color:rgba(247,144,9,.28)}
-.ci-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 2px 6px;color:var(--ui-text-muted);font-size:10px;line-height:1.5}
-.ci-control{display:inline-flex;align-items:center;gap:5px;color:var(--ui-text-muted);font-size:10px;white-space:nowrap}
-.ci-control i,.ci-control-model i{font-style:normal;opacity:.65}
-.ci-control select{height:26px;padding:0 4px;border:1px solid var(--ui-border);border-radius:6px;background:#fff;color:var(--ui-text-soft);font:inherit;font-size:10.5px}
-.ci-control select:disabled{opacity:.55;cursor:not-allowed}
-.ci-control-model{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:240px}
-.ci-control-model{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ci-ghost{min-height:30px;padding:0 10px;border:1px solid var(--ui-border);border-radius:7px;background:#fff;color:var(--ui-text-soft);font-size:10.5px;cursor:pointer}
 .ci-ghost:hover:not(:disabled){border-color:var(--brand-border);color:var(--brand-text)}
 .ci-ghost:disabled{opacity:.5;cursor:not-allowed}
@@ -387,7 +390,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
 .ci-msg-params>span:first-child{padding-left:0}
 .ci-msg-model{max-width:220px;overflow:hidden;text-overflow:ellipsis}
 /* 输入框上方常驻控制条：模型只读，比例/张数直接改 */
-.ci-composer-meta{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 2px 6px;color:var(--ui-text-muted);font-size:10px;line-height:1.5}
 .ci-ref-inline img{width:34px;height:34px;border-radius:6px;object-fit:cover}
 .ci-result-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .ci-result-grid.single{grid-template-columns:minmax(0,1fr)}
@@ -411,7 +413,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
 .ci-canceled p{margin:5px 0 0;font-size:11.5px;line-height:1.55}
 .ci-canceled .ci-retry{color:var(--ui-text-soft);border-color:var(--ui-border)}
 .ci-canceled .ci-retry:hover:not(:disabled){border-color:var(--brand-border);color:var(--brand-text)}
-.ci-send-cancel{border-color:rgba(217,45,32,.35);background:#fff;color:var(--danger-text)}
 /* 结果图放大：遮罩层单独放在 body 上（Teleport），不受气泡 overflow 裁剪 */
 .ci-lightbox{position:fixed;inset:0;z-index:var(--z-overlay);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:32px;background:rgba(8,12,22,.84);backdrop-filter:blur(4px)}
 .ci-lightbox img{max-width:min(92vw,1200px);max-height:calc(100vh - 120px);object-fit:contain;border-radius:10px;box-shadow:0 24px 80px rgba(0,0,0,.5);cursor:zoom-out}
@@ -429,15 +430,29 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
 .ci-config-error{border:1px solid rgba(247,144,9,.32);background:var(--warning-soft);color:var(--warning-text)}
 .ci-notice{border:1px solid rgba(18,183,106,.26);background:var(--success-soft);color:var(--success-text)}
 .ci-notice.error{border-color:rgba(217,45,32,.26);background:var(--danger-soft);color:var(--danger-text)}
-.ci-composer{display:flex;align-items:flex-end;gap:9px;padding:9px;border:1px solid var(--ui-border-strong);border-radius:14px;background:var(--ui-surface);box-shadow:0 10px 30px -22px rgba(15,23,42,.45)}
+/* 输入卡（2026-11-17 设计稿）：一张卡片包住 上传 / 输入 / 参数 / 发送 四块 */
+.ci-composer{border:1px solid var(--ui-border-strong);border-radius:16px;background:var(--ui-surface);box-shadow:0 12px 30px -26px rgba(15,23,42,.5)}
 .ci-composer:focus-within{border-color:var(--brand-border);box-shadow:0 0 0 3px rgba(109,74,255,.1)}
-.ci-attach{display:grid;place-items:center;width:32px;height:32px;flex:0 0 32px;padding:0;border:1px solid var(--ui-border);border-radius:8px;background:var(--ui-surface-subtle);color:var(--ui-text-muted);cursor:pointer}
+.ci-composer-main{display:flex;align-items:flex-start;gap:10px;padding:10px 10px 4px}
+.ci-attach{display:grid;place-items:center;width:40px;height:40px;flex:0 0 40px;padding:0;border:1px solid var(--ui-border);border-radius:12px;background:var(--ui-surface-subtle);color:var(--ui-text-muted);cursor:pointer}
 .ci-attach:hover:not(:disabled){color:var(--brand-text);border-color:var(--brand-border)}
 .ci-attach:disabled{opacity:.5;cursor:not-allowed}
-.ci-composer textarea{min-width:0;flex:1;max-height:150px;min-height:44px;padding:6px 2px;border:0;outline:0;resize:vertical;background:transparent;color:var(--ui-text);font:inherit;font-size:12.5px;line-height:1.6}
-.ci-send{display:inline-flex;align-items:center;gap:5px;min-height:34px;padding:0 14px;flex:0 0 auto;border:1px solid var(--brand);border-radius:9px;background:var(--brand);color:#fff;font-size:11.5px;font-weight:600;cursor:pointer}
-.ci-send:disabled{opacity:.5;cursor:not-allowed}
-.ci-hint{margin:7px 2px 0;color:var(--ui-text-muted);font-size:10px;line-height:1.5}
+.ci-composer textarea{min-width:0;flex:1;min-height:40px;max-height:160px;padding:10px 4px;border:0;outline:0;resize:none;background:transparent;color:var(--ui-text);font:inherit;font-size:12.5px;line-height:1.6}
+.ci-composer-bar{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:2px 10px 9px}
+.ci-mode,.ci-chip,.ci-pick{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border:1px solid transparent;border-radius:8px;color:var(--ui-text-muted);font-size:10.5px;white-space:nowrap}
+.ci-mode{color:var(--brand-text);background:var(--brand-soft);border-color:var(--brand-border)}
+.ci-chip{min-width:0;max-width:240px;overflow:hidden;text-overflow:ellipsis}
+.ci-chip.off{color:var(--warning-text);background:var(--warning-soft);border-color:rgba(247,144,9,.28)}
+.ci-pick{cursor:pointer}
+.ci-pick:hover{border-color:var(--ui-border);color:var(--ui-text-soft)}
+.ci-pick select{min-width:0;max-width:150px;padding:0;border:0;outline:0;background:transparent;color:inherit;font:inherit;font-size:10.5px;cursor:pointer;appearance:none}
+.ci-pick select:disabled{opacity:.55;cursor:not-allowed}
+.ci-pick .ui-icon{flex:0 0 auto;opacity:.7}
+.ci-bar-spacer{flex:1}
+.ci-send-round{display:grid;place-items:center;width:32px;height:32px;flex:0 0 32px;padding:0;border:0;border-radius:50%;background:var(--brand);color:#fff;cursor:pointer}
+.ci-send-round:disabled{background:#e8ecf4;color:#a7b0c0;cursor:not-allowed}
+.ci-send-round.cancel{border:1px solid rgba(217,45,32,.35);background:#fff;color:var(--danger-text)}
+.ci-disclaimer{margin:9px 0 0;text-align:center;color:var(--ui-text-muted);font-size:10px}
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media(max-width:1100px){
   .ci-head{align-items:flex-start;flex-direction:column;height:auto;min-height:58px;padding:10px 16px;gap:8px}
