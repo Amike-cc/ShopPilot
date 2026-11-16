@@ -39,7 +39,7 @@
             <label class="settings-field"><span>文本模型名</span><input v-model="aiDraft.model" data-test="ai-model" data-unified-test="text-ai-model" spellcheck="false" :disabled="aiConfigLoading || !aiLoaded" /></label>
             <label class="settings-field"><span>文本超时（毫秒）</span><input v-model.number="aiDraft.timeoutMs" type="number" min="3000" max="120000" :disabled="aiConfigLoading || !aiLoaded" /></label>
             <label class="settings-field"><span>文本 API Key</span><input v-model="aiKey" data-test="ai-key" type="password" autocomplete="new-password" :placeholder="aiHasKey ? '已配置，留空不修改' : '粘贴文本 API Key'" :disabled="aiConfigLoading || !aiLoaded" /></label>
-            <div class="settings-actions"><button type="button" class="unified-button primary" data-test="settings-save" :disabled="aiSaving || aiConfigLoading || !aiLoaded" @click="saveAi()"><AppIcon name="check" :size="15" />{{ aiSaving ? '保存中…' : '保存文本配置' }}</button><button type="button" class="unified-button ghost" data-test="ai-models-btn" :disabled="aiLoading || aiTesting || aiSaving || aiConfigLoading || !aiLoaded" @click="fetchModels"><AppIcon name="refresh" :size="15" />{{ aiLoading ? '读取中…' : '获取文本模型' }}</button><button type="button" class="unified-button ghost" data-test="ai-test" :disabled="aiTesting || aiLoading || aiSaving || aiConfigLoading || !aiLoaded" @click="testAi"><AppIcon name="play" :size="15" />{{ aiTesting ? '测试中…' : '测试文本接口' }}</button><button v-if="aiHasKey" type="button" class="unified-button danger" data-test="ai-key-clear" :disabled="aiSaving || aiConfigLoading || !aiLoaded" @click="clearKey"><AppIcon name="trash" :size="15" />清除文本 Key</button></div>
+            <div class="settings-actions"><button type="button" class="unified-button primary" data-test="settings-save" :disabled="aiSaving || aiConfigLoading || !aiLoaded" @click="saveAi()"><AppIcon name="check" :size="15" />{{ aiSaving ? '保存中…' : '保存文本配置' }}</button><button type="button" class="unified-button ghost" data-test="ai-models-btn" :disabled="aiLoading || aiTesting || aiSaving || aiConfigLoading || !aiLoaded" @click="fetchModels"><AppIcon name="refresh" :size="15" />{{ aiLoading ? '读取中…' : '获取文本模型' }}</button><button type="button" class="unified-button ghost" data-test="ai-test" :disabled="aiTesting || aiLoading || aiSaving || aiConfigLoading || !aiLoaded" @click="testAi"><AppIcon name="play" :size="15" />{{ aiTesting ? '测试中…' : '测试文本接口' }}</button><template v-if="aiHasKey"><button v-if="pendingKeyClear !== 'text'" type="button" class="unified-button danger" data-test="ai-key-clear" :disabled="aiSaving || aiConfigLoading || !aiLoaded" @click="pendingKeyClear = 'text'"><AppIcon name="trash" :size="15" />清除文本 Key</button><template v-else><span class="settings-inline-confirm">确认清除文本 Key？</span><button type="button" class="unified-button danger" data-test="ai-key-clear-confirm" :disabled="aiSaving" @click="clearKey">确认清除</button><button type="button" class="unified-button ghost" @click="pendingKeyClear = ''">取消</button></template></template></div>
             <div v-if="aiMessage" class="settings-note" data-test="ai-msg" :class="{ ok: aiOk }">{{ aiMessage }}</div>
             <div v-if="aiModels.length" class="settings-field image-model-picker"><span>已读取的文本模型</span><select data-test="ai-model-pick" :value="aiDraft.model" @change="pickAiModel(($event.target as HTMLSelectElement).value)"><option value="">— 选择后填入模型名 —</option><option v-for="model in aiModels" :key="model" :value="model">{{ model }}</option></select></div>
           </section>
@@ -50,7 +50,7 @@
             <label class="settings-field"><span>生图模型名</span><input v-model="imageDraft.model" data-test="image-ai-model" spellcheck="false" placeholder="例如 gpt-image-1、flux-1" :disabled="aiConfigLoading || !aiLoaded" /></label>
             <label class="settings-field"><span>生图超时（毫秒）</span><input v-model.number="imageDraft.timeoutMs" type="number" min="3000" max="600000" :disabled="aiConfigLoading || !aiLoaded" /></label>
             <label class="settings-field"><span>生图 API Key</span><input v-model="imageKey" type="password" autocomplete="new-password" :placeholder="imageHasKey ? '已配置，留空不修改' : '粘贴生图 API Key'" :disabled="aiConfigLoading || !aiLoaded" /></label>
-            <div class="settings-actions"><button type="button" class="unified-button primary" :disabled="imageSaving || aiConfigLoading || !aiLoaded" @click="saveImageAi()"><AppIcon name="check" :size="15" />{{ imageSaving ? '保存中…' : '保存生图配置' }}</button><button type="button" class="unified-button ghost" :disabled="imageLoading || imageTesting || imageSaving || aiConfigLoading || !aiLoaded" @click="fetchImageModels"><AppIcon name="refresh" :size="15" />{{ imageLoading ? '读取中…' : '获取生图模型' }}</button><button type="button" class="unified-button ghost" :disabled="imageTesting || imageLoading || imageSaving || aiConfigLoading || !aiLoaded" @click="testImageAi"><AppIcon name="play" :size="15" />{{ imageTesting ? '测试中…' : '测试生图接口' }}</button><button v-if="imageHasKey" type="button" class="unified-button danger" :disabled="imageSaving || aiConfigLoading || !aiLoaded" @click="clearImageKey"><AppIcon name="trash" :size="15" />清除生图 Key</button></div>
+            <div class="settings-actions"><button type="button" class="unified-button primary" :disabled="imageSaving || aiConfigLoading || !aiLoaded" @click="saveImageAi()"><AppIcon name="check" :size="15" />{{ imageSaving ? '保存中…' : '保存生图配置' }}</button><button type="button" class="unified-button ghost" :disabled="imageLoading || imageTesting || imageSaving || aiConfigLoading || !aiLoaded" @click="fetchImageModels"><AppIcon name="refresh" :size="15" />{{ imageLoading ? '读取中…' : '获取生图模型' }}</button><button type="button" class="unified-button ghost" :disabled="imageTesting || imageLoading || imageSaving || aiConfigLoading || !aiLoaded" @click="testImageAi"><AppIcon name="play" :size="15" />{{ imageTesting ? '测试中…' : '测试生图接口' }}</button><template v-if="imageHasKey"><button v-if="pendingKeyClear !== 'image'" type="button" class="unified-button danger" data-test="image-ai-clear-key" :disabled="imageSaving || aiConfigLoading || !aiLoaded" @click="pendingKeyClear = 'image'"><AppIcon name="trash" :size="15" />清除生图 Key</button><template v-else><span class="settings-inline-confirm">确认清除生图 Key？</span><button type="button" class="unified-button danger" data-test="image-ai-clear-key-confirm" :disabled="imageSaving" @click="clearImageKey">确认清除</button><button type="button" class="unified-button ghost" @click="pendingKeyClear = ''">取消</button></template></template></div>
             <div v-if="imageMessage" class="settings-note" :class="{ ok: imageOk }">{{ imageMessage }}</div>
             <div v-if="imageModels.length" class="settings-field image-model-picker"><span>已读取的生图模型</span><select :value="imageDraft.model" @change="pickImageModel(($event.target as HTMLSelectElement).value)"><option value="">— 选择后填入模型名 —</option><option v-for="model in imageModels" :key="model" :value="model">{{ model }}</option></select></div>
             <div class="settings-note">图片生成可能产生第三方费用；“测试生图接口”只读 GET /models，不会发起付费图片生成。没有真实图片返回时，工作台只显示空状态。</div>
@@ -555,6 +555,8 @@ const aiOk = ref(false)
 const aiModels = ref<string[]>([])
 
 const imageDraft = reactive({ endpoint: DEFAULT_AI_IMAGE_ENDPOINT, model: DEFAULT_AI_IMAGE_MODEL, timeoutMs: DEFAULT_AI_IMAGE_TIMEOUT_MS })
+/** 清除 Key 的两步确认（'text' | 'image' | ''）：不用 window.confirm —— 它会阻塞渲染进程，连 CDP 一起卡住 */
+const pendingKeyClear = ref<'' | 'text' | 'image'>('')
 const imageKey = ref('')
 const imageHasKey = ref(false)
 const imageSaving = ref(false)
@@ -1479,7 +1481,8 @@ async function testAi() {
 }
 
 async function clearKey() {
-  if (!window.confirm('确认清除文本 API Key？')) return
+  // 确认已由按钮的前置步骤完成（pendingKeyClear），这里不再弹阻塞式对话框
+  pendingKeyClear.value = ''
   try {
     const result = await window.shopilot.ai.clearKey()
     if (!result.ok) throw new Error(responseError(result, '清除文本 API Key 失败'))
@@ -1528,7 +1531,7 @@ async function testImageAi() {
 }
 
 async function clearImageKey() {
-  if (!window.confirm('确认清除生图 API Key？')) return
+  pendingKeyClear.value = ''
   try {
     const result = await window.shopilot.ai.clearImageKey()
     if (!result.ok) throw new Error(responseError(result, '清除生图 API Key 失败'))
@@ -1803,7 +1806,7 @@ onBeforeUnmount(() => {
 @media(max-width:1499px) and (min-width:901px){.ai-config-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}}
 @media(max-width:900px){.ai-config-grid{grid-template-columns:minmax(0,1fr);gap:12px}.ai-card-head{min-height:0}}
 @media(prefers-reduced-motion:reduce){.ai-config-card,.ai-config-card:hover{transition:none;transform:none}}
-.settings-note.error{border:1px solid #fecdca;background:#fff4f2;color:#b42318}.settings-inline-retry{margin-left:8px;padding:3px 8px;border:1px solid #fecdca;border-radius:6px;background:#fff;color:#b42318;font:inherit;cursor:pointer}.settings-inline-retry:disabled{opacity:.6;cursor:wait}.ai-load-error{display:flex;align-items:center;justify-content:space-between;gap:10px}.update-release-notes pre{max-height:240px;overflow:auto;white-space:pre-wrap;font:inherit}.settings-nav button[aria-current="page"]{font-weight:700}
+.settings-note.error{border:1px solid #fecdca;background:#fff4f2;color:#b42318}.settings-inline-retry{margin-left:8px;padding:3px 8px;border:1px solid #fecdca;border-radius:6px;background:#fff;color:#b42318;font:inherit;cursor:pointer}.settings-inline-retry:disabled{opacity:.6;cursor:wait}.settings-inline-confirm{margin-left:2px;color:var(--danger-text);font-size:11px;white-space:nowrap}.ai-load-error{display:flex;align-items:center;justify-content:space-between;gap:10px}.update-release-notes pre{max-height:240px;overflow:auto;white-space:pre-wrap;font:inherit}.settings-nav button[aria-current="page"]{font-weight:700}
 /* ---- 分组 / 安全 / 数据与维护（平台入口合并与新页签） ---- */
 .settings-group{margin-top:16px;padding:12px 16px;border:1px solid #e9eef5;border-radius:12px;background:#f8fafc}
 .settings-group + .settings-group{margin-top:12px}

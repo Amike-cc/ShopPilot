@@ -136,6 +136,65 @@ export function registerAiHandlers(): void {
     }
   })
 
+  /**
+   * 大模型连通性与模型列表（2026-11-17 补）。
+   *
+   * 这两个通道**早就定义在契约里、preload 也在调**，但主进程从未注册过 handler：
+   * 界面上「测试生图接口 / 获取生图模型」一点就报
+   * `No handler registered for 'ai:image:test'` ——用户实报的"模型设置不能用"就是它。
+   * 两者都是只读 GET /models，不产生图片费用。
+   */
+  ipcMain.handle(IPC_CHANNELS.AI_TEST, async (event: IpcMainInvokeEvent): Promise<IPCResult> => {
+    try {
+      assertTrusted(event)
+      const result = await AiClient.testAiConnection()
+      if (!result.ok) {
+        // 走一次中文映射：底层 "fetch failed" 原样上屏等于什么都没说
+        const mapped = describeAiFailure({ code: result.code, message: result.message })
+        return failure(mapped.code, mapped.message)
+      }
+      return success(result)
+    } catch (e: any) {
+      const { code, message } = describeAiFailure(e)
+      return deniedResult(e) ?? failure(code, message)
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AI_MODELS_LIST, async (event: IpcMainInvokeEvent): Promise<IPCResult> => {
+    try {
+      assertTrusted(event)
+      return success(await AiClient.listModels())
+    } catch (e: any) {
+      const { code, message } = describeAiFailure(e)
+      return deniedResult(e) ?? failure(code, message)
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AI_IMAGE_TEST, async (event: IpcMainInvokeEvent): Promise<IPCResult> => {
+    try {
+      assertTrusted(event)
+      const result = await AiClient.testImageConnection()
+      if (!result.ok) {
+        const mapped = describeAiFailure({ code: result.code, message: result.message })
+        return failure(mapped.code, mapped.message)
+      }
+      return success(result)
+    } catch (e: any) {
+      const { code, message } = describeAiFailure(e)
+      return deniedResult(e) ?? failure(code, message)
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AI_IMAGE_MODELS_LIST, async (event: IpcMainInvokeEvent): Promise<IPCResult> => {
+    try {
+      assertTrusted(event)
+      return success(await AiClient.listImageModels())
+    } catch (e: any) {
+      const { code, message } = describeAiFailure(e)
+      return deniedResult(e) ?? failure(code, message)
+    }
+  })
+
   // 生图配置单独保存：不会同步到主 Agent，也不会覆盖文本 AI 配置。
   ipcMain.handle(IPC_CHANNELS.AI_IMAGE_CONFIG_GET, (event: IpcMainInvokeEvent): IPCResult => {
     try {

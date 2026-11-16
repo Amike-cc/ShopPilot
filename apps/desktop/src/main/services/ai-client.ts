@@ -11,6 +11,7 @@
  * - 「获取可用模型」是只读 GET /models，地址由 /chat/completions 推导，推不出来就如实报错（不猜地址）。
  */
 
+import { net } from 'electron'
 import { getDatabase } from '../db/database'
 import { getAiImageKey, getAiKey, hasAiImageKey, hasAiKey } from './credential-store'
 import { logMain } from './logger'
@@ -18,6 +19,17 @@ import { ModelGovernanceError, assertMeteredBudget, recordModelUsage, resolveMet
 import { buildChatRequestBody, buildChatRequestHeaders, buildVisionUserContent, clampMaxOutputTokens, DEFAULT_TEMPERATURE } from './model-request'
 // 生图链路单独给更宽的默认超时（30 秒太紧，见 constants/ai.ts 注释）
 import { DEFAULT_AI_IMAGE_TIMEOUT_MS } from '@shared/constants/ai'
+
+/**
+ * 出网 fetch（2026-11-17）。
+ *
+ * 为什么不用全局 `fetch`：Node/undici 的**连接超时固定 10 秒**（`connect.timeout` 默认值），
+ * 跨境慢接口会在 TLS 握手阶段被它掐断，报 `fetch failed`——我们的 20 秒 / 600 秒超时根本还没到。
+ * 实测 `api.image2pro.top` 建连约 9 秒：curl 能拿到响应，Node fetch 直接 `UND_ERR_CONNECT_TIMEOUT`。
+ * Electron 的 `net.fetch` 走 Chromium 网络栈，没有这个 10 秒硬限，同时遵守系统代理设置。
+ */
+const doFetch: typeof fetch = ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+  net.fetch(input as any, init as any)) as typeof fetch
 
 export {
   DEFAULT_AI_ENDPOINT, DEFAULT_AI_MODEL, DEFAULT_AI_TIMEOUT_MS, DEFAULT_AI_IMAGE_ENDPOINT, DEFAULT_AI_IMAGE_MODEL,
@@ -150,7 +162,7 @@ export async function chatComplete(opts: { system: string; user: string; maxToke
   const timer = setTimeout(() => ac.abort(), timeoutMs)
   const t0 = Date.now()
   try {
-    const res = await fetch(cfg.resolvedEndpoint, {
+    const res = await doFetch(cfg.resolvedEndpoint, {
       method: 'POST',
       headers: buildChatRequestHeaders(key),
       body: JSON.stringify(buildChatRequestBody({
@@ -212,7 +224,7 @@ export async function chatComplete(opts: { system: string; user: string; maxToke
     if (e instanceof AiError) throw e
     if (e instanceof ModelGovernanceError) throw new AiError(e.code, e.message)
     if (e?.name === 'AbortError') throw new AiError('AI_TIMEOUT', `请求超过 ${timeoutMs}ms 未返回`)
-    throw new AiError('AI_REQUEST_FAILED', String(e?.message || e).slice(0, 180))
+    throw new AiError('AI_REQUEST_FAILED', [String(e?.message || e).slice(0, 180), describeNetworkCause(e)].filter(Boolean).join(' · '))
   } finally {
     clearTimeout(timer)
   }
@@ -271,7 +283,7 @@ export async function listModels(): Promise<{ models: string[]; elapsedMs: numbe
   const timer = setTimeout(() => ac.abort(), timeoutMs)
   const t0 = Date.now()
   try {
-    const res = await fetch(url, { method: 'GET', headers: { Authorization: `Bearer ${key}` }, signal: ac.signal })
+    const res = await doFetch(url, { method: 'GET', headers: { Authorization: `Bearer ${key}` }, signal: ac.signal })
     const bodyText = await res.text()
     if (!res.ok) throw new AiError('AI_REQUEST_FAILED', `HTTP ${res.status} ${bodyText.slice(0, 180)}`)
     let data: any = null
@@ -290,7 +302,7 @@ export async function listModels(): Promise<{ models: string[]; elapsedMs: numbe
   } catch (e: any) {
     if (e instanceof AiError) throw e
     if (e?.name === 'AbortError') throw new AiError('AI_TIMEOUT', `请求超过 ${timeoutMs}ms 未返回`)
-    throw new AiError('AI_REQUEST_FAILED', String(e?.message || e).slice(0, 180))
+    throw new AiError('AI_REQUEST_FAILED', [String(e?.message || e).slice(0, 180), describeNetworkCause(e)].filter(Boolean).join(' · '))
   } finally {
     clearTimeout(timer)
   }
@@ -313,7 +325,7 @@ export async function listImageModels(): Promise<{ models: string[]; elapsedMs: 
   const timer = setTimeout(() => ac.abort(), timeoutMs)
   const t0 = Date.now()
   try {
-    const res = await fetch(url, { method: 'GET', headers: { Authorization: `Bearer ${key}` }, signal: ac.signal })
+    const res = await doFetch(url, { method: 'GET', headers: { Authorization: `Bearer ${key}` }, signal: ac.signal })
     const bodyText = await res.text()
     if (!res.ok) throw new AiError('AI_REQUEST_FAILED', `HTTP ${res.status} ${bodyText.slice(0, 180)}`)
     let data: any = null
@@ -327,7 +339,7 @@ export async function listImageModels(): Promise<{ models: string[]; elapsedMs: 
   } catch (e: any) {
     if (e instanceof AiError) throw e
     if (e?.name === 'AbortError') throw new AiError('AI_TIMEOUT', `生图模型请求超过 ${timeoutMs}ms 未返回`)
-    throw new AiError('AI_REQUEST_FAILED', String(e?.message || e).slice(0, 180))
+    throw new AiError('AI_REQUEST_FAILED', [String(e?.message || e).slice(0, 180), describeNetworkCause(e)].filter(Boolean).join(' · '))
   } finally { clearTimeout(timer) }
 }
 
@@ -373,7 +385,7 @@ async function materializeImageUrl(rawUrl: string, timeoutMs: number): Promise<{
   const ac = new AbortController()
   const timer = setTimeout(() => ac.abort(), timeoutMs)
   try {
-    const res = await fetch(parsed, { method: 'GET', signal: ac.signal })
+    const res = await doFetch(parsed, { method: 'GET', signal: ac.signal })
     if (!res.ok) throw new AiError('AI_IMAGE_FETCH_FAILED', `读取图片结果失败：HTTP ${res.status}`)
     const declaredLength = Number(res.headers.get('content-length') || 0)
     if (declaredLength > 12 * 1024 * 1024) throw new AiError('AI_IMAGE_FETCH_FAILED', '图片结果超过 12MB，已停止预览')
@@ -475,7 +487,7 @@ export async function generateImage(opts: { prompt: string; size?: string; n?: n
       headers = buildChatRequestHeaders(key)
     }
     logMain('info', `[ai:image] generate start mode=${normalizedSources.length ? 'edit' : 'generation'} endpoint=${imageEndpointForLog(endpoint)} model=${model} sources=${normalizedSources.length} n=${n} timeoutMs=${timeoutMs}`)
-    const res = await fetch(endpoint, { method: 'POST', headers, body, signal })
+    const res = await doFetch(endpoint, { method: 'POST', headers, body, signal })
     phase = 'response-body'
     logMain('info', `[ai:image] response headers status=${res.status} contentType=${String(res.headers.get('content-type') || 'unknown').split(';')[0]} contentLength=${res.headers.get('content-length') || 'unknown'} elapsedMs=${Date.now() - t0}`)
     const bodyText = await res.text()
@@ -527,7 +539,7 @@ export async function generateImage(opts: { prompt: string; size?: string; n?: n
     }
     const detail = describeNetworkCause(e)
     logMain('warn', `[ai:image] generate failed phase=${phase} elapsedMs=${Date.now() - t0}${detail ? ` ${detail}` : ''}`)
-    throw new AiError('AI_REQUEST_FAILED', String(e?.message || e).slice(0, 180))
+    throw new AiError('AI_REQUEST_FAILED', [String(e?.message || e).slice(0, 180), describeNetworkCause(e)].filter(Boolean).join(' · '))
   } finally {
     clearTimeout(timer)
   }

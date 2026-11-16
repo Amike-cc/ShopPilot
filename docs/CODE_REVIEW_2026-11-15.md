@@ -397,3 +397,51 @@ Electron **默认不提供右键菜单**。项目里 `store-context-menu.ts` 只
 顺带：底排的模型/比例/张数全部收进同一张卡（原来参数条浮在卡片外），顶栏只剩「新对话 / 模型设置」；旧 `.ci-select`/`.ci-control*`/`.ci-hint` 死样式已删。
 
 验证：单测 19 项（新增一条设计稿守卫：模型必须在卡内、顶栏不得再出现、圆形发送键与免责声明存在）；真机 `chat-image-cdp-verify.js` **22/22**（其中"比例/张数/模型同处输入卡底排"改为断言元素在 `.ci-composer` 内）；真实配置截图 `artifacts/chat-image-live.png` 与设计稿逐项比对。四门槛：tsc 0 / eslint 0 error / vitest 167 files 1729 passed / build 通过。
+
+---
+
+## 十三、修复：对话生图「模型设置」不能用（2026-11-17 00:24，用户实报）
+
+用户报"模型设置不能用"。真机复现（真实配置）后确认是**三个叠在一起的问题**，不是一个。
+
+### ① 两个通道从未注册 handler（主因）
+
+「测试生图接口」「获取生图模型」一点就报：
+
+```
+Error invoking remote method 'ai:image:test':
+No handler registered for 'ai:image:test'
+```
+
+`IPC_CHANNELS.AI_IMAGE_TEST` / `AI_IMAGE_MODELS_LIST`（以及文本卡的 `AI_TEST` / `AI_MODELS_LIST`）**契约里有、preload 在调、主进程里从来没有 `ipcMain.handle`**。`AiClient.testImageConnection()` / `listImageModels()` / `testAiConnection()` / `listModels()` 四个实现一直都在，就是没接上线。
+补上四个 handler（只读 GET /models，不产生图片费用），失败走 `describeAiFailure` 转中文。
+
+守卫：新增 `tests/unit/ai-ipc-wiring.test.ts`，**跨文件比对** preload 用到的每个 `AI_*` 通道与 `ipcMain.handle(...)`——两边各自"正确"但没接上的这类 bug，只有这种断言抓得到。
+
+### ② 底层 10 秒连接超时把慢接口掐断
+
+接上之后仍失败：`测试连接失败 AI_REQUEST_FAILED: fetch failed`。而 `curl https://api.image2pro.top/v1/models` 能拿到响应（**耗时 8.9 秒**）。
+
+原因：Node/undici 的 **`connect.timeout` 默认 10 秒**，跨境慢接口在 TLS 握手阶段就被掐断，我们自己的 20 秒 / 600 秒超时根本没轮到。把错误里的 `cause` 打出来后是明确证据：
+
+```
+fetch failed · causeCode=UND_ERR_CONNECT_TIMEOUT
+causeMessage=Connect Timeout Error (attempted addresses: 172.67.146.4:443, 104.21.10.165:443, timeout: 10000ms)
+```
+
+修法：AI 出网改用 Electron 的 `net.fetch`（Chromium 网络栈，没有这个 10 秒硬限，并遵守系统代理）。替换 `ai-client` 里全部 5 处 `fetch`（聊天、列表、生图、结果图抓取）。修复后同一按钮返回「生图接口可用：模型 gpt-image-2.5 · 1629ms」。
+
+### ③ 错误文案原样透传英文
+
+`describeAiFailure` 只在前两处生效，测试类失败直接 `failure(result.code, result.message)` 把 `fetch failed` 甩到界面。现在测试失败也走一次中文映射，且 `AI_REQUEST_FAILED` 带上 `causeCode/causeMessage`（报障能定位，不是把堆栈堆给用户）。
+
+### ④ 顺带：清除 Key 不再用 window.confirm
+
+两个清除 Key 按钮原来 `window.confirm`——它会**阻塞渲染进程**（连 CDP 一起卡住，历史上踩过，memory 里有记录）。改成按钮内两步确认（确认清除 / 取消），`data-test` 为 `ai-key-clear-confirm` / `image-ai-clear-key-confirm`。
+
+### 验证
+
+- 单测：`ai-ipc-wiring` 5 项（双向一致性 + 四个只读实现 + 无 window.confirm）；全量 **167 files / 1734 passed**。
+- 真机 `ai-tool-settings-cdp-verify.js`（本机 mock）**11/11**：入口→浮层→只显示生图卡→字段就绪→保存落库→**测试生图接口拿到结果**→**获取生图模型 2 个并出现下拉**→关闭后模型名更新→保存的配置真能出图。
+- 真实配置实测（用户自己的 `api.image2pro.top`）：`生图接口可用：模型 gpt-image-2.5 · 1629ms`；`已获取 65 个生图模型`。
+- 四门槛：tsc 0 / eslint 0 error / build 通过。
