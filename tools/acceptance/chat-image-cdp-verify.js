@@ -224,20 +224,26 @@ async function main() {
       JSON.stringify(paramText))
     check('每条生成消息各带一份参数（不是只显示最新一条）', paramText.count === 1, JSON.stringify({ count: paramText.count }))
 
-    const toLibrary = await click(ui, '[data-test^="chat-image-to-library-"]')
-    const inLibrary = await waitFor(ui, `
+    // 2026-11-17 用户要求「生成的所有图片都要放在素材库中」：生成后自动入库，不需要点任何按钮
+    const autoSaved = await waitFor(ui, `
       const result = await window.shopilot.assets.list()
       return result.ok && result.data.items.some(item => item.source === 'chat-image')
-    `, 6000)
-    const libraryItem = await ui.eval(`
+    `, 20000)
+    const libraryState = await ui.eval(`
       const result = await window.shopilot.assets.list()
-      return result.ok ? result.data.items.find(item => item.source === 'chat-image') : null
+      const item = result.ok ? result.data.items.find(entry => entry.source === 'chat-image') : null
+      const badge = document.querySelector('[data-test^="chat-image-asset-saved-"]')
+      return {
+        item: item ? { name: item.name, tags: item.tags, source: item.source } : null,
+        badge: badge ? (badge.textContent || '').trim() : '',
+        legacyButton: Boolean(document.querySelector('[data-test^="chat-image-to-library-"]')),
+        notice: (document.querySelector('.ci-notice')?.textContent || '').trim()
+      }
     `)
-    check('生成结果可一键存入素材库（source=chat-image）', toLibrary && inLibrary && Boolean(libraryItem), JSON.stringify(libraryItem && { name: libraryItem.name, tags: libraryItem.tags, source: libraryItem.source }))
-    // 2026-11-16 修：页面里 `say` 从来没被定义过，「存入素材库」成功后抛 ReferenceError，
-    // 用户永远看不到成功提示（图片其实存进去了）。这条断言钉住"提示真的出现了"。
-    const libraryNotice = await ui.eval(`return (document.querySelector('.ci-notice')?.textContent || '').trim()`)
-    check('存入素材库后有成功提示（此前 say 未定义，提示永远是空的）', libraryNotice.includes('已存入素材库'), JSON.stringify(libraryNotice))
+    check('生成后自动进素材库（无需点击任何按钮）', autoSaved && Boolean(libraryState.item), JSON.stringify(libraryState))
+    check('结果卡片显示「已入库」，手动入库按钮已移除', libraryState.badge.includes('已入库') && libraryState.legacyButton === false, JSON.stringify(libraryState))
+    check('入库有明确提示（此前 say 未定义，提示永远是空的）', /已存入素材库|库里已有/.test(libraryState.notice), JSON.stringify(libraryState.notice))
+
     await ui.send('Page.captureScreenshot', { format: 'png' }).then(result => fs.writeFileSync(path.join(OUT, 'chat-image-result.png'), Buffer.from(result.data, 'base64')))
 
     const useRef = await click(ui, '[data-test^="chat-image-use-reference-"]')
@@ -271,10 +277,12 @@ async function main() {
     const failedShown = await waitFor(ui, `return Boolean(document.querySelector('[data-test^="chat-image-retry-"]'))`, 25000)
     check('生成失败时出现「按原参数重试」', failedShown)
     await click(ui, '[data-test^="chat-image-retry-"]')
+    // 注意竞态：retry 先删失败消息、再推新消息，中间有一瞬"没有重试按钮"。
+    // 只判"按钮消失"会在这里假通过，必须同时等到消息条数回到 beforeRetry + 1。
     const retried = await waitFor(ui, `
       const rows = [...document.querySelectorAll('[data-test="chat-image-assistant-message"]')]
       const last = rows[rows.length - 1]
-      return !document.querySelector('[data-test^="chat-image-retry-"]') && Boolean(last && last.querySelector('img'))
+      return rows.length === ${beforeRetry} + 1 && !document.querySelector('[data-test^="chat-image-retry-"]') && Boolean(last && last.querySelector('img'))
     `, 25000)
     const retryState = await ui.eval(`
       const rows = [...document.querySelectorAll('[data-test="chat-image-assistant-message"]')]
@@ -301,9 +309,16 @@ async function main() {
       dt.items.add(new File([bytes], 'pasted-shot.jpg', { type: 'image/jpeg' }))
       const event = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
       ta.dispatchEvent(event)
-      await new Promise(r => setTimeout(r, 600))
+      await new Promise(r => setTimeout(r, 2000))
       const chip = document.querySelector('[data-test="chat-image-reference"]')
-      return { chip: Boolean(chip), text: (chip?.textContent || '').replace(/\\s+/g, ' ').trim() }
+      const err = [...document.querySelectorAll('.ci-config-error')].map(el => (el.textContent || '').trim())
+      return {
+        chip: Boolean(chip),
+        text: (chip?.textContent || '').replace(/\\s+/g, ' ').trim(),
+        prevented: event.defaultPrevented,
+        errors: err,
+        notice: (document.querySelector('.ci-notice')?.textContent || '').trim()
+      }
     `)
     check('粘贴截图即作为下一轮参考图', pasted.chip && pasted.text.includes('pasted-shot'), JSON.stringify(pasted))
     await ui.send('Page.captureScreenshot', { format: 'png' }).then(result => fs.writeFileSync(path.join(OUT, 'chat-image-refactor.png'), Buffer.from(result.data, 'base64')))

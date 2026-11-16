@@ -80,7 +80,27 @@
                     <span class="ci-result-meta">{{ image.model }}<template v-if="image.elapsedMs"> · {{ (image.elapsedMs / 1000).toFixed(1) }}s</template></span>
                     <span class="ci-result-actions">
                       <button type="button" :data-test="`chat-image-save-${message.id}-${imageIndex}`" @click="saveImage(image.url, imageIndex + 1)">保存</button>
-                      <button type="button" :data-test="`chat-image-to-library-${message.id}-${imageIndex}`" @click="saveToLibrary(image.url, imageIndex + 1)">存入素材库</button>
+                      <!-- 生成即自动入库（2026-11-17）：成功只显示状态，失败才给重试入口 -->
+                      <span
+                        v-if="image.assetId"
+                        class="ci-asset-saved"
+                        :data-test="`chat-image-asset-saved-${message.id}-${imageIndex}`"
+                        title="已自动存入素材库"
+                      ><AppIcon name="check" :size="12" />已入库</span>
+                      <button
+                        v-else-if="image.assetError"
+                        type="button"
+                        class="ci-asset-retry"
+                        :title="image.assetError"
+                        :data-test="`chat-image-asset-retry-${message.id}-${imageIndex}`"
+                        :disabled="busy"
+                        @click="persistGeneratedImages([image], '')"
+                      >重试入库</button>
+                      <span
+                        v-else
+                        class="ci-asset-pending"
+                        :data-test="`chat-image-asset-pending-${message.id}-${imageIndex}`"
+                      >入库中…</span>
                       <button type="button" class="primary" :data-test="`chat-image-use-reference-${message.id}-${imageIndex}`" @click="useResultAsReference(message, image)">基于这张改</button>
                     </span>
                   </figcaption>
@@ -206,7 +226,7 @@ const {
   retry,
   cancel,
   cancelable,
-  say,
+  persistGeneratedImages,
   saveImage
 } = useChatImage()
 
@@ -276,24 +296,6 @@ function useResultAsReference(message: ChatImageMessage, image: ChatImageResult)
     dataUrl: image.url
   })
   composerInput.value?.focus()
-}
-async function saveToLibrary(url: string, index: number): Promise<void> {
-  if (!/^data:image\/(png|jpeg|webp);base64,/i.test(url)) {
-    say('这张图没有可存入素材库的图片数据', true)
-    return
-  }
-  try {
-    const result = await window.shopilot.assets.addDataUrl({
-      dataUrl: url,
-      name: `对话生图-${String(index).padStart(2, '0')}`,
-      tags: ['AI生成'],
-      source: 'chat-image'
-    })
-    if (!result.ok) throw new Error(result.error.message)
-    say(result.data?.duplicate ? '素材库已有这张图，未重复保存' : '已存入素材库，可在「素材库」查看和打标签')
-  } catch (error) {
-    say(`存入素材库失败：${error instanceof Error ? error.message : String(error)}`, true)
-  }
 }
 /**
  * 把一张图片文件变成「下一轮参考图」。
@@ -401,6 +403,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
 .ci-result-actions button{padding:3px 8px;border:1px solid var(--ui-border);border-radius:6px;background:#fff;color:var(--ui-text-soft);font-size:10px;cursor:pointer}
 .ci-result-actions button:hover{border-color:var(--brand-border);color:var(--brand-text)}
 .ci-result-actions button.primary{border-color:var(--brand);background:var(--brand);color:#fff}
+.ci-asset-saved{display:inline-flex;align-items:center;gap:3px;padding:3px 6px;border-radius:6px;background:var(--success-soft);color:var(--success-text);font-size:10px;white-space:nowrap}
+.ci-asset-pending{padding:3px 6px;color:var(--ui-text-muted);font-size:10px;white-space:nowrap}
+.ci-asset-retry{padding:3px 8px;border:1px solid rgba(217,45,32,.32);border-radius:6px;background:#fff;color:var(--danger-text);font-size:10px;cursor:pointer}
+.ci-asset-retry:hover:not(:disabled){border-color:var(--danger-text)}
+.ci-asset-retry:disabled{opacity:.5;cursor:not-allowed}
 .ci-error{padding:2px 0}
 .ci-error strong{color:var(--danger-text);font-size:11px}
 .ci-error p{margin:5px 0 0;color:var(--danger-text);font-size:11.5px;line-height:1.55;overflow-wrap:anywhere}

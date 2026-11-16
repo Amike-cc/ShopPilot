@@ -68,3 +68,17 @@ export function chatImageSourceFromDataUrl(dataUrl: string, name = 'reference.pn
 export function chatImageSaveName(index: number, now = Date.now()): string {
   return `chat-image-${now}-${Math.max(1, Math.round(index))}.png`
 }
+
+/**
+ * 自动入库时的素材名（2026-11-17）。
+ *
+ * 生成即入库，一次可能同时写 4 张，名字必须能一眼看出"哪一轮、第几张"：
+ * `对话生图-1117-0054-03`。不用毫秒时间戳是因为素材库列表按名称搜时，日期+序号更好读；
+ * 真正的唯一性由条目 id 保证，重名不会顶掉别人。
+ */
+export function chatImageAssetName(index: number, now = Date.now()): string {
+  const at = new Date(now)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const stamp = `${pad(at.getMonth() + 1)}${pad(at.getDate())}-${pad(at.getHours())}${pad(at.getMinutes())}`
+  return `对话生图-${stamp}-${pad(Math.max(1, Math.round(index)))}`
+}

@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import {
   buildChatImagePrompt,
+  chatImageAssetName,
   chatImageRatioLabel,
   chatImageRequestSize,
   clampChatImageCount,
@@ -19,6 +20,10 @@ export interface ChatImageResult {
   url: string
   model: string
   elapsedMs: number
+  /** 已进素材库的条目 id（2026-11-17：生成即入库，不再等用户点按钮） */
+  assetId?: string
+  /** 入库失败原因（如素材库满）；图片仍然可看、可手动重试入库 */
+  assetError?: string
 }
 
 /**
@@ -152,6 +157,48 @@ export function useChatImage() {
   }
 
   /**
+   * 把这一轮生成的图片**全部**写进素材库（2026-11-17 用户要求"生成的所有图片都要放在素材库"）。
+   *
+   * 三个判断：
+   * · 不 await：图先上屏，入库逐张后台做——4 张图串行写盘要 1–3 秒，不能把"生成中"拖长；
+   * · 逐张报错：素材库满（`ASSET_LIBRARY_FULL`）时**不能**整轮静默丢，那张标 `assetError` 留重试按钮，
+   *   其余成功的照常标记；
+   * · 去重交给主进程（sha256）：接口重复返回同一张时不会把库塞满，值当"库里已有"。
+   */
+  async function persistGeneratedImages(images: ChatImageResult[], shortfall: string): Promise<void> {
+    let saved = 0
+    let duplicated = 0
+    const failures: string[] = []
+    for (const [index, image] of images.entries()) {
+      if (image.assetId) { saved += 1; continue }
+      try {
+        const result = await window.shopilot.assets.addDataUrl({
+          dataUrl: image.url,
+          name: chatImageAssetName(index + 1),
+          tags: ['AI生成'],
+          source: 'chat-image'
+        })
+        if (!result.ok) throw new Error(result.error.message)
+        const item = result.data?.item as { id?: string } | undefined
+        image.assetId = String(item?.id || '')
+        if (result.data?.duplicate) duplicated += 1
+        else saved += 1
+        image.assetError = ''
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        image.assetError = message
+        if (!failures.includes(message)) failures.push(message)
+      }
+    }
+    const parts: string[] = []
+    if (saved) parts.push(`已存入素材库 ${saved} 张`)
+    if (duplicated) parts.push(`其中 ${duplicated} 张库里已有`)
+    if (failures.length) parts.push(`有 ${images.length - saved - duplicated} 张没能存入素材库：${failures.join('；')}`)
+    if (shortfall) parts.push(shortfall)
+    if (parts.length) say(parts.join('；'), failures.length > 0)
+  }
+
+  /**
    * 一次生成（重构 2026-11-16）。
    *
    * 之前 `send()` 把"读输入框 / 读选择器 / 清引用 / 发请求"全揉在一起，导致两件事做不到：
@@ -237,6 +284,11 @@ export function useChatImage() {
         .map(item => item?.b64Json ? `data:${item.mimeType || 'image/png'};base64,${item.b64Json}` : String(item?.url || ''))
         .filter(Boolean)
       if (!images.length) throw new Error('接口没有返回可预览的图片')
+      const results: ChatImageResult[] = images.map(url => ({
+        url,
+        model: String(data.model || requestedModel || '—'),
+        elapsedMs: Number(data.elapsedMs || 0)
+      }))
       messages.value.push({
         id: id('assistant'),
         role: 'assistant',
@@ -250,13 +302,11 @@ export function useChatImage() {
           ratioLabel: chatImageRatioLabel(requestedRatio),
           count: requested
         },
-        images: images.map(url => ({
-          url,
-          model: String(data.model || requestedModel || '—'),
-          elapsedMs: Number(data.elapsedMs || 0)
-        }))
+        images: results
       })
-      if (images.length < requested) say(`请求 ${requested} 张，接口实际返回 ${images.length} 张`)
+      const shortfall = images.length < requested ? `请求 ${requested} 张，接口实际返回 ${images.length} 张` : ''
+      // 生成即入库（2026-11-17 用户要求）：不 await，图先上屏，入库在后台逐张完成
+      void persistGeneratedImages(results, shortfall)
     } catch (error) {
       messages.value.push({
         id: id('assistant'),
@@ -366,6 +416,7 @@ export function useChatImage() {
     send,
     submit,
     retry,
+    persistGeneratedImages,
     cancel,
     cancelable,
     say,

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   buildChatImagePrompt,
+  chatImageAssetName,
   chatImageRatioLabel,
   chatImageRequestSize,
   chatImageSaveName,
@@ -50,6 +51,14 @@ describe('对话生图：规则', () => {
     expect(source).toEqual({ name: 'a.png', mimeType: 'image/png', b64Json: 'AAAA' })
     expect(chatImageSourceFromDataUrl('https://example.com/a.png')).toBeNull()
     expect(chatImageSaveName(2, 1700000000000)).toBe('chat-image-1700000000000-2.png')
+  })
+
+  it('自动入库的素材名带日期与序号（便于在素材库里按名字找轮次）', () => {
+    const at = new Date(2026, 10, 17, 0, 54, 12).getTime()
+    expect(chatImageAssetName(1, at)).toBe('对话生图-1117-0054-01')
+    expect(chatImageAssetName(12, at)).toBe('对话生图-1117-0054-12')
+    // 0 / 负数按第 1 张算，不生成 -00
+    expect(chatImageAssetName(0, at)).toBe('对话生图-1117-0054-01')
   })
 
   it('比例标签与下拉框同源：未知 key 原样返回、空值给破折号，不编造', () => {
@@ -191,6 +200,93 @@ describe('对话生图：失败重试', () => {
     await chat.retry('legacy-fail')
     expect(calls).toHaveLength(0)
     expect(chat.notice.value).toContain('无法重试')
+  })
+})
+
+/**
+ * 2026-11-17 用户要求「生成的所有图片都要放在素材库中」：
+ * 生成成功即写库，不等用户点按钮；库满等失败要逐张如实标注，不能静默丢。
+ */
+describe('对话生图：生成即入库', () => {
+  afterEach(() => { delete (globalThis as { window?: unknown }).window })
+
+  function stubBridge(plan: Array<'ok' | 'duplicate' | 'full'>) {
+    const added: Array<Record<string, unknown>> = []
+    ;(globalThis as { window?: unknown }).window = {
+      shopilot: {
+        ai: {
+          imageConfigGet: async () => ({
+            ok: true,
+            data: { imageModel: 'cfg-model', hasImageKey: true, imageEndpoint: 'https://e', resolvedImageEndpoint: 'https://r' }
+          }),
+          generateImage: async () => ({
+            ok: true,
+            data: {
+              model: 'gpt-image-1',
+              elapsedMs: 900,
+              images: [{ b64Json: 'AAAA', mimeType: 'image/png' }, { b64Json: 'BBBB', mimeType: 'image/png' }]
+            }
+          }),
+          saveImage: async () => ({ ok: true, data: {} })
+        },
+        assets: {
+          addDataUrl: async (input: Record<string, unknown>) => {
+            added.push(input)
+            const step = plan.shift() || 'ok'
+            if (step === 'full') return { ok: false, error: { message: '素材库最多 2000 张，请先删掉一些再导入' } }
+            return { ok: true, data: { item: { id: `ast_${added.length}` }, duplicate: step === 'duplicate' } }
+          }
+        }
+      }
+    }
+    return added
+  }
+
+  it('生成的每一张都写进素材库，并标上条目 id', async () => {
+    const added = stubBridge(['ok', 'ok'])
+    const chat = useChatImage()
+    chat.draft.value = '白色背景的托特包'
+    chat.imageCount.value = 2
+    await chat.send()
+    // 入库是后台异步做的：等它跑完
+    for (let i = 0; i < 50 && !chat.messages.value.some(m => m.images?.every(img => img.assetId)); i++) await Promise.resolve()
+
+    const images = chat.messages.value.find(m => m.role === 'assistant')?.images || []
+    expect(added).toHaveLength(2)
+    expect(images.map(img => img.assetId)).toEqual(['ast_1', 'ast_2'])
+    expect(added[0]?.source).toBe('chat-image')
+    expect(String(added[0]?.name)).toMatch(/^对话生图-\d{4}-\d{4}-01$/)
+    expect(chat.notice.value).toContain('已存入素材库 2 张')
+  })
+
+  it('库满时逐张标错：图仍然能看，并给出失败原因（不静默丢）', async () => {
+    stubBridge(['ok', 'full'])
+    const chat = useChatImage()
+    chat.draft.value = '春季街拍'
+    chat.imageCount.value = 2
+    await chat.send()
+    for (let i = 0; i < 50 && !chat.messages.value.some(m => m.images?.some(img => img.assetError)); i++) await Promise.resolve()
+
+    const images = chat.messages.value.find(m => m.role === 'assistant')?.images || []
+    expect(images[0]?.assetId).toBeTruthy()
+    expect(images[1]?.assetId).toBeUndefined()
+    expect(images[1]?.assetError).toContain('素材库最多 2000 张')
+    expect(chat.notice.value).toContain('没能存入素材库')
+    expect(chat.noticeIsError.value).toBe(true)
+  })
+
+  it('库里已有同一张（sha256 去重）算成功，不算失败', async () => {
+    stubBridge(['duplicate', 'duplicate'])
+    const chat = useChatImage()
+    chat.draft.value = '重复图'
+    chat.imageCount.value = 2
+    await chat.send()
+    for (let i = 0; i < 50 && !chat.messages.value.some(m => m.images?.every(img => img.assetId)); i++) await Promise.resolve()
+
+    const images = chat.messages.value.find(m => m.role === 'assistant')?.images || []
+    expect(images.every(img => Boolean(img.assetId))).toBe(true)
+    expect(images.every(img => !img.assetError)).toBe(true)
+    expect(chat.noticeIsError.value).toBe(false)
   })
 })
 

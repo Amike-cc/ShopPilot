@@ -179,9 +179,13 @@ describe('素材库页面与对话生图互通', () => {
     expect(chatPage).toContain('setReference(pending)')
   })
 
-  it('对话生图结果可存入素材库，来源标记为 AI 生成', () => {
-    expect(chatPage).toContain('chat-image-to-library-')
-    expect(chatPage).toContain("source: 'chat-image'")
-    expect(chatPage).toContain("tags: ['AI生成']")
+  it('对话生图结果自动入库（2026-11-17 起不再靠手动按钮），来源标记为 AI 生成', () => {
+    // 入库改到 composable 里：生成成功即写库，页面只负责显示状态
+    const chatComposable = read('apps/desktop/src/renderer/src/features/workbench/use-chat-image.ts')
+    expect(chatComposable).toContain('persistGeneratedImages')
+    expect(chatComposable).toContain("source: 'chat-image'")
+    expect(chatComposable).toContain("tags: ['AI生成']")
+    expect(chatPage).toContain('chat-image-asset-saved-')
+    expect(chatPage).not.toContain('chat-image-to-library-')
   })
 })
