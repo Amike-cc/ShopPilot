@@ -41,7 +41,20 @@
                 <span>{{ message.params.ratioLabel }}</span>
                 <span>{{ message.params.count }} 张</span>
               </div>
-              <div v-if="message.error" class="ci-error" role="alert">
+              <div v-if="message.canceled" class="ci-canceled" data-test="chat-image-canceled">
+                <strong>已取消生成</strong>
+                <p>这次请求已中断，没有产生结果。</p>
+                <button
+                  type="button"
+                  class="ci-retry"
+                  :data-test="`chat-image-retry-${message.id}`"
+                  :disabled="busy"
+                  @click="retry(message.id)"
+                >
+                  <AppIcon name="refresh" :size="13" />按原参数重试
+                </button>
+              </div>
+              <div v-else-if="message.error" class="ci-error" role="alert">
                 <strong>生成失败</strong>
                 <p>{{ message.error }}</p>
                 <button
@@ -121,8 +134,11 @@
             @paste="onPaste"
             @keydown.enter.exact.prevent="sendMessage"
           ></textarea>
-          <button type="button" class="ci-send" data-test="chat-image-send" :disabled="!draft.trim() || busy || !configured" @click="sendMessage">
-            <AppIcon name="arrow-right" :size="15" />{{ busy ? '生成中…' : '发送' }}
+          <button v-if="busy" type="button" class="ci-send ci-send-cancel" data-test="chat-image-cancel" :disabled="!cancelable" @click="cancel">
+            <AppIcon name="close" :size="14" />{{ cancelable ? '取消' : '收尾中…' }}
+          </button>
+          <button v-else type="button" class="ci-send" data-test="chat-image-send" :disabled="!draft.trim() || !configured" @click="sendMessage">
+            <AppIcon name="arrow-right" :size="15" />发送
           </button>
         </div>
         <p class="ci-hint">
@@ -176,6 +192,8 @@ const {
   reset,
   send,
   retry,
+  cancel,
+  cancelable,
   say,
   saveImage
 } = useChatImage()
@@ -387,6 +405,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
 .ci-retry{display:inline-flex;align-items:center;gap:4px;margin-top:9px;padding:3px 9px;border:1px solid rgba(217,45,32,.32);border-radius:6px;background:#fff;color:var(--danger-text);font-size:10.5px;cursor:pointer}
 .ci-retry:hover:not(:disabled){border-color:var(--danger-text)}
 .ci-retry:disabled{opacity:.5;cursor:not-allowed}
+/* 取消后的灰色态：取消不是失败，别用红色 */
+.ci-canceled{padding:2px 0;color:var(--ui-text-muted)}
+.ci-canceled strong{display:block;color:var(--ui-text-soft);font-size:11px}
+.ci-canceled p{margin:5px 0 0;font-size:11.5px;line-height:1.55}
+.ci-canceled .ci-retry{color:var(--ui-text-soft);border-color:var(--ui-border)}
+.ci-canceled .ci-retry:hover:not(:disabled){border-color:var(--brand-border);color:var(--brand-text)}
+.ci-send-cancel{border-color:rgba(217,45,32,.35);background:#fff;color:var(--danger-text)}
 /* 结果图放大：遮罩层单独放在 body 上（Teleport），不受气泡 overflow 裁剪 */
 .ci-lightbox{position:fixed;inset:0;z-index:var(--z-overlay);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:32px;background:rgba(8,12,22,.84);backdrop-filter:blur(4px)}
 .ci-lightbox img{max-width:min(92vw,1200px);max-height:calc(100vh - 120px);object-fit:contain;border-radius:10px;box-shadow:0 24px 80px rgba(0,0,0,.5);cursor:zoom-out}

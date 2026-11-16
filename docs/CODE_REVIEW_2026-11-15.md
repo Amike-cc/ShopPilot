@@ -341,3 +341,36 @@ Electron **默认不提供右键菜单**。项目里 `store-context-menu.ts` 只
 - 单测 `tests/unit/chat-image.test.ts` **15 项**：新增重试两例（替换 + 原参数、无 prompt 不给重试）、控制条搬家守卫、滚动策略守卫。
 - 真机 `chat-image-cdp-verify.js`（本机 mock，不烧额度）**19/19**：控制条在输入框上方 / 结果图放大 + Esc 关闭 / 失败出现重试按钮 / 重试替换且不重复追加 / 重试沿用原参数 / 粘贴截图成为参考图 / 存入素材库有成功提示。
 - 四门槛：`tsc` 0 error、`eslint .` 0 error / 1131 warning、`vitest` 167 files **1725 passed**、`pnpm build` 通过。
+
+---
+
+## 十一、追加：对话生图「生成中取消」（2026-11-17 00:00）
+
+用户在这天重复了昨晚那两句需求并追加"重构所有功能"。先核了实际状态：**0.9.41 里已经有**参数显示与上一轮重构（真实配置下实测：`模型 gpt-image-2.5 / 比例 1:1（select）/ 张数 1（select）` 就在输入框上方 y=758，消息里也带参数行）。所以这一轮做的是**还缺的那一块**：取消。
+
+### 为什么"取消"必须下到主进程
+
+渲染层自己能做的只是"别显示结果"——上游请求照样在跑，额度照样花掉。要真的停下，必须中断主进程里的 `fetch`。改动链路（四件套缺一不可）：
+
+1. `IPC_CHANNELS.AI_IMAGE_CANCEL`（`ai:image:cancel`）；
+2. `ai-client.generateImage({ signal })`：把外部 signal 与超时 signal 合成一条
+   `AbortSignal.any([timeoutAc.signal, opts.signal])` —— fetch 只吃一个 signal，漏一个就是"点了取消还在跑"；
+3. `ai-handlers`：`inFlightImageRequests: Map<cancelKey, AbortController>`，生成时登记、`finally` 里只删自己那一份（并发下同 key 可能已被覆盖），取消通道 `abort()`；
+4. 渲染层 `cancelKey` 每次请求新生成（重试也新生成，复用会取消到别人的请求）。
+
+### 语义判断
+
+- **取消 ≠ 失败**：`AbortError` 先分辨 `opts.signal.aborted`（人点的）与超时，前者抛 `AI_CANCELLED / 已取消生成`，后者仍是 `AI_TIMEOUT`。
+- **取消也要留一条消息**：灰色「已取消生成」+「按原参数重试」，否则用户点错了得重新打一遍提示词。
+- **取消期间不提前释放 busy**：请求收尾统一走 `finally`；提前放开会出现"空窗里又点一次发送"的双发。
+- `cancelKey` 由渲染层生成（主进程的 `requestId` 是事后审计用，调用方拿不到），同名后到者覆盖。
+
+### 验证
+
+- 单测 18 项（新增 3 项）：取消后是"已取消"而非失败、cancelKey 真的交给主进程、点取消发出的 key 与这次请求一致；另有接线守卫（通道/注册/preload/类型声明/`AbortSignal.any`/`AI_CANCELLED` 六处文本）。
+- 真机 `chat-image-cdp-verify.js` **22/22**（新增 3 项）：mock 对 `SLOW_IMAGE` 拖 5 秒 → 取消按钮出现且可点 → 取消后立刻收尾（已取消气泡、无图、无 `role=alert`、notice 含"已取消"）→ 该消息可重试。
+- 四门槛：`tsc` 0 error、`eslint .` 0 error、`vitest` 167 files / 1740 passed、`pnpm build` 通过。
+
+### 这一轮没做的
+
+多张参考图（接口是数组，但产品语义是单张"基于这张改"）、消息虚拟化（base64 常驻内存，需要先量级）、生成历史持久化（关掉页面就没了——这是目前最大的功能缺口，属于独立设计）。

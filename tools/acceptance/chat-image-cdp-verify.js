@@ -121,6 +121,16 @@ function startMockServer() {
         return
       }
       // multipart 里中文是 utf8 字节，用 latin1 读到的 body 也能匹配 ASCII 标记
+      if (body.includes('SLOW_IMAGE')) {
+        // 取消用例：上游"很慢"，给用户留出点取消的时间窗
+        setTimeout(() => {
+          try {
+            res.writeHead(200, { 'content-type': 'application/json' })
+            res.end(JSON.stringify({ model: 'mock-image', data: [{ b64_json: b64, mime_type: 'image/jpeg' }] }))
+          } catch { /* 客户端已中止：socket 关了，写不进去是预期的 */ }
+        }, 5000)
+        return
+      }
       if (body.includes('RETRY_ONCE') && retryFailures === 0) {
         retryFailures += 1
         res.writeHead(500, { 'content-type': 'application/json' })
@@ -293,6 +303,44 @@ async function main() {
     `)
     check('粘贴截图即作为下一轮参考图', pasted.chip && pasted.text.includes('pasted-shot'), JSON.stringify(pasted))
     await ui.send('Page.captureScreenshot', { format: 'png' }).then(result => fs.writeFileSync(path.join(OUT, 'chat-image-refactor.png'), Buffer.from(result.data, 'base64')))
+
+    // 4) 生成中取消（2026-11-17）：mock 对 SLOW_IMAGE 拖 5 秒，点取消应立刻收尾且不留失败态
+    //    先清掉上一步留下的参考图，避免这轮走 /images/edits 干扰判断
+    await ui.eval(`
+      const chip = document.querySelector('[data-test="chat-image-reference"]')
+      const btn = chip && chip.querySelector('button')
+      if (btn) btn.click()
+      await new Promise(r => setTimeout(r, 300))
+      return true
+    `)
+    await setText(ui, '[data-test="chat-image-input"]', 'SLOW_IMAGE 慢速用例：白色背景的保温杯')
+    await click(ui, '[data-test="chat-image-send"]')
+    const cancelVisible = await waitFor(ui, `return Boolean(document.querySelector('[data-test="chat-image-cancel"]'))`, 8000)
+    const cancelClicked = cancelVisible
+      ? await ui.eval(`
+          const btn = document.querySelector('[data-test="chat-image-cancel"]')
+          if (!btn) return false
+          btn.click()
+          return true
+        `)
+      : false
+    const cancelled = await waitFor(ui, `return Boolean(document.querySelector('[data-test="chat-image-canceled"]'))`, 12000)
+    const cancelState = await ui.eval(`
+      const rows = [...document.querySelectorAll('[data-test="chat-image-assistant-message"]')]
+      const last = rows[rows.length - 1]
+      return {
+        canceled: Boolean(document.querySelector('[data-test="chat-image-canceled"]')),
+        lastHasImage: Boolean(last && last.querySelector('img')),
+        lastHasError: Boolean(last && last.querySelector('[role="alert"]')),
+        notice: (document.querySelector('.ci-notice')?.textContent || '').trim(),
+        retryable: Boolean(last && last.querySelector('[data-test^="chat-image-retry-"]'))
+      }
+    `)
+    check('生成中可点取消（按钮出现且可点）', cancelVisible && cancelClicked, JSON.stringify({ cancelVisible, cancelClicked }))
+    check('取消后立刻收尾：已取消气泡 + 无图 + 不算失败',
+      cancelled && cancelState.canceled && !cancelState.lastHasImage && !cancelState.lastHasError && cancelState.notice.includes('已取消'),
+      JSON.stringify(cancelState))
+    check('取消的消息可「按原参数重试」', cancelState.retryable, JSON.stringify(cancelState))
   } catch (error) {
     check('验收执行未抛异常', false, String(error?.stack || error))
     console.error(appLog.split('\n').slice(-30).join('\n'))

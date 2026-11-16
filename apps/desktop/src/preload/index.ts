@@ -379,8 +379,11 @@ const api = {
     clearImageKey: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_KEY_CLEAR),
     testImage: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_TEST),
     listImageModels: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_MODELS_LIST),
-    generateImage: (input: { prompt: string; size?: string; n?: number; confirmed?: boolean; sourceImages?: Array<{ name: string; mimeType: string; b64Json: string }> }): Promise<IPCResult> =>
+    generateImage: (input: { prompt: string; size?: string; n?: number; confirmed?: boolean; cancelKey?: string; sourceImages?: Array<{ name: string; mimeType: string; b64Json: string }> }): Promise<IPCResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_GENERATE, JSON.parse(JSON.stringify(input))),
+    // 取消正在进行的生图（按 cancelKey；主进程中断 fetch，额度不会被"丢结果"白白消耗完还继续跑）
+    cancelImage: (cancelKey: string): Promise<IPCResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_CANCEL, { cancelKey: String(cancelKey).slice(0, 64) }),
     // 把生成结果存到本地（不传 outputPath 时主进程弹"另存为"）
     saveImage: (input: { b64Json: string; mimeType?: string; suggestedName?: string; outputPath?: string }): Promise<IPCResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_SAVE, JSON.parse(JSON.stringify(input))),

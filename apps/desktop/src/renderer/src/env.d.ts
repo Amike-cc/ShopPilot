@@ -268,7 +268,8 @@ declare global {
         clearImageKey: () => Promise<IPCResult>
         testImage: () => Promise<IPCResult>
         listImageModels: () => Promise<IPCResult>
-        generateImage: (input: { prompt: string; size?: string; n?: number; confirmed?: boolean; sourceImages?: Array<{ name: string; mimeType: string; b64Json: string }> }) => Promise<IPCResult>
+        generateImage: (input: { prompt: string; size?: string; n?: number; confirmed?: boolean; cancelKey?: string; sourceImages?: Array<{ name: string; mimeType: string; b64Json: string }> }) => Promise<IPCResult>
+        cancelImage: (cancelKey: string) => Promise<IPCResult>
         // 生成结果落盘与定位（不传 outputPath 时主进程弹"另存为"）
         saveImage: (input: { b64Json: string; mimeType?: string; suggestedName?: string; outputPath?: string }) => Promise<IPCResult>
         revealImage: (path: string) => Promise<IPCResult>

@@ -419,7 +419,7 @@ function describeNetworkCause(error: any): string {
  * 由界面在调用前完成费用确认。存在上传图时使用明确推导出的 `/images/edits`
  * multipart 端点；供应商不支持该端点时返回真实错误，不回退成伪造结果。
  */
-export async function generateImage(opts: { prompt: string; size?: string; n?: number; sourceImages?: AiImageSource[] }): Promise<AiImageResult> {
+export async function generateImage(opts: { prompt: string; size?: string; n?: number; sourceImages?: AiImageSource[]; signal?: AbortSignal }): Promise<AiImageResult> {
   const cfg = getAiConfig()
   const key = getAiImageKey()
   if (!key || !key.trim()) throw new AiError('AI_IMAGE_NOT_CONFIGURED', '未配置生图 API Key（设置 → AI 配置 → 生图 API）')
@@ -448,8 +448,11 @@ export async function generateImage(opts: { prompt: string; size?: string; n?: n
   const endpoint = normalizedSources.length ? imageEditUrlFromGeneration(generationEndpoint) : generationEndpoint
   if (!endpoint) throw new AiError('AI_BAD_ENDPOINT', '当前图片地址不支持参考图编辑（需要明确的 /images/generations 路径）')
   const timeoutMs = cfg.imageTimeoutMs
-  const ac = new AbortController()
-  const timer = setTimeout(() => ac.abort(), timeoutMs)
+  // 超时与用户取消都要能中断请求：合成一条 signal。
+  // 为什么不用两个 AbortController 各挂一处——fetch 只吃一个 signal，漏掉哪一个都是"点了取消还在跑"。
+  const timeoutAc = new AbortController()
+  const timer = setTimeout(() => timeoutAc.abort(), timeoutMs)
+  const signal = opts.signal ? AbortSignal.any([timeoutAc.signal, opts.signal]) : timeoutAc.signal
   const t0 = Date.now()
   let phase = 'request'
   try {
@@ -472,7 +475,7 @@ export async function generateImage(opts: { prompt: string; size?: string; n?: n
       headers = buildChatRequestHeaders(key)
     }
     logMain('info', `[ai:image] generate start mode=${normalizedSources.length ? 'edit' : 'generation'} endpoint=${imageEndpointForLog(endpoint)} model=${model} sources=${normalizedSources.length} n=${n} timeoutMs=${timeoutMs}`)
-    const res = await fetch(endpoint, { method: 'POST', headers, body, signal: ac.signal })
+    const res = await fetch(endpoint, { method: 'POST', headers, body, signal })
     phase = 'response-body'
     logMain('info', `[ai:image] response headers status=${res.status} contentType=${String(res.headers.get('content-type') || 'unknown').split(';')[0]} contentLength=${res.headers.get('content-length') || 'unknown'} elapsedMs=${Date.now() - t0}`)
     const bodyText = await res.text()
@@ -514,6 +517,11 @@ export async function generateImage(opts: { prompt: string; size?: string; n?: n
   } catch (e: any) {
     if (e instanceof AiError) throw e
     if (e?.name === 'AbortError') {
+      // 先分辨"人点的取消"和"超时"：两者都是 AbortError，混一起会把取消报成超时
+      if (opts.signal?.aborted) {
+        logMain('info', `[ai:image] generate cancelled by user phase=${phase} elapsedMs=${Date.now() - t0}`)
+        throw new AiError('AI_CANCELLED', '已取消生成')
+      }
       logMain('warn', `[ai:image] generate timeout phase=${phase} elapsedMs=${Date.now() - t0} timeoutMs=${timeoutMs}`)
       throw new AiError('AI_TIMEOUT', `图片生成在${phase === 'request' ? '等待上游响应' : '读取上游响应'}阶段超过 ${timeoutMs}ms 未返回`)
     }

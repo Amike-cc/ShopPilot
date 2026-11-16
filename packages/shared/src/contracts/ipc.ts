@@ -427,6 +427,8 @@ export const IPC_CHANNELS = {
   AI_IMAGE_MODELS_LIST: 'ai:image:models:list',
   // 生成图片（主进程持有 API Key，渲染层只提交受限提示词）
   AI_IMAGE_GENERATE: 'ai:image:generate',
+  // 取消正在进行的生图请求（按渲染层给的 cancelKey；主进程中断 fetch）
+  AI_IMAGE_CANCEL: 'ai:image:cancel',
   // 保存生成结果到本地磁盘（另存为对话框；带 outputPath 时直接写该路径，供验收脚本使用）
   AI_IMAGE_SAVE: 'ai:image:save',
   // 在文件管理器里定位刚保存的图片

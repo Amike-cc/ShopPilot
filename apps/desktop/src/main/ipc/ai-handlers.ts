@@ -50,6 +50,15 @@ function putSetting(key: string, value: unknown): void {
   `).run(key, JSON.stringify(value), Date.now())
 }
 
+/**
+ * 正在进行的生图请求（2026-11-17）：渲染层给 `cancelKey`，主进程据此中断 fetch。
+ *
+ * 为什么放在主进程：Key 与网络请求都只在这里，取消必须作用在**这一层**才真的停下上游请求
+ * （只在渲染层丢结果＝额度已经花掉、上游还在跑）。key 由渲染层生成（主进程的 requestId 是
+ * 事后审计用的，调用方拿不到），同名 key 后到者覆盖前者，避免并发时取消错对象。
+ */
+const inFlightImageRequests = new Map<string, AbortController>()
+
 export function registerAiHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.AI_CONFIG_GET, (event: IpcMainInvokeEvent): IPCResult => {
     try {
@@ -200,7 +209,7 @@ export function registerAiHandlers(): void {
 
   // 图片生成：只接受受限的提示词和用户明确选择的图片数据，API Key 和网络请求始终留在主进程。
   // 是否产生第三方费用由渲染层在调用前向用户明确确认；这里不自动重试、不伪造结果。
-  ipcMain.handle(IPC_CHANNELS.AI_IMAGE_GENERATE, async (event: IpcMainInvokeEvent, input: { prompt?: string; size?: string; n?: number; confirmed?: boolean; sourceImages?: Array<{ name?: string; mimeType?: string; b64Json?: string }> }): Promise<IPCResult> => {
+  ipcMain.handle(IPC_CHANNELS.AI_IMAGE_GENERATE, async (event: IpcMainInvokeEvent, input: { prompt?: string; size?: string; n?: number; confirmed?: boolean; cancelKey?: string; sourceImages?: Array<{ name?: string; mimeType?: string; b64Json?: string }> }): Promise<IPCResult> => {
     const requestId = randomUUID()
     try {
       assertTrusted(event)
@@ -221,9 +230,17 @@ export function registerAiHandlers(): void {
         b64Json: String(source?.b64Json || '')
       })) : []
       // model 字段不从渲染层透传；AiClient 会从设置中心读取唯一生图模型。
-      const result = await AiClient.generateImage({ prompt, size, n, sourceImages })
-      writeAudit('ai.generate', 'success', { requestId: auditRequestId(requestId, `${result.model}/${result.images.length}张`) })
-      return success(result)
+      const cancelKey = typeof input?.cancelKey === 'string' ? input.cancelKey.slice(0, 64) : ''
+      const controller = new AbortController()
+      if (cancelKey) inFlightImageRequests.set(cancelKey, controller)
+      try {
+        const result = await AiClient.generateImage({ prompt, size, n, sourceImages, signal: controller.signal })
+        writeAudit('ai.generate', 'success', { requestId: auditRequestId(requestId, `${result.model}/${result.images.length}张`) })
+        return success(result)
+      } finally {
+        // 只删自己那一份：并发场景下同一个 key 可能已被后来的请求覆盖
+        if (cancelKey && inFlightImageRequests.get(cancelKey) === controller) inFlightImageRequests.delete(cancelKey)
+      }
     } catch (e: any) {
       const denied = deniedResult(e)
       if (denied) return denied
@@ -231,6 +248,28 @@ export function registerAiHandlers(): void {
       writeAudit('ai.generate', 'failure', { requestId: auditRequestId(requestId, code) })
       logMain('warn', `[ai] 图片生成失败 ${code}: ${message}`)
       return failure(code, message)
+    }
+  })
+
+  /**
+   * 取消正在进行的生图请求（2026-11-17）。
+   *
+   * 语义：只中断**这一次**网络请求，不删已生成的结果、不写"失败"审计（用户取消不是故障）。
+   * 没有对应请求时返回 `{ cancelled: false }`——不抛错，因为"刚点了取消，请求恰好先结束"
+   * 是正常竞态，不是错误。
+   */
+  ipcMain.handle(IPC_CHANNELS.AI_IMAGE_CANCEL, async (event: IpcMainInvokeEvent, input?: { cancelKey?: string }): Promise<IPCResult> => {
+    try {
+      assertTrusted(event)
+      const cancelKey = typeof input?.cancelKey === 'string' ? input.cancelKey.slice(0, 64) : ''
+      const controller = cancelKey ? inFlightImageRequests.get(cancelKey) : null
+      if (!controller) return success({ cancelled: false })
+      inFlightImageRequests.delete(cancelKey)
+      controller.abort()
+      logMain('info', `[ai] 图片生成已由用户取消 key=${cancelKey.slice(0, 8)}…`)
+      return success({ cancelled: true })
+    } catch (e: any) {
+      return deniedResult(e) ?? failure('AI_CANCEL_FAILED', String(e?.message || e))
     }
   })
 

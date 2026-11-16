@@ -194,6 +194,72 @@ describe('对话生图：失败重试', () => {
   })
 })
 
+/**
+ * 2026-11-17：生成中取消。判断点是"取消"不能被渲染成失败，
+ * 且必须把同一个 cancelKey 交给主进程（否则主进程无从中断 fetch）。
+ */
+describe('对话生图：取消生成', () => {
+  afterEach(() => { delete (globalThis as { window?: unknown }).window })
+
+  function stubBridge(mode: 'cancelled' | 'slow') {
+    const generated: Array<Record<string, unknown>> = []
+    const cancelled: string[] = []
+    ;(globalThis as { window?: unknown }).window = {
+      shopilot: {
+        ai: {
+          imageConfigGet: async () => ({
+            ok: true,
+            data: { imageModel: 'cfg-model', hasImageKey: true, imageEndpoint: 'https://e', resolvedImageEndpoint: 'https://r' }
+          }),
+          generateImage: async (request: Record<string, unknown>) => {
+            generated.push(request)
+            if (mode === 'slow') {
+              // 永远不返回：模拟"上游很慢"，由测试主动调 cancel()
+              await new Promise(() => {})
+            }
+            return { ok: false, error: { code: 'AI_CANCELLED', message: '已取消生成' } }
+          },
+          cancelImage: async (cancelKey: string) => { cancelled.push(cancelKey); return { ok: true, data: { cancelled: true } } },
+          saveImage: async () => ({ ok: true, data: {} })
+        }
+      }
+    }
+    return { generated, cancelled }
+  }
+
+  it('取消后留一条"已取消"消息，不显示成失败，并且能按原参数重试', async () => {
+    const { generated } = stubBridge('cancelled')
+    const chat = useChatImage()
+    chat.draft.value = '木质桌面上的咖啡杯'
+    await chat.send()
+
+    const assistant = chat.messages.value.find(message => message.role === 'assistant')
+    expect(assistant?.canceled).toBe(true)
+    expect(assistant?.error).toBeUndefined()
+    expect(chat.notice.value).toContain('已取消生成')
+    // 取消键必须真的交给主进程，否则它无从中断请求
+    expect(String(generated[0]?.cancelKey || '')).toMatch(/^ci-/)
+    // 取消的消息要能重试
+    expect(assistant?.prompt).toBe('木质桌面上的咖啡杯')
+  })
+
+  it('点取消会把当前 cancelKey 发给主进程，且取消期间仍处于 busy', async () => {
+    const { generated, cancelled } = stubBridge('slow')
+    const chat = useChatImage()
+    chat.draft.value = '慢速测试'
+    const pending = chat.send()
+
+    // 等 generateImage 真的被调用（busy 已置位）
+    for (let i = 0; i < 50 && !generated.length; i++) await Promise.resolve()
+    expect(chat.busy.value).toBe(true)
+    expect(chat.cancelable.value).toBe(true)
+
+    await chat.cancel()
+    expect(cancelled).toEqual([generated[0]?.cancelKey])
+    pending.catch(() => {})
+  })
+})
+
 describe('对话生图：独立模块接线', () => {
   it('模块键、侧栏入口、页面路由、商城卡都存在', () => {
     expect(modules).toContain("'ai-chat-image'")
@@ -250,6 +316,26 @@ describe('对话生图：独立模块接线', () => {
     expect(page).toContain('function nearBottom()')
     expect(page).toContain('scrollToBottom(true)')
     expect(page).toContain('@load="scrollToBottom(false)"')
+  })
+
+  it('生成中可取消：按钮、已取消气泡与取消链路都在', () => {
+    expect(page).toContain('data-test="chat-image-cancel"')
+    expect(page).toContain('data-test="chat-image-canceled"')
+    expect(page).toContain('@click="cancel"')
+    const handlers = read('apps/desktop/src/main/ipc/ai-handlers.ts')
+    const preload = read('apps/desktop/src/preload/index.ts')
+    const envTypes = read('apps/desktop/src/renderer/src/env.d.ts')
+    const ipc = read('packages/shared/src/contracts/ipc.ts')
+    const client = read('apps/desktop/src/main/services/ai-client.ts')
+    // 通道、注册、preload、类型声明四件套，少一件取消就发不出去
+    expect(ipc).toContain("AI_IMAGE_CANCEL: 'ai:image:cancel'")
+    expect(handlers).toContain('IPC_CHANNELS.AI_IMAGE_CANCEL')
+    expect(handlers).toContain('inFlightImageRequests')
+    expect(preload).toContain('cancelImage: (cancelKey: string)')
+    expect(envTypes).toContain('cancelImage: (cancelKey: string)')
+    // 主进程必须把外部 signal 合进 fetch，并把取消与超时分开
+    expect(client).toContain('AbortSignal.any([timeoutAc.signal, opts.signal])')
+    expect(client).toContain("new AiError('AI_CANCELLED', '已取消生成')")
   })
 
   it('生图请求真实、带确认与参考图；保存走主进程另存为', () => {

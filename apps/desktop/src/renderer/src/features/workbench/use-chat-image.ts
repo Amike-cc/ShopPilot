@@ -55,6 +55,11 @@ export interface ChatImageMessage {
   prompt?: string
   images?: ChatImageResult[]
   error?: string
+  /**
+   * 用户主动取消（2026-11-17）。与 `error` 互斥：取消不是故障，不该显示成红色失败气泡，
+   * 也不该被审计成失败——但要留一条消息，让"按原参数重试"有落点。
+   */
+  canceled?: boolean
 }
 
 /** 一次生成的入参：失败重试时用它把"当时的选择"原样还原，而不是拿当前选择器去覆盖 */
@@ -95,7 +100,10 @@ export function useChatImage() {
   const configLoading = ref(false)
   const configError = ref('')
   let seq = 0
-
+  /** 当前在飞请求的取消键：渲染层生成、交给主进程中断 fetch（主进程的 requestId 调用方拿不到） */
+  let activeCancelKey = ''
+  /** 用户点了取消：主进程可能已经先返回，用它把"取消"和"真的失败"分开 */
+  let cancelRequested = false
   const model = computed(() => config.value?.imageModel || '')
   const configured = computed(() => Boolean(
     config.value?.hasImageKey && config.value?.imageEndpoint && config.value?.resolvedImageEndpoint && config.value?.imageModel
@@ -186,15 +194,44 @@ export function useChatImage() {
 
     busy.value = true
     phase.value = retrying ? '正在重试…' : '正在生成图片…'
+    // 每次请求一个取消键；重试也要重新生成，复用旧键会取消到别人的请求
+    const cancelKey = `ci-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    activeCancelKey = cancelKey
+    cancelRequested = false
     try {
       const result = await window.shopilot.ai.generateImage({
         prompt: buildChatImagePrompt(text, Boolean(source)),
         size: chatImageRequestSize(requestedRatio),
         n: requested,
         confirmed: true,
+        cancelKey,
         ...(source ? { sourceImages: [source] } : {})
       })
-      if (!result.ok) throw new Error(result.error.message)
+      if (!result.ok) {
+        // 用户取消：主进程回 AI_CANCELLED；本地也可能拿到别的码（请求恰好先失败），
+        // 以"点过取消"为准，避免把取消说成失败让用户去查配置
+        const code = String((result.error as { code?: string } | undefined)?.code || '')
+        if (cancelRequested || code === 'AI_CANCELLED') {
+          messages.value.push({
+            id: id('assistant'),
+            role: 'assistant',
+            text: '',
+            at: Date.now(),
+            prompt: text,
+            reference: attachment,
+            params: {
+              model: String(requestedModel || '—'),
+              ratio: requestedRatio,
+              ratioLabel: chatImageRatioLabel(requestedRatio),
+              count: requested
+            },
+            canceled: true
+          })
+          say('已取消生成，可点「按原参数重试」再来一次')
+          return
+        }
+        throw new Error(result.error.message)
+      }
       const data = (result.data || {}) as GenerateImageResponse
       const images = (Array.isArray(data.images) ? data.images : [])
         .map(item => item?.b64Json ? `data:${item.mimeType || 'image/png'};base64,${item.b64Json}` : String(item?.url || ''))
@@ -238,10 +275,32 @@ export function useChatImage() {
         error: error instanceof Error ? error.message : String(error)
       })
     } finally {
+      if (activeCancelKey === cancelKey) activeCancelKey = ''
       busy.value = false
       phase.value = ''
     }
   }
+
+  /**
+   * 取消正在进行的生图（2026-11-17）。
+   *
+   * 判断：渲染层只负责"告诉主进程停"，真正中断 fetch 在主进程。这里不立刻把 busy 置 false——
+   * 请求收尾（成功/取消/失败）会走同一条 finally，提前放开会让用户看到"空窗"时又点一次发送。
+   */
+  async function cancel(): Promise<void> {
+    const key = activeCancelKey
+    if (!busy.value || !key) return
+    cancelRequested = true
+    phase.value = '正在取消…'
+    try {
+      await window.shopilot.ai.cancelImage(key)
+    } catch {
+      // 主进程已经结束这次请求：走正常收尾即可，不额外打扰
+    }
+  }
+
+  /** 当前能否取消（UI 用它决定按钮是否可点） */
+  const cancelable = computed(() => busy.value && Boolean(activeCancelKey))
 
   /** 发送输入框里的内容（读取当前选择器） */
   async function send(): Promise<void> {
@@ -307,6 +366,8 @@ export function useChatImage() {
     send,
     submit,
     retry,
+    cancel,
+    cancelable,
     say,
     saveImage
   }
