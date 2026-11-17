@@ -2,7 +2,7 @@
 /**
  * 应用商城（v4 重设计 R1，2026-10-15；2026-11-13 起只负责商城）。
  *
- * AI 工具已拆成三个独立功能：各自有侧栏入口、页面和自己的模型设置；
+ * AI 工具已拆成四个独立功能：各自有侧栏入口、页面和自己的模型设置；
  * 商城只负责下载安装/卸载，不再保留「AI 创作」壳页。
  */
 import { computed, onMounted, ref } from 'vue'
@@ -15,7 +15,7 @@ import taxAppIcon from '../../assets/icons/app-tax.svg'
 import AppCenterExtensions from './AppCenterExtensions.vue'
 import { ensureAppModulesLoaded, isModuleInstalled, setModuleInstalled, type OptionalModuleKey } from './use-app-modules'
 
-type Page = 'stores' | 'analytics' | 'invoices' | 'tax' | 'settings' | 'assistant' | 'chat-image' | 'assets'
+type Page = 'stores' | 'analytics' | 'invoices' | 'tax' | 'settings' | 'assistant' | 'chat-image' | 'product-main' | 'assets'
 type AppTone = 'violet' | 'blue' | 'cyan' | 'orange' | 'indigo' | 'green' | 'pink' | 'slate' | 'amber'
 
 interface AppLink {
@@ -57,7 +57,7 @@ const businessApps: AppLink[] = [
   { key: 'tax', label: '涉税信息', description: '查看平台按季度报送的涉税经营数据与主体汇总。', note: '季度报送 · 只读核对', tone: 'green', icon: taxAppIcon, page: 'tax' }
 ]
 
-/** AI 工具：三个入口各自独立安装/卸载，不再由「AI 创作」整包控制。 */
+/** AI 工具：四个入口各自独立安装/卸载，不再由「AI 创作」整包控制。 */
 interface AiToolLink {
   key: OptionalModuleKey
   testId: string
@@ -72,6 +72,7 @@ interface AiToolLink {
 const aiTools: AiToolLink[] = [
   { key: 'ai-assistant', testId: 'apps-ai-assistant', label: 'AI 电商助手', description: '纯文本对话：讨论问题、整理思路、给出手动操作建议；不会读取或操作店铺与软件数据。', category: '对话', note: 'text', tone: 'violet', icon: aiAppIcon, page: 'assistant' },
   { key: 'ai-chat-image', testId: 'apps-ai-chat-image', label: '对话生图', description: '用聊天描述画面，连续追问；可基于上一张结果继续修改并保存。', category: '内容创作', note: 'image', tone: 'cyan', icon: aiAppIcon, page: 'chat-image' },
+  { key: 'ai-product-main', testId: 'apps-ai-product-main', label: '商品主图', description: '上传商品实拍图，生成白底/场景/平铺/细节主图；保持商品原样，结果自动存入素材库。', category: '内容创作', note: 'image', tone: 'pink', icon: aiAppIcon, page: 'product-main' },
   { key: 'ai-assets', testId: 'apps-ai-assets', label: '素材库', description: '集中管理上传与 AI 生成的图片，支持搜索、标签与一键作为生图参考。', category: '内容资产', note: 'library', tone: 'indigo', icon: aiAppIcon, page: 'assets' }
 ]
 const aiInstalledCount = computed(() => aiTools.filter(tool => isModuleInstalled(tool.key)).length)
@@ -229,7 +230,7 @@ function iconMask(url: string): Record<string, string> {
         <p v-if="moduleError" class="ac-notice error" role="alert">{{ moduleError }}</p>
         <AppCenterExtensions />
 
-        <!-- AI 工具：三个工具各自独立下载安装/卸载 -->
+        <!-- AI 工具：四个工具各自独立下载安装/卸载 -->
         <div class="ac-section ac-section-row">
           <h2>AI 工具</h2>
           <span class="ac-kind">可下载/卸载</span>

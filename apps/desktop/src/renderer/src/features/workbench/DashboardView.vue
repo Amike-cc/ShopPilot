@@ -290,6 +290,7 @@
         <UnifiedDataPage v-else-if="activePage === 'tax'" mode="tax" @open-store="openStoreFromPage" />
         <UnifiedSettingsPage v-else-if="activePage === 'settings'" :initial-tab="settingsTab" @close="closeSettings" />
         <UnifiedChatImagePage v-else-if="activePage === 'chat-image'" @go-home="navigateTo('overview')" @busy-change="chatImageBusy = $event" />
+        <UnifiedProductMainImagePage v-else-if="activePage === 'product-main'" @go-home="navigateTo('overview')" @busy-change="productMainBusy = $event" />
         <UnifiedAssetLibraryPage v-else-if="activePage === 'assets'" @go-home="navigateTo('overview')" @use-as-reference="navigateTo('chat-image')" />
         <UnifiedAssistantPage v-else-if="activePage === 'assistant'" />
         <UnifiedAppsPage v-else-if="activePage === 'apps'" @navigate="navigateTo" />
@@ -513,6 +514,7 @@ const UnifiedStorePage = defineAsyncComponent(() => import('./UnifiedStorePage.v
 const UnifiedDataPage = defineAsyncComponent(() => import('./UnifiedDataPage.vue'))
 const UnifiedSettingsPage = defineAsyncComponent(() => import('./UnifiedSettingsPage.vue'))
 const UnifiedChatImagePage = defineAsyncComponent(() => import('./UnifiedChatImagePage.vue'))
+const UnifiedProductMainImagePage = defineAsyncComponent(() => import('./UnifiedProductMainImagePage.vue'))
 const UnifiedAssetLibraryPage = defineAsyncComponent(() => import('./UnifiedAssetLibraryPage.vue'))
 const UnifiedAssistantPage = defineAsyncComponent(() => import('./UnifiedAssistantPage.vue'))
 const UnifiedAppsPage = defineAsyncComponent(() => import('./UnifiedAppsPage.vue'))
@@ -550,6 +552,7 @@ const navItems: NavItem[] = [
   { key: 'tax', label: '涉税信息', icon: 'percent' },
   { key: 'assistant', label: 'AI 电商助手', icon: 'sparkles' },
   { key: 'chat-image', label: '对话生图', icon: 'message' },
+  { key: 'product-main', label: '商品主图', icon: 'box' },
   { key: 'assets', label: '素材库', icon: 'image' },
   { key: 'apps', label: '应用商城', icon: 'grid' }
 ]
@@ -563,6 +566,7 @@ const OPTIONAL_PAGE_MODULE: Record<string, OptionalModuleKey> = {
   tax: 'tax',
   assistant: 'ai-assistant',
   'chat-image': 'ai-chat-image',
+  'product-main': 'ai-product-main',
   assets: 'ai-assets'
 }
 const visibleNavItems = computed(() => navItems.filter((item) => {
@@ -574,7 +578,7 @@ void ensureAppModulesLoaded()
 const navGroups = computed(() => [
   { key: 'main', title: '', items: visibleNavItems.value.filter(item => ['经营总览', '店铺管理'].includes(item.label)) },
   { key: 'ops', title: '运营', items: visibleNavItems.value.filter(item => ['数据分析', '发票中心', '涉税信息'].includes(item.label)) },
-  { key: 'ai', title: 'AI 工具', items: visibleNavItems.value.filter(item => ['AI 电商助手', '对话生图', '素材库'].includes(item.label)) },
+  { key: 'ai', title: 'AI 工具', items: visibleNavItems.value.filter(item => ['AI 电商助手', '对话生图', '商品主图', '素材库'].includes(item.label)) },
   { key: 'tools', title: '工具', items: visibleNavItems.value.filter(item => ['应用商城'].includes(item.label)) }
 ].filter(group => group.items.length > 0))
 /** 店铺搜索：只在店铺多到列表要滚的时候出现，少店铺时不占一行 */
@@ -589,7 +593,7 @@ const visibleStores = computed(() => {
 const PAGE_TITLES: Record<string, string> = {
   overview: '经营总览', browser: '店铺工作台', stores: '店铺管理',
   assistant: 'AI 电商助手', analytics: '数据分析', invoices: '发票中心', tax: '涉税信息', apps: '应用商城', settings: '设置中心',
-  'chat-image': '对话生图', assets: '素材库'
+  'chat-image': '对话生图', 'product-main': '商品主图', assets: '素材库'
 }
 const pageTitle = computed(() => PAGE_TITLES[activePage.value] || '经营总览')
 /**
@@ -607,11 +611,13 @@ function tickClock() {
   const pad = (n: number) => String(n).padStart(2, '0')
   nowLabel.value = `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
-type DashboardPage = 'overview' | 'browser' | 'stores' | 'analytics' | 'apps' | 'settings' | 'invoices' | 'tax' | 'assistant' | 'chat-image' | 'assets'
+type DashboardPage = 'overview' | 'browser' | 'stores' | 'analytics' | 'apps' | 'settings' | 'invoices' | 'tax' | 'assistant' | 'chat-image' | 'product-main' | 'assets'
 type SettingsTab = 'entry' | 'ai' | 'security' | 'extensions' | 'maintenance' | 'about'
 const activePage = ref<DashboardPage>('overview')
 /** 对话生图生成中：消息与结果只在页面内存里，切走会丢。 */
 const chatImageBusy = ref(false)
+/** 商品主图生成中：同样只在页面内存里；结果虽然会入库，但生成中的请求切页就白等了。 */
+const productMainBusy = ref(false)
 const settingsReturnPage = ref<DashboardPage>('overview')
 const settingsReturnStoreId = ref<string | null>(null)
 const settingsTab = ref<SettingsTab>('entry')
@@ -727,6 +733,11 @@ function preventBusyAiStudioExit() {
     showNotice('对话仍在生成图片，完成后再离开，避免丢失结果。')
     return true
   }
+  if (activePage.value === 'product-main' && productMainBusy.value) {
+    activeNav.value = '商品主图'
+    showNotice('商品主图仍在生成，完成后再离开，避免白等这一次请求。')
+    return true
+  }
   return false
 }
 function navigateTo(page: DashboardPage) {
@@ -771,6 +782,7 @@ function navigateTo(page: DashboardPage) {
   else if (page === 'tax') activeNav.value = '涉税信息'
   else if (page === 'apps') activeNav.value = '应用商城'
   else if (page === 'chat-image') activeNav.value = '对话生图'
+  else if (page === 'product-main') activeNav.value = '商品主图'
   else if (page === 'assets') activeNav.value = '素材库'
 }
 /** 设置中心页签白名单：环境面板等入口只允许跳到已知页签，未知值回落到默认「平台入口」 */

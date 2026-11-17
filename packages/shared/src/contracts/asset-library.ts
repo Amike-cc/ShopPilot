@@ -30,7 +30,7 @@ export const ASSET_LIBRARY_LIMITS = {
   maxTotalBytes: 2 * 1024 * 1024 * 1024
 } as const
 
-export type AssetLibrarySource = 'upload' | 'chat-image'
+export type AssetLibrarySource = 'upload' | 'chat-image' | 'product-main'
 
 export interface AssetLibraryItem {
   id: string
@@ -123,7 +123,7 @@ export function normalizeAssetListInput(raw: AssetLibraryListInput | null | unde
   const query = typeof input.query === 'string' ? input.query.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120) : ''
   const tag = typeof input.tag === 'string' ? input.tag.trim().slice(0, ASSET_LIBRARY_LIMITS.tag) : ''
   const source: AssetLibrarySource | 'all' =
-    input.source === 'chat-image' || input.source === 'upload' ? input.source : 'all'
+    input.source === 'chat-image' || input.source === 'product-main' || input.source === 'upload' ? input.source : 'all'
   const rawOffset = Number(input.offset)
   const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.min(Math.floor(rawOffset), 1_000_000) : 0
   const rawLimit = Number(input.limit)
@@ -177,5 +177,6 @@ export function formatAssetSize(bytes: unknown): string {
 }
 
 export function assetSourceLabel(source: AssetLibrarySource): string {
+  if (source === 'product-main') return 'AI 主图'
   return source === 'chat-image' ? 'AI 生成' : '本地上传'
 }

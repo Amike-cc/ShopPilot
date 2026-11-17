@@ -30,6 +30,7 @@
             <option value="all">全部来源</option>
             <option value="upload">本地上传</option>
             <option value="chat-image">AI 生成</option>
+            <option value="product-main">AI 主图</option>
           </select>
         </label>
         <div class="al-tag-filter" data-test="asset-library-tags">
@@ -46,7 +47,7 @@
       <div v-else-if="!libraryTotal" class="al-empty" data-test="asset-library-empty">
         <div class="al-empty-mark" aria-hidden="true"><AppIcon name="image" :size="28" /></div>
         <h1>把常用图片收进一个库</h1>
-        <p>导入商品图、场景图或对话生图的结果，按名称和标签检索；详情里可一键作为「对话生图」的下一轮参考图。</p>
+        <p>导入商品图、场景图或 AI 生成的主图，按名称和标签检索；详情里可一键作为「对话生图」的下一轮参考图。</p>
         <button type="button" class="al-button primary" data-test="asset-library-empty-import" @click="fileInput?.click()">导入第一张图片</button>
         <span class="al-empty-hint">支持 PNG / JPEG / WebP，单张不超过 20MB</span>
       </div>
@@ -512,6 +513,7 @@ onMounted(() => { void load() })
 .al-thumb-fallback{color:#aab2c5}
 .al-source{position:absolute;top:8px;left:8px;padding:3px 7px;border-radius:999px;background:rgba(23,31,49,.72);color:#fff;font-size:9px;letter-spacing:.02em}
 .al-source.chat-image{background:rgba(92,63,214,.8)}
+.al-source.product-main{background:rgba(192,44,124,.82)}
 .al-card-body{padding:10px 11px 11px}
 .al-card-body strong{display:block;overflow:hidden;font-size:12px;line-height:1.4;text-overflow:ellipsis;white-space:nowrap}
 .al-meta{display:block;margin-top:4px;color:var(--dash-text-muted);font-size:10px}

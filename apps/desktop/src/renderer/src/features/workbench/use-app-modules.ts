@@ -7,9 +7,9 @@
  */
 import { reactive } from 'vue'
 
-export type OptionalModuleKey = 'invoices' | 'tax' | 'ai-assistant' | 'ai-chat-image' | 'ai-assets'
+export type OptionalModuleKey = 'invoices' | 'tax' | 'ai-assistant' | 'ai-chat-image' | 'ai-product-main' | 'ai-assets'
 
-export const AI_TOOL_MODULE_KEYS: OptionalModuleKey[] = ['ai-assistant', 'ai-chat-image', 'ai-assets']
+export const AI_TOOL_MODULE_KEYS: OptionalModuleKey[] = ['ai-assistant', 'ai-chat-image', 'ai-product-main', 'ai-assets']
 
 export const OPTIONAL_MODULE_KEYS: OptionalModuleKey[] = ['invoices', 'tax', ...AI_TOOL_MODULE_KEYS]
 
@@ -23,6 +23,8 @@ const SETTING_KEY = 'ui.apps.installedModules'
 const CHAT_IMAGE_INTRODUCED_KEY = 'ui.apps.aiChatImageIntroduced'
 /** 素材库是 0.9.38 新增工具，用独立标记给老用户补装一次。 */
 const ASSET_LIBRARY_INTRODUCED_KEY = 'ui.apps.aiAssetsIntroduced'
+/** 商品主图是本版新增工具，用独立标记给老用户补装一次。 */
+const PRODUCT_MAIN_INTRODUCED_KEY = 'ui.apps.aiProductMainIntroduced'
 
 /** 缺省全部已安装：老用户升级后入口不消失；只有显式写过 [] 才会全部隐藏 */
 export const installedModules = reactive<Record<OptionalModuleKey, boolean>>({
@@ -30,6 +32,7 @@ export const installedModules = reactive<Record<OptionalModuleKey, boolean>>({
   tax: true,
   'ai-assistant': true,
   'ai-chat-image': true,
+  'ai-product-main': true,
   'ai-assets': true
 })
 
@@ -70,6 +73,10 @@ async function introduceAssetLibraryIfNeeded(list: string[]): Promise<void> {
   await introduceAiToolIfNeeded('ai-assets', ASSET_LIBRARY_INTRODUCED_KEY, list)
 }
 
+async function introduceProductMainIfNeeded(list: string[]): Promise<void> {
+  await introduceAiToolIfNeeded('ai-product-main', PRODUCT_MAIN_INTRODUCED_KEY, list)
+}
+
 /** 首次进入工作台/商城时读一次；读不到按全部已安装处理，绝不因为读失败藏入口 */
 export async function ensureAppModulesLoaded(): Promise<void> {
   if (loaded) return
@@ -88,6 +95,7 @@ export async function ensureAppModulesLoaded(): Promise<void> {
         }
         if (!legacyAi) {
           await introduceChatImageIfNeeded(list)
+          await introduceProductMainIfNeeded(list)
           await introduceAssetLibraryIfNeeded(list)
         }
       }

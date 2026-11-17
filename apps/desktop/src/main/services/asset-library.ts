@@ -58,6 +58,10 @@ function parseTags(raw: unknown): string[] {
   }
 }
 
+function normalizeSource(raw: unknown): AssetLibrarySource {
+  return raw === 'chat-image' || raw === 'product-main' ? raw : 'upload'
+}
+
 function mapItem(row: any): AssetLibraryItem {
   return {
     id: String(row.id),
@@ -67,7 +71,7 @@ function mapItem(row: any): AssetLibraryItem {
     width: Math.max(0, Number(row.width) || 0),
     height: Math.max(0, Number(row.height) || 0),
     tags: parseTags(row.tags_json),
-    source: row.source === 'chat-image' ? 'chat-image' : 'upload',
+    source: normalizeSource(row.source),
     thumbUrl: row.thumb_b64 ? `data:image/jpeg;base64,${String(row.thumb_b64)}` : '',
     createdAt: Number(row.created_at) || 0,
     updatedAt: Number(row.updated_at) || 0
@@ -142,7 +146,7 @@ function insertBuffer(input: {
   const now = Date.now()
   const name = normalizeAssetName(input.name, fallbackName())
   const tags = normalizeAssetTags(input.tags)
-  const source: AssetLibrarySource = input.source === 'chat-image' ? 'chat-image' : 'upload'
+  const source: AssetLibrarySource = normalizeSource(input.source)
   const thumb = makeThumb(input.buffer, size.width, size.height)
 
   writeFileSync(target, input.buffer)

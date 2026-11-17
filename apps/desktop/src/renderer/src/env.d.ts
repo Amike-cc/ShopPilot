@@ -275,8 +275,8 @@ declare global {
         revealImage: (path: string) => Promise<IPCResult>
       }
       assets: {
-        list: (input?: { query?: string; source?: 'upload' | 'chat-image' | 'all'; tag?: string; offset?: number; limit?: number }) => Promise<IPCResult>
-        addDataUrl: (input: { dataUrl: string; name?: string; tags?: string[]; source?: 'upload' | 'chat-image' }) => Promise<IPCResult>
+        list: (input?: { query?: string; source?: 'upload' | 'chat-image' | 'product-main' | 'all'; tag?: string; offset?: number; limit?: number }) => Promise<IPCResult>
+        addDataUrl: (input: { dataUrl: string; name?: string; tags?: string[]; source?: 'upload' | 'chat-image' | 'product-main' }) => Promise<IPCResult>
         update: (input: { id: string; name?: string; tags?: string[] }) => Promise<IPCResult>
         remove: (id: string) => Promise<IPCResult>
         read: (id: string) => Promise<IPCResult>

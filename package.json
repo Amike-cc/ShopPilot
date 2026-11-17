@@ -1,6 +1,6 @@
 {
   "name": "shopilot",
-  "version": "0.9.41",
+  "version": "0.9.42",
   "description": "ShopPilot - 电商店铺浏览器工作台",
   "private": true,
   "packageManager": "pnpm@10.34.7",
@@ -52,6 +52,7 @@
     "test:plugin-update": "node tools/acceptance/plugin-update-cdp-verify.js",
     "test:collection-history": "node tools/acceptance/collection-history-cdp-verify.js",
     "test:chat-image": "node tools/acceptance/chat-image-cdp-verify.js",
+    "test:product-main": "node tools/acceptance/product-main-image-cdp-verify.js",
     "test:assets": "node tools/acceptance/asset-library-cdp-verify.js",
     "test:product-image": "node tools/acceptance/product-image-cdp-verify.js",
     "test:product-image-pdd": "node tools/acceptance/product-image-pdd-verify.js",

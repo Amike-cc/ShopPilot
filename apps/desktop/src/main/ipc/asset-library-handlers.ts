@@ -46,7 +46,7 @@ function assertTrusted(event: IpcMainInvokeEvent): void {
 export function registerAssetLibraryHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.ASSETS_LIST, (event: IpcMainInvokeEvent, input?: {
     query?: string
-    source?: 'upload' | 'chat-image' | 'all'
+    source?: 'upload' | 'chat-image' | 'product-main' | 'all'
     tag?: string
     offset?: number
     limit?: number
