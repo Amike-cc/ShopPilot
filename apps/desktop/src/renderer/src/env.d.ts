@@ -20,6 +20,8 @@ export interface TabInfo {
   isPinned: boolean
   orderIndex: number
   loading?: boolean
+  canGoBack?: boolean
+  canGoForward?: boolean
   guestAttached?: boolean
   /** 采集专用页：不进标签栏、不占活动位，只由浏览器面板挂一个隐藏 webview 给它 */
   internal?: boolean
@@ -59,10 +61,11 @@ declare global {
           activate: (storeId: string, tabId: string) => Promise<IPCResult>
           close: (storeId: string, tabId: string) => Promise<IPCResult>
           closeMany: (input: { storeId: string, mode: 'ids' | 'others' | 'all', tabIds?: string[], keepTabId?: string, includePinned?: boolean }) => Promise<IPCResult>
+          reopen: (storeId: string) => Promise<IPCResult>
           reorder: (storeId: string, orderedTabIds: string[]) => Promise<IPCResult>
           setPinned: (storeId: string, tabId: string, pinned: boolean) => Promise<IPCResult>
           list: (storeId: string) => Promise<IPCResult>
-          control: (storeId: string, tabId: string, action: 'back' | 'forward' | 'reload') => Promise<IPCResult>
+          control: (storeId: string, tabId: string, action: 'back' | 'forward' | 'reload' | 'stop' | 'hard-reload') => Promise<IPCResult>
         }
         navigate: (storeId: string, tabId: string, url: string) => Promise<IPCResult>
         prepareInviteSquare: (storeId: string, input: any) => Promise<IPCResult>

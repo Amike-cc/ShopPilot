@@ -69,3 +69,57 @@ describe('浏览器：快捷键与标签操作', () => {
     expect(surface).toContain("case 'bookmark'")
   })
 })
+
+/**
+ * 2026-11-17 浏览器核心补齐：
+ * 前进后退真实可用性、停止加载、关闭标签恢复、地址栏搜索、后台标签不抢焦点。
+ */
+describe('浏览器：核心导航能力', () => {
+  it('前进/后退按钮按 canGoBack/canGoForward 置灰，加载中刷新变停止', () => {
+    expect(surface).toContain('data-test="browser-back"')
+    expect(surface).toContain(':disabled="!ws.activeTab?.canGoBack"')
+    expect(surface).toContain('data-test="browser-forward"')
+    expect(surface).toContain(':disabled="!ws.activeTab?.canGoForward"')
+    expect(surface).toContain('data-test="browser-stop"')
+    expect(surface).toContain('data-test="browser-reload"')
+    expect(surface).toContain("ws.tabControl('stop')")
+    expect(core).toContain('canGoBack: canNavigate(tab')
+    expect(core).toContain('canGoForward: canNavigate(tab')
+    expect(core).toContain("action === 'stop' && wc.isLoading()")
+    expect(core).toContain("action === 'hard-reload'")
+    expect(core).toContain('reloadIgnoringCache()')
+    // 加载开始/结束都要广播 tabs，否则界面在加载期间看不到 loading
+    const startLoading = core.slice(core.indexOf("wc.on('did-start-loading'"), core.indexOf("wc.on('did-stop-loading'"))
+    expect(startLoading).toContain('emitTabs(tab.storeId)')
+  })
+
+  it('Ctrl+Shift+T 恢复关闭的标签；Ctrl+Shift+R 忽略缓存刷新', () => {
+    expect(surface).toContain("key === 't' && event.shiftKey")
+    expect(surface).toContain('ws.reopenClosedTab()')
+    expect(surface).toContain("key === 'r' && event.shiftKey")
+    expect(surface).toContain("ws.tabControl('hard-reload')")
+    expect(core).toContain("emitShortcut('reopen-tab')")
+  })
+
+  it('关闭标签页由主进程记账，单关/批量关闭都覆盖', () => {
+    expect(core).toContain("from './closed-tab-stack'")
+    expect(core).toContain('shouldRememberClosedTab(tab)')
+    expect(core).toContain('export function reopenClosedTab')
+    expect(core).toContain('closedTabsByStore.set(storeId, popClosedTab(stack))')
+    expect(channels).toContain("BROWSER_TAB_REOPEN: 'browser:tab:reopen'")
+    expect(surface).toContain('data-test="tabs-menu-reopen"')
+    expect(surface).toContain('data-test="tabs-menu-duplicate"')
+    expect(surface).toContain('duplicateTabFromMenu')
+  })
+
+  it('地址栏既能开网址也能搜关键词，localhost 用 http', () => {
+    expect(surface).toContain('resolveBrowserAddress(urlDraft.value)')
+    expect(surface).toContain("resolved.kind === 'invalid'")
+    expect(surface).toContain('输入网址或搜索词')
+  })
+
+  it('页面要求后台开标签时不抢当前页；仍走同一条 createTab', () => {
+    expect(core).toContain("activate: disposition !== 'background-tab'")
+    expect(core).toContain('disposition=${String(disposition)}')
+  })
+})

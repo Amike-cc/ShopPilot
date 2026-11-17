@@ -729,6 +729,25 @@ app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_pro
 app.commandLine.appendSwitch('webrtc.ip_handling_policy', 'disable_non_proxied_udp')
 app.commandLine.appendSwitch('dns-prefetch-disable')
 
+/**
+ * 验收隔离（2026-11-17）：
+ *
+ * `--user-data-dir` 在 Chromium 里只是 profile 目录，Electron 的 `app.getPath('userData')`
+ * 默认仍是 `%APPDATA%/<app>`。于是验收脚本以为跑在临时目录里，实际读写的却是用户的真实
+ * 数据库——2026-11-17 浏览器验收当场把测试店铺写进了用户库。只在验收环境把两者对齐，
+ * 正常启动不受影响。
+ */
+if (process.env.SHOPILOT_ACCEPTANCE === '1') {
+  const userDataArg = process.argv.find(arg => arg.startsWith('--user-data-dir='))
+  if (userDataArg) {
+    try {
+      app.setPath('userData', userDataArg.slice('--user-data-dir='.length))
+    } catch {
+      // 路径无效时保持默认；验收日志里能看到后续 DB 路径，不静默伪造成功
+    }
+  }
+}
+
 // 单实例：两个实例同写一个 SQLite 库会互相干扰（M4 验收发现的结构性风险），
 // 第二次启动直接把已有窗口带到前台后退出。
 const gotTheLock = app.requestSingleInstanceLock()

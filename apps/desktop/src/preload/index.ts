@@ -68,10 +68,12 @@ const api = {
       /** 批量关闭：mode=ids（多选）/ others（关闭其他）/ all（关闭全部） */
       closeMany: (input: { storeId: string, mode: 'ids' | 'others' | 'all', tabIds?: string[], keepTabId?: string, includePinned?: boolean }) =>
         invoke(IPC_CHANNELS.BROWSER_TAB_CLOSE_MANY, input),
+      /** 恢复最近关闭的标签页；没有记录时返回 { reopened:false } */
+      reopen: (storeId: string) => invoke(IPC_CHANNELS.BROWSER_TAB_REOPEN, { storeId }),
       reorder: (storeId: string, orderedTabIds: string[]) => invoke(IPC_CHANNELS.BROWSER_TAB_REORDER, { storeId, orderedTabIds }),
       setPinned: (storeId: string, tabId: string, pinned: boolean) => invoke(IPC_CHANNELS.BROWSER_TAB_SET_PINNED, { storeId, tabId, pinned }),
       list: (storeId: string) => invoke(IPC_CHANNELS.BROWSER_TAB_LIST, { storeId }),
-      control: (storeId: string, tabId: string, action: 'back' | 'forward' | 'reload') => invoke(IPC_CHANNELS.BROWSER_TAB_CONTROL, { storeId, tabId, action })
+      control: (storeId: string, tabId: string, action: 'back' | 'forward' | 'reload' | 'stop' | 'hard-reload') => invoke(IPC_CHANNELS.BROWSER_TAB_CONTROL, { storeId, tabId, action })
     },
     
     navigate: (storeId: string, tabId: string, url: string) => invoke(IPC_CHANNELS.BROWSER_NAVIGATE, { storeId, tabId, url }),

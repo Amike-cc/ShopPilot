@@ -111,7 +111,9 @@ describe('主窗口 DOM <webview> 嵌入边界', () => {
 
   it('window-open 失败必须留日志（不能把 createTab 的异常吞掉，否则表现为"点了没反应"）', () => {
     expect(WINDOW_MANAGER).toContain('setWindowOpenHandler')
-    expect(WINDOW_MANAGER).toContain('createTab(tab.storeId, targetUrl)')
+    expect(WINDOW_MANAGER).toContain("createTab(tab.storeId, targetUrl, { activate: disposition !== 'background-tab' })")
+    // Ctrl+点击/中键的 background-tab 必须在后台开，不抢当前页
+    expect(WINDOW_MANAGER).toContain("disposition !== 'background-tab'")
     // 失败分支要写 warn（旧实现是空 catch，现场只剩一个空白页，既没日志也没提示）
     expect(WINDOW_MANAGER).toMatch(/catch\s*\(error\)\s*\{[\s\S]{0,400}window-open\] 开新标签页失败/)
     expect(WINDOW_MANAGER).toContain('action: \'deny\'')

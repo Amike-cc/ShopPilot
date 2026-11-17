@@ -26,7 +26,12 @@ function resolveApp(root) {
     } catch { /* 仅提示，不影响启动 */ }
     return { executable: packaged, packaged: true }
   }
-  return { executable: path.join(root, 'node_modules', 'electron', 'dist', 'electron.exe'), packaged: false }
+  return {
+    // 本机源码运行器：pnpm junction 里的 electron 会崩（见 start-shoppilot.cmd 注释），
+    // 允许用 SHOPILOT_ACCEPTANCE_RUNTIME 指向独立 runtime 副本。
+    executable: process.env.SHOPILOT_ACCEPTANCE_RUNTIME || path.join(root, 'node_modules', 'electron', 'dist', 'electron.exe'),
+    packaged: false
+  }
 }
 
 function appArgs(root, app, { port, userData, extra = [] } = {}) {

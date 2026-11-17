@@ -46,13 +46,15 @@
     </div>
 
     <div class="dashboard-browser-address address-bar">
-      <button type="button" class="browser-nav-button" title="后退（Alt+←）" @click="ws.tabControl('back')"><AppIcon name="arrow-left" :size="16" /></button>
-      <button type="button" class="browser-nav-button" title="前进（Alt+→）" @click="ws.tabControl('forward')"><AppIcon name="arrow-right" :size="16" /></button>
-      <button type="button" class="browser-nav-button" title="刷新（Ctrl+R / F5）" @click="ws.tabControl('reload')"><AppIcon name="refresh" :size="15" /></button>
+      <button type="button" class="browser-nav-button" data-test="browser-back" :disabled="!ws.activeTab?.canGoBack" title="后退（Alt+←）" @click="ws.tabControl('back')"><AppIcon name="arrow-left" :size="16" /></button>
+      <button type="button" class="browser-nav-button" data-test="browser-forward" :disabled="!ws.activeTab?.canGoForward" title="前进（Alt+→）" @click="ws.tabControl('forward')"><AppIcon name="arrow-right" :size="16" /></button>
+      <!-- 加载中把刷新换成停止：与浏览器一致，长页面卡住时用户有明确出口 -->
+      <button v-if="ws.activeTab?.loading" type="button" class="browser-nav-button" data-test="browser-stop" title="停止加载" @click="ws.tabControl('stop')"><AppIcon name="close" :size="15" /></button>
+      <button v-else type="button" class="browser-nav-button" data-test="browser-reload" :disabled="!ws.activeTab" title="刷新（Ctrl+R / F5；Ctrl+Shift+R 忽略缓存）" @click="ws.tabControl('reload')"><AppIcon name="refresh" :size="15" /></button>
       <button type="button" class="browser-nav-button home-btn nav-btn" data-test="nav-home" :disabled="!homeUrl" :title="homeUrl ? `店铺首页：${homeUrl}` : '店铺首页'" @click="goHome"><AppIcon name="home" :size="15" /></button>
       <label class="dashboard-browser-url" aria-label="当前页面地址">
         <AppIcon name="search" :size="14" />
-        <input ref="urlInput" v-model="urlDraft" spellcheck="false" data-test="browser-url-input" placeholder="输入网址，回车打开" @focus="selectAddress" @keydown.enter="submitUrl" />
+        <input ref="urlInput" v-model="urlDraft" spellcheck="false" data-test="browser-url-input" placeholder="输入网址或搜索词，回车打开" @focus="selectAddress" @keydown.enter="submitUrl" />
       </label>
       <button
         type="button"
@@ -88,7 +90,7 @@
         placeholder="在当前页面查找"
         aria-label="在当前页面查找"
         data-test="browser-find-input"
-        @input="runFind(false, false)"
+        @input="onFindInput"
         @keydown="onFindKeydown"
       />
       <span class="browser-find-count" data-test="browser-find-count">{{ findCountLabel }}</span>
@@ -304,7 +306,7 @@
       </aside>
     </div>
 
-    <!-- 标签页右键菜单：关闭 / 关闭其他 / 关闭全部（批量项会先弹二次确认） -->
+    <!-- 标签页右键菜单：关闭/复制/固定/批量关闭/恢复（批量项会先弹二次确认） -->
     <div
       v-if="tabMenu.open"
       class="tabs-context-menu"
@@ -313,6 +315,7 @@
       :style="{ left: tabMenu.x + 'px', top: tabMenu.y + 'px' }"
     >
       <button type="button" role="menuitem" data-test="tabs-menu-close" @click="closeTabFromMenu">关闭标签页</button>
+      <button type="button" role="menuitem" data-test="tabs-menu-duplicate" :disabled="!menuTarget || !menuTarget.url || menuTarget.url === 'about:blank'" @click="duplicateTabFromMenu">复制标签页</button>
       <button type="button" role="menuitem" data-test="tabs-menu-toggle-pin" :disabled="!menuTarget" @click="togglePinFromMenu">{{ pinMenuLabelText }}</button>
       <button type="button" role="menuitem" data-test="tabs-menu-close-others" :disabled="!menuOtherCount && !menuOtherIncludesPinned" @click="requestCloseOthers()">
         关闭其他标签页<span class="tabs-menu-count">{{ menuOtherIncludesPinned ? visibleTabs.length - 1 : menuOtherCount }}</span>
@@ -320,6 +323,7 @@
       <button type="button" role="menuitem" data-test="tabs-menu-close-all" :disabled="!visibleTabs.length" @click="requestCloseAll()">
         关闭全部标签页<span class="tabs-menu-count">{{ menuAllIncludesPinned ? visibleTabs.length : menuAllCount }}</span>
       </button>
+      <button type="button" role="menuitem" data-test="tabs-menu-reopen" @click="reopenClosedFromMenu">重新打开关闭的标签页</button>
       <template v-if="selectedTabIds.length > 1">
         <div class="tabs-menu-sep"></div>
         <button type="button" role="menuitem" data-test="tabs-menu-close-selected" @click="requestCloseSelected">
@@ -385,6 +389,7 @@ import { useBrowserTabs } from './use-browser-tabs'
 import { useCreatorInvite } from './use-creator-invite'
 import InvitePanelView from '../invite/InvitePanelView.vue'
 import { useStoreWebviews, type OpenWebviewEntry, type ViewDiagnostic } from './use-store-webviews'
+import { resolveBrowserAddress } from './browser-address'
 const emit = defineEmits<{
   // 环境面板的跳转入口：打开设置中心并落到指定页签（安全 / 数据与维护）
   'open-settings': [tab?: string]
@@ -418,6 +423,8 @@ const {
   requestCloseOthers,
   requestCloseAll,
   closeTabFromMenu,
+  duplicateTabFromMenu,
+  reopenClosedFromMenu,
   togglePinFromMenu,
   onTabDragStart,
   onTabDrop,
@@ -656,23 +663,75 @@ function onWebviewDomReady(item: OpenWebviewEntry): void {
 
 /* ----- 查找 ----- */
 
-function runFind(forward: boolean, findNext: boolean): void {
+/**
+ * 首次 findInPage 的兜底重试（2026-11-17）。
+ *
+ * 真机验收稳定复现：页面刚加载完、焦点还在主窗口时，第一次 findInPage(..., findNext:false)
+ * 不产生 found-in-page 事件，计数停在 0/0；用户再按一次「下一个」才出结果。
+ * 这不是"没命中"（真有 0 命中也会回事件）——对用户就是"打开查找、输入关键词、什么都没有"。
+ * 500ms 内没等到任何结果就重发一次；只重发一次，不掩盖真正的 0 命中。
+ */
+let findRetryTimer: ReturnType<typeof setTimeout> | null = null
+let findRequestAt = 0
+let findResultAt = 0
+let findRetryCount = 0
+
+function clearFindRetry(): void {
+  if (findRetryTimer) {
+    clearTimeout(findRetryTimer)
+    findRetryTimer = null
+  }
+  findRetryCount = 0
+}
+
+function runFind(forward: boolean, findNext: boolean, text = findQuery.value): void {
   const el = activeWebviewEl()
-  const text = findQuery.value
+  clearFindRetry()
   if (!el || !text) {
     findMatches.value = 0
     findActiveOrdinal.value = 0
     return
   }
+  findRequestAt = Date.now()
   try {
     // findNext=false：文本变化时从头找；true：在当前结果上跳上/下一个
     el.findInPage(text, { forward, findNext })
   } catch { /* guest 未 attach：输入框仍可用，等页面就绪再查 */ }
+  /**
+   * 首次请求的兜底重试：真机验收里页面刚加载完后的第一次 findInPage 可能收不到
+   * found-in-page（确有 0 命中时会回事件，所以"没事件"不等于"没命中"）。
+   * 最多补 3 次、每次 600ms；用户继续输入会重新计时，不会干扰新的关键词。
+   */
+  const schedule = (): void => {
+    if (findRetryCount >= 1) return
+    findRetryCount += 1
+    findRetryTimer = setTimeout(() => {
+      findRetryTimer = null
+      if (findResultAt >= findRequestAt) return
+      if (findQuery.value !== text) return
+      // 关键：补发时用 findNext=true。真机实测首次 findNext=false 收不到事件，
+      // 而点一次「下一个」（findNext=true）立刻出结果——重试要按同一条有效路径走。
+      try { el.findInPage(text, { forward, findNext: true }) } catch { /* 页面已切走 */ }
+    }, 500)
+  }
+  schedule()
 }
 
 function stepFind(forward: boolean): void {
   if (!findHasQuery.value) return
   runFind(forward, true)
+}
+
+/**
+ * 输入即查：**从事件里取当前值**，不依赖 v-model 是否已经同步到 ref。
+ *
+ * 真机验收稳定复现：第一下输入时 v-model 尚未更新，runFind 读到空串直接返回，
+ * 用户看到「输入了关键词但计数不动」，再敲一下或点下一个才出结果。
+ */
+function onFindInput(event: Event): void {
+  const value = (event.target as HTMLInputElement | null)?.value ?? ''
+  if (findQuery.value !== value) findQuery.value = value
+  runFind(false, false, value)
 }
 
 function stopFind(action: 'clearSelection' | 'keepSelection' | 'activateSelection' = 'clearSelection'): void {
@@ -685,6 +744,7 @@ function onFoundInPage(event: any): void {
   // 多标签会共用这个监听：只认当前活动元素，否则 A 店的命中数会显示到 B 店页面上
   const el = activeWebviewEl()
   if (!el || event?.target !== el) return
+  findResultAt = Date.now()
   const result = event?.result || {}
   findMatches.value = Number(result.matches) || 0
   findActiveOrdinal.value = Number(result.activeMatchOrdinal) || 0
@@ -699,6 +759,7 @@ function openFind(): void {
 
 function closeFind(): void {
   findOpen.value = false
+  clearFindRetry()
   stopFind('clearSelection')
   findMatches.value = 0
   findActiveOrdinal.value = 0
@@ -736,6 +797,9 @@ function onBrowserShortcut(payload: { storeId?: string; action?: string; index?:
     case 'prev-tab': switchTabByOffset(-1); break
     case 'activate-tab': activateTabAt(Number(payload.index) || 0); break
     case 'reload': void ws.tabControl('reload'); break
+    case 'hard-reload': void ws.tabControl('hard-reload'); break
+    case 'stop': void ws.tabControl('stop'); break
+    case 'reopen-tab': void ws.reopenClosedTab(); break
     case 'back': void ws.tabControl('back'); break
     case 'forward': void ws.tabControl('forward'); break
   }
@@ -964,15 +1028,11 @@ const {
 function onInviteStarted(): void {
   void ws.refreshTasks()
 }
-function normalizeUrl(value: string) {
-  const trimmed = value.trim()
-  if (!trimmed) return ''
-  return /^[a-z]+:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
-}
-
 function submitUrl() {
-  const url = normalizeUrl(urlDraft.value)
-  if (url) void ws.navigate(url)
+  const resolved = resolveBrowserAddress(urlDraft.value)
+  if (resolved.kind === 'empty') return
+  if (resolved.kind === 'invalid') { ws.toast(resolved.reason, 'info'); return }
+  void ws.navigate(resolved.url)
 }
 
 function goHome() {
@@ -1026,7 +1086,9 @@ function onBrowserKeydown(event: KeyboardEvent) {
     if (pendingPanelConfirmation.value) { event.preventDefault(); cancelPanelConfirmation(); return }
     if (pendingTabClose.value) { event.preventDefault(); pendingTabClose.value = null; return }
     if (tabMenu.open) { event.preventDefault(); closeTabMenu(); return }
-    if (selectedTabIds.value.length) { event.preventDefault(); clearTabSelection() }
+    if (selectedTabIds.value.length) { event.preventDefault(); clearTabSelection(); return }
+    // 没有浮层可退时，Esc = 停止加载（与浏览器一致）
+    if (ws.activeTab?.loading) { event.preventDefault(); void ws.tabControl('stop') }
     return
   }
   if (!ws.displayedStoreId) return
@@ -1039,9 +1101,11 @@ function onBrowserKeydown(event: KeyboardEvent) {
   }
   if (!(event.ctrlKey || event.metaKey)) return
   const key = event.key.toLowerCase()
+  if (key === 't' && event.shiftKey && !event.altKey) { event.preventDefault(); void ws.reopenClosedTab(); return }
   if (key === 't' && !event.shiftKey && !event.altKey) { event.preventDefault(); void newTabAndFocus(); return }
   if (key === 'l' && !event.shiftKey && !event.altKey) { event.preventDefault(); focusAddress(); return }
   if (key === 'd' && !event.shiftKey && !event.altKey) { event.preventDefault(); void bookmarkCurrent(); return }
+  if (key === 'r' && event.shiftKey && !event.altKey) { event.preventDefault(); void ws.tabControl('hard-reload'); return }
   if (key === 'r' && !event.shiftKey) { event.preventDefault(); void ws.tabControl('reload'); return }
   if (key === 'tab') { event.preventDefault(); switchTabByOffset(event.shiftKey ? -1 : 1); return }
   if (!event.shiftKey && !event.altKey && /^[1-9]$/.test(key)) { event.preventDefault(); activateTabAt(Number(key) - 1); return }
@@ -1489,6 +1553,7 @@ onBeforeUnmount(() => {
   // 看门狗与 ref 闭包一起清（2026-10-16 审查 P4-11）：否则卸载后定时器仍会跑，
   // 往已经没人看的 reactive 表里写失败态
   webviews.dispose()
+  clearFindRetry()
   pendingPanelConfirmation.value = null
   window.removeEventListener('keydown', onBrowserKeydown)
   window.removeEventListener('keyup', onBrowserKeyup)

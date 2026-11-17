@@ -137,6 +137,8 @@ export const IPC_CHANNELS = {
   BROWSER_TAB_CLOSE: 'browser:tab:close',
   /** 批量关闭（多选 / 关闭其他 / 关闭全部）：在 Main 侧按真实标签状态计算，避免渲染层列表过期 */
   BROWSER_TAB_CLOSE_MANY: 'browser:tab:closeMany',
+  /** 恢复最近关闭的标签页（Ctrl+Shift+T / 标签右键菜单） */
+  BROWSER_TAB_REOPEN: 'browser:tab:reopen',
   BROWSER_TAB_REORDER: 'browser:tab:reorder',
   BROWSER_TAB_SET_PINNED: 'browser:tab:setPinned',
   BROWSER_TAB_LIST: 'browser:tab:list',
@@ -551,6 +553,10 @@ export interface IpcBrowserTabSummary {
   isPinned: boolean
   orderIndex: number
   guestAttached: boolean
+  /** 前进/后退按钮可用性（渲染层据此置灰；缺省按不可用处理） */
+  canGoBack?: boolean
+  canGoForward?: boolean
+  loading?: boolean
 }
 
 /** `browser:state` 的标签摘要：比 tab:list 多一个「采集专用页」标记（不进标签栏）。 */
@@ -640,6 +646,7 @@ export interface IpcContract {
   'browser:tab:activate': { req: z.input<typeof browserTabInputSchema>; res: { success: true } }
   'browser:tab:close': { req: z.input<typeof browserTabInputSchema>; res: { success: true } }
   'browser:tab:closeMany': { req: z.input<typeof browserTabsCloseManySchema>; res: IpcUnresolved }
+  'browser:tab:reopen': { req: z.input<typeof browserStoreIdSchema>; res: { reopened: boolean; tabId?: string; url?: string; reason?: 'none' | 'store_closed' } }
   'browser:tab:reorder': { req: z.input<typeof browserTabReorderSchema>; res: { success: true } }
   'browser:tab:setPinned': { req: z.input<typeof browserTabPinnedSchema>; res: { success: true } }
   'browser:tab:list': { req: z.input<typeof browserStoreIdSchema>; res: { tabs: IpcBrowserTabSummary[] } }

@@ -74,4 +74,4 @@ export const browserViewportSchema = z.object({
   width: z.number().finite().min(0).max(16384), height: z.number().finite().min(0).max(16384)
 }).strict()
 export const browserViewsObscuredSchema = z.object({ obscured: z.boolean(), reason: z.enum(['modal', 'agent']).optional() }).strict()
-export const browserTabControlSchema = z.object({ storeId, tabId, action: z.enum(['back', 'forward', 'reload']) }).strict()
+export const browserTabControlSchema = z.object({ storeId, tabId, action: z.enum(['back', 'forward', 'reload', 'stop', 'hard-reload']) }).strict()

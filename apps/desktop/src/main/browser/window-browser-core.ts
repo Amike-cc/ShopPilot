@@ -30,6 +30,8 @@ import { classifyLoadFailure, formatViewUrl, isProxyLoadFailure } from '@shared/
 import { logMain } from '../services/logger'
 import { isStoreDownloadActive } from './download-manager'
 import { planTabClose } from './tab-close-plan'
+import { peekClosedTab, popClosedTab, pushClosedTab, shouldRememberClosedTab } from './closed-tab-stack'
+import type { ClosedTabEntry } from './closed-tab-stack'
 import {
   destroyBackgroundPageTab,
   forgetBackgroundPages,
@@ -42,6 +44,12 @@ import type { Tab, ViewportBounds, StoreLifecycleBlockReason, BrowserState } fro
 export let hostWindow: BrowserWindow | null = null
 export let displayedStoreId: string | null = null
 let viewport: ViewportBounds = { x: 0, y: 0, width: 0, height: 0 }
+/**
+ * 每家店最近关闭的标签页（栈顶 = 最近关的）。
+ * 不落库：恢复是"这一次操作关错了"的撤销，跨重启保留旧 URL 反而容易在登录态变化后
+ * 打开一堆过期页面；店铺重开后仍可从栈里恢复本次会话关掉的页面。
+ */
+const closedTabsByStore = new Map<string, ClosedTabEntry[]>()
 export function storeLifecycleBlockReasons(storeId: string): string[] {
   const reasons = new Set<string>(storeLifecycleBlocks.get(storeId)?.keys() || [])
   if (taskAwakeStores.has(storeId)) reasons.add('task')
@@ -282,6 +290,15 @@ function emit(channel: string, payload: any): void {
   }
 }
 
+function canNavigate(tab: Tab, direction: 'back' | 'forward'): boolean {
+  try {
+    if (!tab.webContents || tab.webContents.isDestroyed()) return false
+    return direction === 'back' ? tab.webContents.canGoBack() : tab.webContents.canGoForward()
+  } catch {
+    return false
+  }
+}
+
 function tabSnapshot(tab: Tab) {
   let loading = false
   try { loading = !!tab.webContents && !tab.webContents.isDestroyed() && tab.webContents.isLoading() } catch { /* ignore */ }
@@ -292,6 +309,9 @@ function tabSnapshot(tab: Tab) {
     isPinned: tab.isPinned,
     orderIndex: tab.orderIndex,
     loading,
+    // 前进/后退按钮的真实可用性：没有 guest、或处于历史边界时界面应置灰
+    canGoBack: canNavigate(tab, 'back'),
+    canGoForward: canNavigate(tab, 'forward'),
     guestAttached: !!tab.webContents && !tab.webContents.isDestroyed() && tab.guestAttached === true,
     // 采集专用标签页：渲染层据此"挂隐藏 webview 但不进标签栏、不当作活动页"
     internal: tab.internal === true,
@@ -814,8 +834,9 @@ function attachGuestWebContents(tab: Tab, wc: Electron.WebContents): void {
     // 页面里 target=_blank 的链接、window.open、以及外站"在新标签页打开"都走这里。
     // 关键：**不能把 createTab 的异常吞掉**——吞了以后表现为"点了没反应"，
     // 现场只剩一个空白页，既没有日志也没有提示（2026-09-29 用户实报"浏览器不能打开新标签页"）。
+    // Ctrl+点击 / 中键会带 background-tab：新标签要在后台开，不能把用户正在看的页面切走。
     try {
-      const tabId = createTab(tab.storeId, targetUrl)
+      const tabId = createTab(tab.storeId, targetUrl, { activate: disposition !== 'background-tab' })
       logMain('info', `[window-open] 已开新标签页 store=${tab.storeId} tab=${tabId} disposition=${String(disposition)} target=${String(targetUrl).slice(0, 160)}`)
     } catch (error) {
       logMain('warn', `[window-open] 开新标签页失败 store=${tab.storeId} target=${String(targetUrl).slice(0, 160)}: ${String((error as Error)?.message || error).slice(0, 200)}`)
@@ -898,9 +919,13 @@ function attachGuestWebContents(tab: Tab, wc: Electron.WebContents): void {
   })
   wc.on('did-start-loading', () => {
     if (displayedStoreId === tab.storeId) emit(EVENT_CHANNELS.BROWSER_LOADING_CHANGED, { storeId: tab.storeId, tabId: tab.id, isLoading: true })
+    // 标签栏的 loading 点/地址栏的刷新→停止按钮都读 tabSnapshot：只在导航完成后 emit 会让
+    // 用户在整个加载期间看到"没在加载"，停止按钮也就永远不出现。
+    emitTabs(tab.storeId)
   })
   wc.on('did-stop-loading', () => {
     if (displayedStoreId === tab.storeId) emit(EVENT_CHANNELS.BROWSER_LOADING_CHANGED, { storeId: tab.storeId, tabId: tab.id, isLoading: false })
+    emitTabs(tab.storeId)
     scheduleLoginDetection(tab.storeId)
   })
   // 页面加载失败在主进程侧留痕（2026-10-16 审查 P2-6）：渲染层诊断浮层只活在当前渲染进程，
@@ -1072,6 +1097,15 @@ export function closeTab(storeId: string, tabId: string): void {
     return
   }
 
+  // 关之前记一笔：Ctrl+Shift+T / 标签右键「重新打开」从这里取。采集页与空白页不记。
+  if (shouldRememberClosedTab(tab)) {
+    closedTabsByStore.set(storeId, pushClosedTab(closedTabsByStore.get(storeId) || [], {
+      url: tab.url,
+      title: tab.title,
+      closedAt: Date.now()
+    }))
+  }
+
   detachGuestWebContents(tab)
   tabReloadGuard.delete(tabId)
   inPageSaveAt.delete(tabId)
@@ -1164,9 +1198,38 @@ export function closeTabs(storeId: string, input: CloseTabsInput): CloseTabsResu
   return result
 }
 
+export interface ReopenClosedTabResult {
+  reopened: boolean
+  tabId?: string
+  url?: string
+  /** none = 没有关闭记录；store_closed = 店铺已关，先打开店铺再恢复 */
+  reason?: 'none' | 'store_closed'
+}
+
+/**
+ * 恢复最近关闭的标签页（Ctrl+Shift+T / 右键菜单）。
+ *
+ * 只从栈里取**最近一条**；店铺已经整体关闭时不擅自拉起浏览器（会跳过用户的打开流程），
+ * 如实回 `store_closed`，由界面提示先打开店铺。
+ */
+export function reopenClosedTab(storeId: string): ReopenClosedTabResult {
+  const stack = closedTabsByStore.get(storeId) || []
+  const entry = peekClosedTab(stack)
+  if (!entry) return { reopened: false, reason: 'none' }
+  if (!browserStates.has(storeId)) return { reopened: false, reason: 'store_closed' }
+  try {
+    const tabId = createTab(storeId, entry.url)
+    closedTabsByStore.set(storeId, popClosedTab(stack))
+    logMain('info', `[tabs] reopen store=${storeId} tab=${tabId} url=${formatViewUrl(entry.url)}`)
+    return { reopened: true, tabId, url: entry.url }
+  } catch (error) {
+    logMain('warn', `[tabs] reopen failed store=${storeId}: ${String((error as Error)?.message || error).slice(0, 160)}`)
+    return { reopened: false, reason: 'none' }
+  }
+}
+
 /** 固定标签页 */
-export function setTabPinned(storeId: string, tabId: string, pinned: boolean): void {
-  const state = browserStates.get(storeId)
+export function setTabPinned(storeId: string, tabId: string, pinned: boolean): void {  const state = browserStates.get(storeId)
   if (!state) return
   const tab = state.tabs.get(tabId)
   if (!tab) return
@@ -1469,6 +1532,9 @@ function attachBrowserToolShortcuts(wc: Electron.WebContents, storeId: string, t
 
     if (!mod) return
 
+    // Ctrl+Shift+T：恢复最近关闭的标签页（浏览器通行快捷键）
+    if (input.shift && !input.alt && (code === 'KeyT' || key === 't')) { emitShortcut('reopen-tab'); return }
+
     // 浏览器级动作：新建标签 / 定位地址栏 / 收藏当前页 / 数字键切标签
     if (!input.shift && !input.alt) {
       if (code === 'KeyT' || key === 't') { emitShortcut('new-tab'); return }
@@ -1499,9 +1565,9 @@ function attachBrowserToolShortcuts(wc: Electron.WebContents, storeId: string, t
 }
 
 /**
- * 导航控制（地址栏 前进/后退/重载）
+ * 导航控制（地址栏 前进/后退/刷新/停止/硬刷新）
  */
-export function tabNavigationControl(storeId: string, tabId: string, action: 'back' | 'forward' | 'reload'): void {
+export function tabNavigationControl(storeId: string, tabId: string, action: 'back' | 'forward' | 'reload' | 'stop' | 'hard-reload'): void {
   const state = browserStates.get(storeId)
   const tab = state?.tabs.get(tabId)
   if (!tab) throw new Error('Tab not found')
@@ -1510,6 +1576,9 @@ export function tabNavigationControl(storeId: string, tabId: string, action: 'ba
   if (action === 'back' && wc.canGoBack()) wc.goBack()
   if (action === 'forward' && wc.canGoForward()) wc.goForward()
   if (action === 'reload') wc.reload()
+  // 停止只在真的在加载时调用：否则给用户一种"点了没反应"的错觉
+  if (action === 'stop' && wc.isLoading()) wc.stop()
+  if (action === 'hard-reload') wc.reloadIgnoringCache()
 }
 
 /** 在独立窗口打开当前页（F-BROWSER-004 / §14 逃生入口） */

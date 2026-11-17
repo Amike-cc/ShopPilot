@@ -186,6 +186,18 @@ export function registerBrowserHandlers(): void {
     }
   })
 
+  // browser:tab:reopen —— 恢复最近关闭的标签页（Ctrl+Shift+T / 标签右键）
+  handle(IPC_CHANNELS.BROWSER_TAB_REOPEN, async (_event: IpcMainInvokeEvent, input: { storeId: string }): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = browserStoreIdSchema.safeParse(input)
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, 'storeId 无效', requestId)
+    try {
+      return success(WindowManager.reopenClosedTab(parsed.data.storeId), requestId)
+    } catch (err: any) {
+      return browserError(err, requestId)
+    }
+  })
+
   // browser:tab:setPinned
   handle(IPC_CHANNELS.BROWSER_TAB_SET_PINNED, async (_event: IpcMainInvokeEvent, input: { storeId: string, tabId: string, pinned: boolean }): Promise<IPCResult> => {
     const requestId = generateRequestId()
@@ -1038,8 +1050,8 @@ export function registerBrowserHandlers(): void {
     }
   })
 
-  // browser:tab:control - 地址栏 前进/后退/重载
-  handle(IPC_CHANNELS.BROWSER_TAB_CONTROL, async (_event: IpcMainInvokeEvent, input: { storeId: string, tabId: string, action: 'back' | 'forward' | 'reload' }): Promise<IPCResult> => {
+  // browser:tab:control - 地址栏 前进/后退/重载/停止/硬刷新
+  handle(IPC_CHANNELS.BROWSER_TAB_CONTROL, async (_event: IpcMainInvokeEvent, input: { storeId: string, tabId: string, action: 'back' | 'forward' | 'reload' | 'stop' | 'hard-reload' }): Promise<IPCResult> => {
     const requestId = generateRequestId()
     const parsed = browserTabControlSchema.safeParse(input)
     if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '标签页导航参数不合法', requestId)

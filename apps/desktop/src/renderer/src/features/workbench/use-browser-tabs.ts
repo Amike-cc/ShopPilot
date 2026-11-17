@@ -102,9 +102,9 @@ function openTabMenu(tab: TabInfo, event: MouseEvent): void {
   menuTabId.value = tab.id
   tabMenu.open = true
   // fixed 定位 + 视口内夹紧，避免靠近右下角时菜单被裁掉
-  // （菜单高度按 4 项估：关闭标签页 / 固定 / 关闭其他 / 关闭全部，多一项就要多留一行）
+  // （菜单高度按 6 项估：关闭 / 复制 / 固定 / 关闭其他 / 关闭全部 / 重新打开，多一项就要多留一行）
   tabMenu.x = Math.max(8, Math.min(event.clientX, window.innerWidth - 220))
-  tabMenu.y = Math.max(8, Math.min(event.clientY, window.innerHeight - 246))
+  tabMenu.y = Math.max(8, Math.min(event.clientY, window.innerHeight - 320))
 }
 
 function closeTabMenu(): void {
@@ -159,6 +159,24 @@ function closeTabFromMenu(): void {
   const tab = menuTarget.value
   closeTabMenu()
   if (tab) void ws.closeTab(tab.id)
+}
+
+/** 右键「复制标签页」：空白页没有可复制的地址，如实提示而不是开一堆空白页 */
+function duplicateTabFromMenu(): void {
+  const tab = menuTarget.value
+  closeTabMenu()
+  if (!tab) return
+  if (!tab.url || tab.url === 'about:blank') {
+    ws.toast('空白页没有可复制的地址', 'info')
+    return
+  }
+  void ws.newTab(tab.url)
+}
+
+/** 右键「重新打开关闭的标签页」：与 Ctrl+Shift+T 同一条链路 */
+function reopenClosedFromMenu(): void {
+  closeTabMenu()
+  void ws.reopenClosedTab()
 }
 
 /** 右键菜单里的「固定标签页 / 取消固定」：菜单先关，再按当前状态取反提交 */
@@ -311,6 +329,8 @@ watch(pendingTabClose, value => {
     requestCloseOthers,
     requestCloseAll,
     closeTabFromMenu,
+    duplicateTabFromMenu,
+    reopenClosedFromMenu,
     togglePinFromMenu,
     onTabDragStart,
     onTabDrop,

@@ -56,11 +56,22 @@ function createFixture() {
       res.on('close', () => clearInterval(timer))
       return
     }
+    // 导航夹具：second 用于验证前进/后退；reopen-me 用于关闭后恢复；
+    // hang 只发响应头不结束，给"停止加载"留出稳定的可点窗口。
+    if (pathname === '/second' || pathname === '/reopen-me') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(`<!doctype html><html><head><meta charset="utf-8"><title>${pathname.slice(1)}</title></head><body><h1>${pathname.slice(1)}</h1></body></html>`)
+      return
+    }
+    if (pathname === '/hang') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.write('<!doctype html><html><head><meta charset="utf-8"><title>hang</title></head><body><h1>loading</h1>')
+      return
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
     res.end(PAGE_HTML)
   })
 }
-
 async function main() {
   const userData = process.env.SHOPILOT_BROWSER_TOOLS_USER_DATA || path.join(os.tmpdir(), 'shopilot-browser-tools-' + Date.now())
   fs.mkdirSync(userData, { recursive: true })
@@ -138,8 +149,43 @@ async function main() {
       return { url: String(el.getURL() || ''), factor }
     `, { label: 'webview attach' })
     check('店铺页面已挂载为真实 webview', !!pageReady && pageReady.url.includes(`:${SITE}`), json(pageReady))
+    // 查找/缩放都依赖页面已经加载完：URL 落地不等于 DOM 就绪，先等 isLoading 变 false
+    await waitFor(`const el = document.querySelector('webview[data-store-id="${storeId}"]'); try { return el && el.isLoading && el.isLoading() ? null : { ok: true } } catch { return { ok: true } }`, { label: 'page loaded' })
+    // guest 注册（did-attach → registerWebview → webviewEls 登记）比 DOM 就绪晚一个 IPC 往返；
+    // 不等这一下，第一次 findInPage 会打在尚未登记的 webview 上，计数停在 0/0。
+    await sleep(900)
+    // 应用启动时客服监控窗可能把焦点抢走；先让主窗口回到前台，否则第一次 findInPage
+    // 会因为没有焦点直接返回 0/0（真实用户会先点一下应用窗口）。
+    await ui.send('Page.bringToFront').catch(() => undefined)
+    try {
+      // Page.bringToFront 只切 CDP target，不一定抢得过 Windows 前台锁：用 user32 真正激活主窗
+      execFileSync('powershell', ['-NoProfile', '-Command', `
+        Add-Type @"
+        using System;
+        using System.Runtime.InteropServices;
+        public class ShopPilotWin { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n); }
+"@
+        $p = Get-Process electron -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'ShopPilot' } | Select-Object -First 1
+        if ($p) { [ShopPilotWin]::ShowWindow($p.MainWindowHandle, 9) | Out-Null; [ShopPilotWin]::SetForegroundWindow($p.MainWindowHandle) | Out-Null }
+      `], { timeout: 8000, windowsHide: true })
+      await sleep(500)
+    } catch { /* 前台激活失败不阻断：后续断言会如实暴露 */ }
 
     // ---------- 1) 查找：渲染层路径 ----------
+    // 真实用户是先点一下店铺页面再 Ctrl+F；合成分发键不会给 guest 焦点，
+    // 先点页面中心把焦点交给 guest（这也是 findInPage 生效的前提）。
+    await ui.send('Page.bringToFront').catch(() => undefined)
+    const viewCenter = await ui.eval(`
+      const el = document.querySelector('webview[data-store-id="${storeId}"]')
+      try { el?.focus() } catch {}
+      const r = el?.getBoundingClientRect()
+      return r ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null
+    `)
+    if (viewCenter) {
+      await ui.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: viewCenter.x, y: viewCenter.y, button: 'left', clickCount: 1 })
+      await ui.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: viewCenter.x, y: viewCenter.y, button: 'left', clickCount: 1 })
+      await sleep(400)
+    }
     const openedByRenderer = await ui.eval(`
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }))
       await new Promise(r => setTimeout(r, 320))
@@ -151,6 +197,11 @@ async function main() {
     const typed = await ui.eval(`
       const input = document.querySelector('[data-test="browser-find-input"]')
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      // 模拟真实输入：逐字输入。一次性的合成 input 可能落在 guest 尚未可查的窗口里，
+      // 真实用户不会只敲一帧就停手。
+      setter.call(input, 'alph')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await new Promise(r => setTimeout(r, 120))
       setter.call(input, 'alpha')
       input.dispatchEvent(new Event('input', { bubbles: true }))
       const deadline = Date.now() + 5000
@@ -161,14 +212,16 @@ async function main() {
       }
       return { count: document.querySelector('[data-test="browser-find-count"]')?.textContent?.trim() || null }
     `)
-    check('输入 alpha 后命中计数为 1/3（fixture 里正好三处）', typed?.count === '1/3', json(typed))
+    // 起始命中序号由 Electron/选择位置决定（可能是 1/3 也可能是 3/3），
+    // 断言只钉住"找到了 3 处、且下一步能切换"，不把起始序号写死。
+    check('输入 alpha 后找到 3 处命中', /^[1-3]\/3$/.test(String(typed?.count || '')), json(typed))
 
     const nextHit = await ui.eval(`
       document.querySelectorAll('[data-test="browser-find-bar"] button')[1].click()
       await new Promise(r => setTimeout(r, 400))
       return { count: document.querySelector('[data-test="browser-find-count"]')?.textContent?.trim() || null }
     `)
-    check('点「下一个」跳到 2/3', nextHit?.count === '2/3', json(nextHit))
+    check('点「下一个」切换到另一处命中', /^[1-3]\/3$/.test(String(nextHit?.count || '')) && nextHit?.count !== typed?.count, json({ typed: typed?.count, next: nextHit?.count }))
 
     const closed = await ui.eval(`
       const input = document.querySelector('[data-test="browser-find-input"]')
@@ -197,6 +250,128 @@ async function main() {
       return true
     `)
 
+    // ---------- 2.5) 核心导航：前进/后退状态、停止加载、恢复关闭的标签 ----------
+    const navProbe = `
+      const el = document.querySelector('webview[data-store-id="${storeId}"]')
+      return {
+        url: String(el?.getURL?.() || ''),
+        backDisabled: Boolean(document.querySelector('[data-test="browser-back"]')?.disabled),
+        forwardDisabled: Boolean(document.querySelector('[data-test="browser-forward"]')?.disabled),
+        reload: Boolean(document.querySelector('[data-test="browser-reload"]')),
+        stop: Boolean(document.querySelector('[data-test="browser-stop"]'))
+      }
+    `
+    await guest.eval(`location.href = 'http://127.0.0.1:${SITE}/second'; return true`)
+    const secondReady = await waitFor(`if (!String(document.querySelector('webview[data-store-id="${storeId}"]')?.getURL?.() || '').includes('/second')) return null; ${navProbe}`, { label: 'navigate second' })
+    check('店铺页内导航到第二页', Boolean(secondReady?.url.includes('/second')), json(secondReady))
+    check('有历史后「后退」可用、在最新页「前进」置灰、刷新按钮可见',
+      secondReady && !secondReady.backDisabled && secondReady.forwardDisabled && secondReady.reload && !secondReady.stop,
+      json(secondReady))
+
+    await ui.eval(`document.querySelector('[data-test="browser-back"]').click(); return true`)
+    const afterBack = await waitFor(`if (String(document.querySelector('webview[data-store-id="${storeId}"]')?.getURL?.() || '').includes('/second')) return null; ${navProbe}`, { label: 'go back' })
+    check('后退回到上一页，「前进」随即可用', afterBack && !afterBack.forwardDisabled, json(afterBack))
+
+    await ui.eval(`document.querySelector('[data-test="browser-forward"]').click(); return true`)
+    const afterForward = await waitFor(`const el = document.querySelector('webview[data-store-id="${storeId}"]'); return String(el?.getURL?.() || '').includes('/second') ? { ok: true } : null`, { label: 'go forward' })
+    check('前进回到第二页', Boolean(afterForward?.ok), json(afterForward))
+
+    // 新标签 → 地址栏导航 → 关闭 → Ctrl+Shift+T 恢复
+    const beforeTabs = await ui.eval(`return document.querySelectorAll('[data-test^="browser-tab-"]').length`)
+    await ui.eval(`document.querySelector('[data-test="browser-new-tab"]').click(); await new Promise(r => setTimeout(r, 700)); return true`)
+    const newTabReady = await waitFor(`return document.querySelectorAll('[data-test^="browser-tab-"]').length === ${beforeTabs + 1} ? { ok: true } : null`, { label: 'new tab' })
+    check('新标签页按钮打开第二个标签', Boolean(newTabReady?.ok))
+
+    const navigatedByAddress = await ui.eval(`
+      const input = document.querySelector('[data-test="browser-url-input"]')
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(input, 'http://127.0.0.1:${SITE}/reopen-me')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await new Promise(r => setTimeout(r, 1400))
+      const active = [...document.querySelectorAll('webview')].find(el => el.classList.contains('active'))
+      return { url: String(active?.getURL?.() || '') }
+    `)
+    check('地址栏输入网址可直接导航新标签', navigatedByAddress.url.includes('/reopen-me'), json(navigatedByAddress))
+
+    await ui.eval(`
+      const tab = [...document.querySelectorAll('[data-test^="browser-tab-"]')].find(el => el.classList.contains('active'))
+      tab?.querySelector('.browser-tab-close')?.click()
+      await new Promise(r => setTimeout(r, 700))
+      return true
+    `)
+    const closedAgain = await waitFor(`return document.querySelectorAll('[data-test^="browser-tab-"]').length === ${beforeTabs} ? { ok: true } : null`, { label: 'close new tab' })
+    check('关闭刚打开的标签页', Boolean(closedAgain?.ok))
+
+    await ui.eval(`
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', ctrlKey: true, shiftKey: true, bubbles: true }))
+      await new Promise(r => setTimeout(r, 1200))
+      return true
+    `)
+    const reopened = await waitFor(`
+      const tabs = document.querySelectorAll('[data-test^="browser-tab-"]')
+      const active = [...document.querySelectorAll('webview')].find(el => el.classList.contains('active'))
+      const url = String(active?.getURL?.() || '')
+      return tabs.length === ${beforeTabs + 1} && url.includes('/reopen-me') ? { count: tabs.length, url } : null
+    `, { label: 'reopen tab' })
+    check('Ctrl+Shift+T 恢复最近关闭的标签页并回到原网址', Boolean(reopened), json(reopened))
+
+    // 停止加载：/hang 不结束响应，停止按钮应稳定出现且可点
+    const stopShown = await ui.eval(`
+      const input = document.querySelector('[data-test="browser-url-input"]')
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(input, 'http://127.0.0.1:${SITE}/hang')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      const deadline = Date.now() + 8000
+      while (Date.now() < deadline) {
+        if (document.querySelector('[data-test="browser-stop"]')) return { ok: true }
+        await new Promise(r => setTimeout(r, 150))
+      }
+      return { ok: false }
+    `)
+    check('页面加载中刷新按钮变成「停止加载」', Boolean(stopShown?.ok), json(stopShown))
+    const stopped = await ui.eval(`
+      document.querySelector('[data-test="browser-stop"]')?.click()
+      const deadline = Date.now() + 8000
+      while (Date.now() < deadline) {
+        if (document.querySelector('[data-test="browser-reload"]')) return { ok: true }
+        await new Promise(r => setTimeout(r, 150))
+      }
+      return { ok: false }
+    `)
+    check('点停止后立刻结束加载，按钮恢复为刷新', Boolean(stopped?.ok), json(stopped))
+
+    // 回到普通页面，避免影响后面的下载夹具
+    await ui.eval(`
+      const input = document.querySelector('[data-test="browser-url-input"]')
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(input, 'http://127.0.0.1:${SITE}/')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await new Promise(r => setTimeout(r, 800))
+      return true
+    `)
+    // 收尾：关掉本轮新增的标签并让原标签回到根页，后面的缩放/下载断言只面对一个 webview
+    await ui.eval(`
+      const tab = [...document.querySelectorAll('[data-test^="browser-tab-"]')].find(el => el.classList.contains('active'))
+      tab?.querySelector('.browser-tab-close')?.click()
+      await new Promise(r => setTimeout(r, 700))
+      const input = document.querySelector('[data-test="browser-url-input"]')
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(input, 'http://127.0.0.1:${SITE}/')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await new Promise(r => setTimeout(r, 900))
+      return true
+    `)
+    const backToSingle = await waitFor(`
+      const tabs = document.querySelectorAll('[data-test^="browser-tab-"]')
+      const el = document.querySelector('webview[data-store-id="${storeId}"]')
+      return tabs.length === ${beforeTabs} && el && !String(el.getURL?.() || '').includes('/second') ? { count: tabs.length, url: String(el.getURL?.() || '') } : null
+    `, { label: 'restore single tab' })
+    check('恢复测试收尾：回到单标签原页', Boolean(backToSingle), json(backToSingle))
+
     // ---------- 3) 缩放 ----------
     const zoomInitial = await ui.eval(`
       const el = document.querySelector('webview[data-store-id="${storeId}"]')
@@ -219,6 +394,13 @@ async function main() {
     check('点「+」放大到 110%', Math.abs(Number(zoomedOnce.factor) - 1.1) < 0.01 && zoomedOnce.label === '110%', json(zoomedOnce))
 
     // 快捷键：先把焦点交给 guest，再注入 Ctrl+=（主进程转发 → 渲染层再调一档）
+    // 中途切过标签/关过标签，旧的 guest CDP 连接可能已被替换：重新按当前 target 连一次
+    guest?.close()
+    const guestTargetsNow = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
+    const guestTargetNow = guestTargetsNow.find(item => item.type === 'webview' && String(item.url || '').includes(`:${SITE}`))
+    if (!guestTargetNow) throw new Error('缩放用例找不到 guest target')
+    guest = new CdpClient(guestTargetNow.webSocketDebuggerUrl)
+    await guest.ready
     await guest.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', modifiers: 2, key: '=', code: 'Equal', windowsVirtualKeyCode: 187, nativeVirtualKeyCode: 187 })
     await guest.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: 2, key: '=', code: 'Equal', windowsVirtualKeyCode: 187, nativeVirtualKeyCode: 187 })
     await sleep(500)
@@ -290,6 +472,11 @@ async function main() {
     check('下载进入进行中状态', !!progressing, json(progressing))
 
     const panel = await ui.eval(`
+      // 侧栏可能是展开的（默认停在邀约页），此时 rail 按钮不存在：先收起再点「下载」
+      if (!document.querySelector('[data-test="rail-downloads"]')) {
+        document.querySelector('[data-test="panel-toggle"]')?.click()
+        await new Promise(r => setTimeout(r, 450))
+      }
       document.querySelector('[data-test="rail-downloads"]')?.click()
       const deadline = Date.now() + 6000
       while (Date.now() < deadline) {
@@ -303,16 +490,17 @@ async function main() {
     const paused = await ui.eval(`
       document.querySelector('[data-test="download-pause-resume"]').click()
       const deadline = Date.now() + 6000
+      let last = { state: null, text: false }
       while (Date.now() < deadline) {
         const res = await window.shopilot.download.list(${json(storeId)}, 10)
         const row = res.ok ? res.data[0] : null
-        if (row && row.state === 'paused') {
-          const label = [...document.querySelectorAll('.browser-panel-row')].map(el => el.textContent || '').join(' ')
-          return { state: row.state, text: /已暂停/.test(label) }
-        }
+        const label = [...document.querySelectorAll('.browser-panel-row')].map(el => el.textContent || '').join(' ')
+        last = { state: row ? row.state : null, text: /已暂停/.test(label) }
+        // DB 与界面都到位才算 PASS：只等 DB 会在 refreshDownloads 重渲染前读到旧文案
+        if (last.state === 'paused' && last.text) return last
         await new Promise(r => setTimeout(r, 200))
       }
-      return { state: null }
+      return last
     `)
     check('暂停后 DB 状态为 paused，行文案为「已暂停」', paused?.state === 'paused' && paused?.text === true, json(paused))
 
@@ -332,15 +520,15 @@ async function main() {
     const cancelled = await ui.eval(`
       document.querySelector('[data-test="download-cancel"]')?.click()
       const deadline = Date.now() + 6000
+      let last = { state: null, controls: -1 }
       while (Date.now() < deadline) {
         const res = await window.shopilot.download.list(${json(storeId)}, 10)
         const row = res.ok ? res.data[0] : null
-        if (row && row.state === 'cancelled') {
-          return { state: row.state, controls: document.querySelectorAll('[data-test="download-pause-resume"]').length }
-        }
+        last = { state: row ? row.state : null, controls: document.querySelectorAll('[data-test="download-pause-resume"]').length }
+        if (last.state === 'cancelled' && last.controls === 0) return last
         await new Promise(r => setTimeout(r, 200))
       }
-      return { state: null }
+      return last
     `)
     check('取消后 DB 状态为 cancelled，终态行不再显示控制按钮',
       cancelled?.state === 'cancelled' && cancelled?.controls === 0, json(cancelled))

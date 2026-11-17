@@ -599,10 +599,23 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (!res.ok) this.toast('导航被拒绝: ' + res.error.message, 'error')
     },
 
-    async tabControl(action: 'back' | 'forward' | 'reload') {
+    async tabControl(action: 'back' | 'forward' | 'reload' | 'stop' | 'hard-reload') {
       if (!this.displayedStoreId || !this.activeTab) return
       const res = await window.shopilot.browser.tab.control(this.displayedStoreId, this.activeTab.id, action)
       if (!res.ok) this.toast('浏览器操作失败: ' + res.error.message, 'error')
+    },
+
+    /** 恢复最近关闭的标签页：没有记录/店铺已关时如实提示，不假装成功 */
+    async reopenClosedTab() {
+      if (!this.displayedStoreId) return
+      const res = await window.shopilot.browser.tab.reopen(this.displayedStoreId)
+      if (!res.ok) {
+        this.toast('恢复标签页失败: ' + res.error.message, 'error')
+        return
+      }
+      const data = (res.data || {}) as { reopened?: boolean; reason?: string }
+      if (data.reopened) return
+      this.toast(data.reason === 'store_closed' ? '店铺已关闭，重新打开店铺后可恢复标签页' : '没有可恢复的标签页', 'info')
     },
 
     async createStore(input: any) {
