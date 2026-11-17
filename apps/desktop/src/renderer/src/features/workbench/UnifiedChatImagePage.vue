@@ -69,6 +69,7 @@
               <div v-else-if="message.images?.length" class="ci-result-grid" :class="{ single: message.images.length === 1 }">
                 <figure v-for="(image, imageIndex) in message.images" :key="image.url.slice(-32) + imageIndex" class="ci-result">
                   <img
+                    v-if="image.url"
                     :src="image.url"
                     :alt="`对话生成图片 ${imageIndex + 1}`"
                     loading="lazy"
@@ -76,9 +77,16 @@
                     @load="scrollToBottom(false)"
                     @click="openPreview(image.url, imageIndex + 1)"
                   />
+                  <!-- 历史恢复时原图可能已被删：如实说"图没了"，别给破图，也别假装能保存 -->
+                  <div v-else-if="image.assetMissing" class="ci-result-missing" data-test="chat-image-asset-missing">
+                    <strong>原图已从素材库删除</strong>
+                    <p>本地只留了这条提示词记录，图找不回来了。</p>
+                    <button type="button" :data-test="`chat-image-regen-${message.id}-${imageIndex}`" :disabled="busy" @click="retry(message.id)">按原参数重新生成</button>
+                  </div>
+                  <div v-else class="ci-result-loading" data-test="chat-image-asset-loading">正在从素材库读取原图…</div>
                   <figcaption>
                     <span class="ci-result-meta">{{ image.model }}<template v-if="image.elapsedMs"> · {{ (image.elapsedMs / 1000).toFixed(1) }}s</template></span>
-                    <span class="ci-result-actions">
+                    <span v-if="image.url" class="ci-result-actions">
                       <button type="button" :data-test="`chat-image-save-${message.id}-${imageIndex}`" @click="saveImage(image.url, imageIndex + 1)">保存</button>
                       <!-- 生成即自动入库（2026-11-17）：成功只显示状态，失败才给重试入口 -->
                       <span
@@ -227,6 +235,7 @@ const {
   cancel,
   cancelable,
   persistGeneratedImages,
+  restoreSession,
   saveImage
 } = useChatImage()
 
@@ -350,6 +359,8 @@ watch(attachError, () => scrollToBottom(false), { flush: 'post' })
 watch(draft, () => { if (attachError.value) attachError.value = '' })
 onMounted(() => {
   void reloadConfig()
+  // 恢复上次会话（图按 assetId 从素材库读回，见 use-chat-image.restoreSession）
+  void restoreSession()
   window.addEventListener('keydown', onPreviewKeydown)
   const pending = takePendingAssetReference()
   if (pending) setReference(pending)
@@ -397,6 +408,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
 .ci-result-grid.single{grid-template-columns:minmax(0,1fr)}
 .ci-result{display:flex;min-width:0;flex-direction:column;margin:0;overflow:hidden;border:1px solid var(--ui-border);border-radius:11px;background:var(--ui-surface-subtle)}
 .ci-result img{display:block;width:100%;max-height:460px;object-fit:contain;background:#f1f4fa;cursor:zoom-in}
+.ci-result-missing,.ci-result-loading{display:flex;min-height:150px;align-items:center;justify-content:center;flex-direction:column;gap:6px;padding:18px 14px;background:#f6f8fc;text-align:center}
+.ci-result-missing strong{color:var(--danger-text);font-size:11.5px}
+.ci-result-missing p{margin:0;color:var(--ui-text-muted);font-size:10.5px;line-height:1.5}
+.ci-result-missing button{padding:4px 10px;border:1px solid rgba(217,45,32,.32);border-radius:6px;background:#fff;color:var(--danger-text);font-size:10.5px;cursor:pointer}
+.ci-result-loading{color:var(--ui-text-muted);font-size:10.5px}
 .ci-result figcaption{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 8px;border-top:1px solid var(--ui-border);flex-wrap:wrap}
 .ci-result-meta{min-width:0;overflow:hidden;color:var(--ui-text-muted);font-size:9.5px;text-overflow:ellipsis;white-space:nowrap}
 .ci-result-actions{display:inline-flex;gap:5px;flex:0 0 auto}

@@ -470,3 +470,29 @@ causeMessage=Connect Timeout Error (attempted addresses: 172.67.146.4:443, 104.2
 ### 过程中自己踩的坑
 
 删 `saveToLibrary` 时用区间切片，把**夹在中间的 `applyReferenceFile` 一起删了** → 粘贴/上传参考图全部静默失效（`prevented: true` 但没有任何反应）。验收脚本的「粘贴截图即作为下一轮参考图」当场抓到，已恢复函数并复跑 23/23。教训：按区间删除前先确认区间里只有目标函数。
+
+---
+
+## 十五、优化：对话生图会话历史（2026-11-17 11:25）
+
+用户只说"优化对话生图"。挑的是目前最大的功能缺口：**关掉页面整段对话就没了**——图虽然进了素材库，但"哪句提示词、什么比例、几轮改出来的"全丢。
+
+### 设计：只存索引，图从素材库读回
+
+- 落库内容：`{v, savedAt, messages:[{id, role, text, at, prompt?, params?, canceled?, error?, images:[{assetId, model, elapsedMs}]}]}`
+  ——**不存 base64**（几十兆塞进 app_settings 是灾难）。素材名/图都在素材库里。
+- 恢复时按 `assetId` 调 `assets.read(id)` 把原图读回来，并发 4；读不到（素材被删）标 `assetMissing`，卡片显示「原图已从素材库删除 + 按原参数重新生成」，不给破图。
+- 上限：最近 **24 条**消息（设置值单次 64KB 上限），单条 prompt 截到 1000 字符。
+- 时机：生成成功/失败/取消后 500ms 防抖写一次；「新对话」立即写空（否则重开又被"恢复"回来）。
+
+### 踩到的两个坑（都是"静默失败"）
+
+1. **设置键必须落在主进程白名单前缀里**（`ui.` / `update.` / `invite.` …）。第一版用 `chatImage.session.v1`，`settings:set` 直接拒，而代码里是空 `catch {}` → 写入静默丢失、重启永远是空会话。改成 `ui.chatImage.session.v1`，并把 catch 改成 `console.warn`（空 catch 让这个错误藏了很久）。
+2. **Vue 响应式代理不能过 IPC**：`messages` 里是 reactive proxy，`settings.set` 走结构化克隆直接 `Error: An object could not be cloned.`。修法是发送前 `JSON.parse(JSON.stringify(...))`。
+   同时把单测的假 `settings.set` 改成**真的 `structuredClone(value)`**——不模拟 IPC 边界的话，这类 bug 单测永远绿。
+
+### 验证
+
+- 单测 5 项新增（`chat-image.test.ts` 28 项）：只存索引不存 base64、重启恢复并读回原图、原图被删标缺失、新对话清缓存、键必须 `ui.` 开头。
+- 真机 `chat-image-cdp-verify.js` **26/26**，新增三条：会话索引已落库（6 条）、重载渲染进程后自动恢复（3 用户 + 3 助手、图从素材库读回、提示词与参数都在）。
+- 四门槛：tsc 0 / eslint 0 error（1139 warning）/ vitest 168 files **1743 passed** / build 通过。

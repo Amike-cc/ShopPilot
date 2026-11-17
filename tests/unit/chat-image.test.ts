@@ -291,6 +291,123 @@ describe('对话生图：生成即入库', () => {
 })
 
 /**
+ * 2026-11-17 优化：会话历史。
+ * 图进素材库、会话索引进设置（提示词/参数/assetId），重启后按 id 把原图读回来。
+ */
+describe('对话生图：会话历史', () => {
+  afterEach(() => { delete (globalThis as { window?: unknown }).window })
+
+  function stubBridge(options: { readFails?: boolean } = {}) {
+    const store = new Map<string, unknown>()
+    const reads: string[] = []
+    ;(globalThis as { window?: unknown }).window = {
+      shopilot: {
+        ai: {
+          imageConfigGet: async () => ({
+            ok: true,
+            data: { imageModel: 'cfg-model', hasImageKey: true, imageEndpoint: 'https://e', resolvedImageEndpoint: 'https://r' }
+          }),
+          generateImage: async () => ({
+            ok: true,
+            data: { model: 'gpt-image-1', elapsedMs: 800, images: [{ b64Json: 'AAAA', mimeType: 'image/png' }] }
+          }),
+          saveImage: async () => ({ ok: true, data: {} })
+        },
+        assets: {
+          addDataUrl: async () => ({ ok: true, data: { item: { id: 'ast_keep' }, duplicate: false } }),
+          read: async (id: string) => {
+            reads.push(id)
+            if (options.readFails) return { ok: false, error: { message: '素材原图丢失，可能被手动删除' } }
+            return { ok: true, data: { dataUrl: `data:image/png;base64,${id}`, item: { id } } }
+          }
+        },
+        settings: {
+          get: async (key: string) => ({ ok: true, data: { key, value: store.get(key) ?? null } }),
+          // 模拟真实 IPC 边界：结构化克隆会把 Vue 响应式代理打回原形（这条曾让持久化静默失效）
+          set: async (key: string, value: unknown) => { structuredClone(value); store.set(key, value); return { ok: true, data: { success: true } } }
+        }
+      }
+    }
+    return { store, reads }
+  }
+
+  const flush = () => new Promise(resolve => setTimeout(resolve, 700))
+
+  it('生成后把提示词/参数/素材 id 写进设置（不写 base64）', async () => {
+    const { store } = stubBridge()
+    const chat = useChatImage()
+    chat.draft.value = '白色背景的帆布包'
+    chat.ratio.value = '4:3'
+    await chat.send()
+    await flush()
+
+    const stored = store.get('ui.chatImage.session.v1') as { v: number; messages: Array<Record<string, unknown>> } | undefined
+    expect(stored?.v).toBe(1)
+    const assistant = stored?.messages.find(message => message.role === 'assistant') as Record<string, unknown> | undefined
+    expect(assistant?.prompt).toBe('白色背景的帆布包')
+    expect((assistant?.params as Record<string, unknown>).ratio).toBe('4:3')
+    const images = assistant?.images as Array<Record<string, unknown>>
+    expect(images[0]?.assetId).toBe('ast_keep')
+    // 关键：不把 base64 塞进设置
+    expect(JSON.stringify(stored)).not.toContain('data:image')
+  })
+
+  it('重启后恢复会话，并按 assetId 从素材库读回原图', async () => {
+    const { store, reads } = stubBridge()
+    store.set('ui.chatImage.session.v1', {
+      v: 1,
+      savedAt: Date.now(),
+      messages: [
+        { id: 'u1', role: 'user', text: '白色背景的帆布包', at: 1 },
+        { id: 'a1', role: 'assistant', text: '', at: 2, prompt: '白色背景的帆布包', params: { model: 'gpt-image-1', ratio: '1:1', ratioLabel: '1 : 1 方图', count: 1 }, images: [{ assetId: 'ast_1', model: 'gpt-image-1', elapsedMs: 900 }] }
+      ]
+    })
+    const chat = useChatImage()
+    await chat.restoreSession()
+    await flush()
+
+    expect(chat.messages.value).toHaveLength(2)
+    const restored = chat.messages.value[1]
+    expect(restored?.prompt).toBe('白色背景的帆布包')
+    expect(restored?.params?.ratioLabel).toBe('1 : 1 方图')
+    expect(restored?.images?.[0]?.url).toBe('data:image/png;base64,ast_1')
+    expect(reads).toContain('ast_1')
+    expect(chat.notice.value).toContain('已恢复上次会话')
+  })
+
+  it('原图被删时标 assetMissing，不编造图片', async () => {
+    const { store } = stubBridge({ readFails: true })
+    store.set('ui.chatImage.session.v1', {
+      v: 1,
+      savedAt: Date.now(),
+      messages: [
+        { id: 'a1', role: 'assistant', text: '', at: 2, prompt: 'x', images: [{ assetId: 'ast_gone', model: 'm', elapsedMs: 1 }] }
+      ]
+    })
+    const chat = useChatImage()
+    await chat.restoreSession()
+    await flush()
+
+    const image = chat.messages.value[0]?.images?.[0]
+    expect(image?.assetMissing).toBe(true)
+    expect(image?.url).toBe('')
+  })
+
+  it('新对话会把缓存一并清空（否则重开又"恢复"回来）', async () => {
+    const { store } = stubBridge()
+    const chat = useChatImage()
+    chat.draft.value = '临时会话'
+    await chat.send()
+    await flush()
+    chat.reset()
+    await flush()
+
+    const stored = store.get('ui.chatImage.session.v1') as { messages: unknown[] }
+    expect(stored.messages).toEqual([])
+  })
+})
+
+/**
  * 2026-11-17：生成中取消。判断点是"取消"不能被渲染成失败，
  * 且必须把同一个 cancelKey 交给主进程（否则主进程无从中断 fetch）。
  */
@@ -422,6 +539,18 @@ describe('对话生图：独立模块接线', () => {
     expect(page).toContain('function nearBottom()')
     expect(page).toContain('scrollToBottom(true)')
     expect(page).toContain('@load="scrollToBottom(false)"')
+  })
+
+  it('会话历史接线：启动恢复 + 原图缺失/读取中的占位', () => {
+    expect(page).toContain('void restoreSession()')
+    expect(page).toContain('chat-image-asset-missing')
+    expect(page).toContain('chat-image-asset-loading')
+    expect(page).toContain('chat-image-regen-')
+    const composable = read('apps/desktop/src/renderer/src/features/workbench/use-chat-image.ts')
+    expect(composable).toContain("CHAT_IMAGE_HISTORY_KEY = 'ui.chatImage.session.v1'")
+    // 键必须落在 settings 通道的白名单前缀里，否则写入会被静默拒绝
+    expect(composable).toMatch(/CHAT_IMAGE_HISTORY_KEY = 'ui\./)
+    expect(composable).toContain('HISTORY_MAX_MESSAGES')
   })
 
   it('生成中可取消：按钮、已取消气泡与取消链路都在', () => {

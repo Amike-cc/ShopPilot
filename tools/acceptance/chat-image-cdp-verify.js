@@ -31,14 +31,25 @@ class CDP {
     this.ws = new WebSocket(url)
     this.id = 0
     this.pending = new Map()
+    this.listeners = new Map()
     this.ready = new Promise((resolve, reject) => { this.ws.onopen = resolve; this.ws.onerror = reject })
     this.ws.onmessage = event => {
       const message = JSON.parse(event.data)
-      if (!message.id || !this.pending.has(message.id)) return
+      if (!message.id) {
+        const handlers = this.listeners.get(message.method)
+        if (handlers) for (const handler of handlers) handler(message.params || {})
+        return
+      }
+      if (!this.pending.has(message.id)) return
       const pending = this.pending.get(message.id)
       this.pending.delete(message.id)
       message.error ? pending.reject(new Error(message.error.message)) : pending.resolve(message.result)
     }
+  }
+  /** 订阅 CDP 事件（诊断页面告警用） */
+  on(method, handler) {
+    if (!this.listeners.has(method)) this.listeners.set(method, new Set())
+    this.listeners.get(method).add(handler)
   }
   send(method, params = {}) {
     const id = ++this.id
@@ -166,6 +177,13 @@ async function main() {
   let ui = null
   try {
     ui = await findUi()
+    const consoleErrors = []
+    ui.on('Runtime.consoleAPICalled', params => {
+      if (params && params.type === 'error') consoleErrors.push((params.args || []).map(a => String(a.value ?? a.description ?? '')).join(' ').slice(0, 300))
+      if (params && params.type === 'warning') consoleErrors.push('[warn] ' + (params.args || []).map(a => String(a.value ?? a.description ?? '')).join(' ').slice(0, 300))
+    })
+    ui.on('Runtime.exceptionThrown', params => consoleErrors.push('[exception] ' + String(params?.exceptionDetails?.exception?.description || '').slice(0, 300)))
+    await ui.send('Runtime.enable', {})
     await ui.send('Page.enable', {})
     await sleep(1200)
     const endpoint = `http://127.0.0.1:${MOCK_PORT}/v1`
@@ -360,6 +378,51 @@ async function main() {
       cancelled && cancelState.canceled && !cancelState.lastHasImage && !cancelState.lastHasError && cancelState.notice.includes('已取消'),
       JSON.stringify(cancelState))
     check('取消的消息可「按原参数重试」', cancelState.retryable, JSON.stringify(cancelState))
+
+    // 重载前确认"会话索引真的落库了"（只读，不再写探针——写探针会把真实会话盖掉）
+    const storedBefore = await ui.eval(`
+      const r = await window.shopilot.settings.get('ui.chatImage.session.v1')
+      const value = r.ok ? r.data.value : null
+      return { ok: r.ok, hasSession: Boolean(value && value.v === 1 && Array.isArray(value.messages) && value.messages.length > 0), count: value && value.messages ? value.messages.length : 0 }
+    `, 8000)
+    check('会话索引已落到设置里（提示词/参数/素材 id，不含 base64）', storedBefore.ok && storedBefore.hasSession && storedBefore.count >= 2, JSON.stringify(storedBefore))
+
+    // 2026-11-17 优化：会话历史。重载渲染进程后应恢复对话，并按 assetId 把原图从素材库读回来
+    await ui.send('Page.reload', {})
+    await sleep(2500)
+    const shellBack = await waitFor(ui, `return document.querySelectorAll('.dashboard-nav-item').length > 0`, 20000)
+    await ui.eval(`
+      const item = [...document.querySelectorAll('.dashboard-nav-item')].find(el => (el.textContent || '').includes('对话生图'))
+      if (item) item.click()
+      await new Promise(r => setTimeout(r, 1200))
+      return true
+    `, 10000)
+    const restored = await waitFor(ui, `
+      return document.querySelectorAll('[data-test="chat-image-assistant-message"] img').length >= 1
+    `, 20000)
+    const restoredState = await ui.eval(`
+      const assistant = document.querySelector('[data-test="chat-image-assistant-message"]')
+      const user = document.querySelector('[data-test="chat-image-user-message"]')
+      const img = assistant ? assistant.querySelector('img') : null
+      return {
+        shellBack: ${shellBack ? 'true' : 'false'},
+        assistants: document.querySelectorAll('[data-test="chat-image-assistant-message"]').length,
+        users: document.querySelectorAll('[data-test="chat-image-user-message"]').length,
+        userText: user ? (user.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 24) : '',
+        hasImage: Boolean(img && String(img.src).startsWith('data:image/')),
+        params: assistant ? (assistant.querySelector('[data-test="chat-image-message-params"]')?.textContent || '').trim() : '',
+        loading: Boolean(document.querySelector('[data-test="chat-image-asset-loading"]')),
+        missing: Boolean(document.querySelector('[data-test="chat-image-asset-missing"]'))
+      }
+    `, 15000)
+    check('重载渲染进程后会话自动恢复，原图从素材库读回（不再是空的）',
+      shellBack && restored && restoredState.assistants >= 1 && restoredState.users >= 1 && restoredState.hasImage && !restoredState.loading && !restoredState.missing && restoredState.params.includes('1 : 1 方图'),
+      JSON.stringify(restoredState))
+    check('恢复的会话里提示词与参数都在（不是只有图）',
+      restoredState.userText.includes('白色背景') && restoredState.params.includes('mock-image'),
+      JSON.stringify(restoredState))
+    await ui.send('Page.captureScreenshot', { format: 'png' }).then(result => fs.writeFileSync(path.join(OUT, 'chat-image-restored.png'), Buffer.from(result.data, 'base64')))
+    if (consoleErrors.length) console.log('页面告警:', JSON.stringify(consoleErrors.slice(-8), null, 1))
   } catch (error) {
     check('验收执行未抛异常', false, String(error?.stack || error))
     console.error(appLog.split('\n').slice(-30).join('\n'))

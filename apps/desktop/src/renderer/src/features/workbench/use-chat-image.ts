@@ -24,6 +24,8 @@ export interface ChatImageResult {
   assetId?: string
   /** 入库失败原因（如素材库满）；图片仍然可看、可手动重试入库 */
   assetError?: string
+  /** 从历史恢复时原图已不在素材库（被删）——界面显示占位，不显示破图 */
+  assetMissing?: boolean
 }
 
 /**
@@ -67,6 +69,41 @@ export interface ChatImageMessage {
   canceled?: boolean
 }
 
+/**
+ * 设置键必须落在主进程的白名单前缀里（`ui.` / `update.` / `invite.` …），
+ * 否则 `settings:set` 直接报"键不在白名单内"——第一版用了 `chatImage.session.v1`，
+ * 于是写入被静默拒绝、重启后永远是空会话。
+ */
+const CHAT_IMAGE_HISTORY_KEY = 'ui.chatImage.session.v1'
+/** 只保留最近这么多条：会话是"最近在做什么"的记录，不是无限归档 */
+const HISTORY_MAX_MESSAGES = 24
+/** 设置值上限 64KB：单条提示词截到 1000 字符，避免几轮长描述就把配额顶满 */
+const HISTORY_PROMPT_MAX = 1000
+
+interface StoredImage {
+  assetId?: string
+  model?: string
+  elapsedMs?: number
+}
+
+interface StoredMessage {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  at: number
+  prompt?: string
+  params?: ChatImageRequestParams
+  canceled?: boolean
+  error?: string
+  images?: StoredImage[]
+}
+
+interface StoredSession {
+  v: 1
+  savedAt: number
+  messages: StoredMessage[]
+}
+
 /** 一次生成的入参：失败重试时用它把"当时的选择"原样还原，而不是拿当前选择器去覆盖 */
 export interface ChatImageSubmitOptions {
   ratio?: ChatImageRatio
@@ -105,6 +142,9 @@ export function useChatImage() {
   const configLoading = ref(false)
   const configError = ref('')
   let seq = 0
+  /** 会话缓存：只存提示词/参数/素材 id，图在素材库里按 id 读回（不把 base64 塞进设置） */
+  let historyLoaded = false
+  let persistTimer: ReturnType<typeof setTimeout> | null = null
   /** 当前在飞请求的取消键：渲染层生成、交给主进程中断 fetch（主进程的 requestId 调用方拿不到） */
   let activeCancelKey = ''
   /** 用户点了取消：主进程可能已经先返回，用它把"取消"和"真的失败"分开 */
@@ -121,6 +161,102 @@ export function useChatImage() {
   function say(text: string, isError = false): void {
     notice.value = text
     noticeIsError.value = isError
+  }
+
+  /**
+   * 会话历史（2026-11-17 优化）。
+   *
+   * 之前关掉页面这一整段对话就没了——图虽然进了素材库，但"哪句提示词、什么比例、几轮改出来的"
+   * 全丢。这里只存**轻量索引**：提示词 / 参数 / 素材 id，图按 id 从素材库读回，
+   * 不把 base64 写进设置（几十兆塞进 app_settings 是灾难）。
+   */
+  function serializeSession(): StoredSession {
+    return {
+      v: 1,
+      savedAt: Date.now(),
+      messages: messages.value.slice(-HISTORY_MAX_MESSAGES).map(message => ({
+        id: message.id,
+        role: message.role,
+        text: message.text,
+        at: message.at,
+        ...(message.prompt ? { prompt: message.prompt.slice(0, HISTORY_PROMPT_MAX) } : {}),
+        ...(message.params ? { params: message.params } : {}),
+        ...(message.canceled ? { canceled: true } : {}),
+        ...(message.error ? { error: message.error } : {}),
+        ...(message.images?.length
+          ? { images: message.images.map(image => ({ assetId: image.assetId, model: image.model, elapsedMs: image.elapsedMs })) }
+          : {})
+      }))
+    }
+  }
+
+  /** 写盘失败不打扰用户：会话缓存是锦上添花，不能让它拖垮生成流程 */
+  async function persistSession(): Promise<void> {
+    try {
+      // 必须转成纯 JSON 再发：messages 是 Vue 响应式代理，IPC 的结构化克隆会直接报
+      // "An object could not be cloned."（这条踩过——日志里只看到空 catch，什么都没有）
+      const payload = JSON.parse(JSON.stringify(serializeSession()))
+      await window.shopilot.settings.set(CHAT_IMAGE_HISTORY_KEY, payload)
+    } catch (error) {
+      // 不打断用户，但不能装没事：空 catch 让"键不在白名单"这种错误藏了整整一轮
+      console.warn('[chat-image] 会话缓存写入失败', error)
+    }
+  }
+
+  /** 合并短时间内的多次变更（一次生成会连续改 messages 与 assetId） */
+  function schedulePersist(): void {
+    if (persistTimer) clearTimeout(persistTimer)
+    persistTimer = setTimeout(() => { persistTimer = null; void persistSession() }, 500)
+  }
+
+  /** 按素材 id 把原图读回来；并发 4，失败标 assetMissing（素材被删） */
+  async function hydrateHistoryImages(list: ChatImageMessage[]): Promise<void> {
+    const queue = list.flatMap(message => (message.images || []).filter(image => image.assetId && !image.url))
+    if (!queue.length) return
+    const worker = async (): Promise<void> => {
+      for (let image = queue.shift(); image; image = queue.shift()) {
+        try {
+          const result = await window.shopilot.assets.read(String(image.assetId))
+          if (!result.ok) throw new Error(result.error.message)
+          image.url = String((result.data as { dataUrl?: string } | undefined)?.dataUrl || '')
+          if (!image.url) throw new Error('空的图片数据')
+        } catch {
+          image.assetMissing = true
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker))
+  }
+
+  /** 启动时恢复上次会话；没有历史就安静地什么都不做 */
+  async function restoreSession(): Promise<void> {
+    if (historyLoaded || messages.value.length) return
+    historyLoaded = true
+    try {
+      const result = await window.shopilot.settings.get(CHAT_IMAGE_HISTORY_KEY)
+      if (!result.ok) return
+      const stored = result.data?.value as StoredSession | null | undefined
+      if (!stored || stored.v !== 1 || !Array.isArray(stored.messages) || !stored.messages.length) return
+      messages.value = stored.messages.map(message => ({
+        id: String(message.id || id('restored')),
+        role: message.role === 'user' ? 'user' : 'assistant',
+        text: String(message.text || ''),
+        at: Number(message.at) || Date.now(),
+        ...(message.prompt ? { prompt: String(message.prompt) } : {}),
+        ...(message.params ? { params: message.params } : {}),
+        ...(message.canceled ? { canceled: true } : {}),
+        ...(message.error ? { error: String(message.error) } : {}),
+        images: (message.images || []).map(image => ({
+          url: '',
+          model: String(image.model || '—'),
+          elapsedMs: Number(image.elapsedMs || 0),
+          assetId: image.assetId,
+          assetMissing: !image.assetId
+        }))
+      }))
+      say(`已恢复上次会话（${messages.value.length} 条）；原图从素材库读回`)
+      void hydrateHistoryImages(messages.value)
+    } catch { /* 历史读失败按"没有历史"处理，不阻断新建 */ }
   }
 
   async function reloadConfig(): Promise<void> {
@@ -150,6 +286,8 @@ export function useChatImage() {
   function reset(): void {
     if (busy.value) return
     messages.value = []
+    if (persistTimer) { clearTimeout(persistTimer); persistTimer = null }
+    void persistSession()
     draft.value = ''
     reference.value = null
     notice.value = ''
@@ -274,6 +412,7 @@ export function useChatImage() {
             },
             canceled: true
           })
+          schedulePersist()
           say('已取消生成，可点「按原参数重试」再来一次')
           return
         }
@@ -306,7 +445,8 @@ export function useChatImage() {
       })
       const shortfall = images.length < requested ? `请求 ${requested} 张，接口实际返回 ${images.length} 张` : ''
       // 生成即入库（2026-11-17 用户要求）：不 await，图先上屏，入库在后台逐张完成
-      void persistGeneratedImages(results, shortfall)
+      schedulePersist()
+      void persistGeneratedImages(results, shortfall).then(() => schedulePersist())
     } catch (error) {
       messages.value.push({
         id: id('assistant'),
@@ -324,6 +464,7 @@ export function useChatImage() {
         },
         error: error instanceof Error ? error.message : String(error)
       })
+      schedulePersist()
     } finally {
       if (activeCancelKey === cancelKey) activeCancelKey = ''
       busy.value = false
@@ -417,6 +558,7 @@ export function useChatImage() {
     submit,
     retry,
     persistGeneratedImages,
+    restoreSession,
     cancel,
     cancelable,
     say,
