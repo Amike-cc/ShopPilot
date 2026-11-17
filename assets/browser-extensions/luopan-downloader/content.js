@@ -57,6 +57,9 @@
   let detailLoading = false;
   /** 详情加载代次：切竞品时旧请求还在飞，回来必须认得出来 */
   let detailRun = 0;
+  /** 批量复制代次 / 正在解析标记：连点不能重复换链，切竞品要让旧任务尽快停 */
+  let detailCopyRun = 0;
+  let detailCopyBusy = false;
 
   /* ---------------- 通用工具 ---------------- */
 
@@ -183,7 +186,7 @@
    * 拒绝，同一 URL 隔几秒重放就 st=0（页面自己的请求也是第二次才成功）——这类错误
    * 只是冷却期，不能当最终失败一棒打死。参数类错误（如「店铺商品参数错误」）不重试。
    */
-  const TRANSIENT_RE = /环境存在风险|请求过于频繁|操作频繁|访问频繁|稍后(再|重)试|请稍候|店铺商品参数错误|^st=602$|HTTP 5\d\d|请求超时|Failed to fetch|网络/;
+  const TRANSIENT_RE = /环境存在风险|请求过于频繁|操作频繁|访问频繁|稍后(再|重)试|请稍候|店铺商品参数错误|^st=602$|^st=11001$|HTTP 5\d\d|请求超时|Failed to fetch|网络/;
   /** 重试节奏：首次立即，之后 3s / 8s / 20s（合计 ~31s，覆盖实测的风控冷却窗口） */
   const RETRY_DELAYS = [0, 3000, 8000, 20000];
 
@@ -410,54 +413,99 @@
   /* ---------------- 链接解析与下载（v2.5.0） ---------------- */
   const ENTITY_API = '/compass_api/shop/common/market/entity_by_ref';
   const RESOLVE_CONCURRENCY = 3;
+  /** 批量换链的请求间隔（再加 0~120ms 抖动）：一次复制几百条时别把接口打成爬虫 */
+  const RESOLVE_GAP_MS = 160;
+  /** 单条视频的瞬态重试节奏：批量场景不能按风控冷却拉满 31 秒，否则 500 条要跑几小时 */
+  const RESOLVE_RETRY_DELAYS = [800, 2500];
+  /** 连续这么多条换链被限流 → 视为通道已被限流/配额用尽，停止消耗剩余条目 */
+  const RESOLVE_RATE_LIMIT_ABORT = 3;
+  /** 这些错误说明是限流/配额，不是这一个视频本身不可用 */
+  const RATE_LIMIT_RE = /请求过于频繁|操作频繁|访问频繁|环境存在风险|今日可预览视频数量已达上限|100011|11001/;
 
   /**
    * video_ref → { videoId, playUrl }（POST entity_by_ref）。
    * 走页面桥：罗盘自己的 fetch 包装器会在调用时自动附加 a_bogus/msToken 签名。
-   * 注意 remaining_cnt：接口有配额，解析失败要如实报，不要静默重试打光配额。
+   * 注意：接口每天有「可预览视频数量」上限（st=100011），解析失败要如实报，不要无限重试；
+   * remaining_cnt 只是参考计数，实测为 0 时仍能换链，不能当硬闸。
+   * 瞬态错误（限流/风控/网络）重试两次；参数类/空结果/每日上限立即失败，不浪费配额。
    */
-  async function resolveVideoEntity(ref) {
-    const json = await pageFetch(`${location.origin}${ENTITY_API}`, {
-      method: 'POST',
-      body: JSON.stringify({ ref: String(ref || ''), access_type: 1, _lid: String(Date.now()) })
-    });
-    if (!json || json.st !== 0) throw new Error((json && json.msg) || ('st=' + (json && json.st)));
-    const video = (json.entity && json.entity.video) || {};
-    const videoId = String(video.video_id || '');
-    const playUrl = String(video.play_url || '');
-    if (!videoId && !playUrl) throw new Error('换链结果为空');
-    return { videoId: videoId, playUrl: playUrl, remainingCnt: json.remaining_cnt };
+  async function resolveVideoEntity(ref, onWait) {
+    let lastErr = null;
+    for (let i = 0; i <= RESOLVE_RETRY_DELAYS.length; i++) {
+      if (i > 0) {
+        const wait = RESOLVE_RETRY_DELAYS[i - 1];
+        if (onWait) onWait(Math.round(wait / 1000));
+        await sleep(wait);
+      }
+      try {
+        const json = await pageFetch(`${location.origin}${ENTITY_API}`, {
+          method: 'POST',
+          body: JSON.stringify({ ref: String(ref || ''), access_type: 1, _lid: String(Date.now()) })
+        });
+        if (!json || json.st !== 0) throw new Error((json && json.msg) || ('st=' + (json && json.st)));
+        const video = (json.entity && json.entity.video) || {};
+        const videoId = String(video.video_id || '');
+        const playUrl = String(video.play_url || '');
+        if (!videoId && !playUrl) throw new Error('换链结果为空');
+        return { videoId: videoId, playUrl: playUrl, remainingCnt: json.remaining_cnt };
+      } catch (e) {
+        lastErr = e;
+        if (!isTransientError(e)) throw e;
+      }
+    }
+    throw lastErr || new Error('换链失败');
   }
 
-  /** 并发解析一批视频的真实链接；onProgress(done, total) 用于按钮进度 */
-  async function resolveVideoLinks(list, onProgress) {
+  /**
+   * 并发解析一批视频的真实链接；onProgress(done, total, failed, note) 用于按钮进度。
+   * shouldStop() 为真时（切了竞品/又发起了新的复制）尽快停下，别继续白打配额。
+   */
+  async function resolveVideoLinks(list, onProgress, shouldStop) {
     const valid = (list || []).filter(function (it) { return it && it.ref; });
     const results = new Array(valid.length);
     let idx = 0;
     let done = 0;
     let failed = 0;
     let quotaOut = false;
+    let rateLimitStreak = 0;
+    function report(note) {
+      if (onProgress) onProgress(done, valid.length, failed, note || '');
+    }
     async function worker() {
       while (idx < valid.length) {
+        if (shouldStop && shouldStop()) return;
         const i = idx++;
         if (quotaOut) {
           results[i] = { error: '换链配额已用尽' };
           failed++;
           done++;
-          if (onProgress) onProgress(done, valid.length, failed);
+          report();
           continue;
         }
         try {
-          results[i] = await resolveVideoEntity(valid[i].ref);
-          if (results[i].videoId) refCache.set(valid[i].ref, results[i].videoId);
-          // remaining_cnt 是接口自己给的配额；打到 0 还继续请求只会白拿失败
-          if (typeof results[i].remainingCnt === 'number' && results[i].remainingCnt <= 0) quotaOut = true;
+          results[i] = await resolveVideoEntity(valid[i].ref, function (sec) {
+            report('限流冷却 ' + sec + 's');
+          });
+          if (results[i].videoId) { idCache.set(videoDedupeKey(valid[i]), results[i].videoId); saveIdCache(); }
+          rateLimitStreak = 0;
+          // remaining_cnt 只是服务端参考计数：2026-11-17 实测为 0 时换链仍成功，
+          // 不能拿它当硬闸（旧实现打到 0 就放弃全部剩余，会白白少复制一半）。
+          // 真正的限流/配额耗尽以连续 st=11001/「请求过于频繁」失败为准。
         } catch (e) {
           results[i] = { error: String((e && e.message) || e) };
           failed++;
+          if (RATE_LIMIT_RE.test(results[i].error)) {
+            rateLimitStreak++;
+            if (rateLimitStreak >= RESOLVE_RATE_LIMIT_ABORT) quotaOut = true;
+          } else {
+            rateLimitStreak = 0;
+          }
         }
         done++;
-        if (onProgress) onProgress(done, valid.length, failed);
+        report();
+        if (!quotaOut && idx < valid.length) {
+          await sleep(RESOLVE_GAP_MS + Math.floor(Math.random() * 120));
+        }
       }
     }
     const workers = [];
@@ -476,8 +524,8 @@
     copyText(text, function (ok) {
       if (ok) {
         btn.__lpPending = '';
-        if (typeof btn.__lpPendingAdvance === 'number') { btn.__lpCursor = btn.__lpPendingAdvance; btn.__lpPendingAdvance = null; }
-        flash(btn, '已复制');
+        const n = String(text).split('\n').filter(Boolean).length;
+        flash(btn, n > 1 ? `已复制 ${n} 条` : '已复制');
       } else {
         flash(btn, '复制失败，再点一次');
       }
@@ -724,7 +772,6 @@
   const DETAIL_MAX_PAGE = 20;    // 上限 2000 条
   /** 页间停顿（再加 0~250ms 抖动）：保持"人在翻页"的节奏，别把接口打成爬虫 */
   const PAGE_GAP_MS = 450;
-  const DETAIL_COPY_BATCH = 20;  // 单次批量复制上限：换链接口有配额/频率限制，一次几百条只会全失败
   /** 兜底参数：只在页面自己的请求还没出现时用（类目跟着店铺走，不能长期写死） */
   const DEFAULT_CFG = {
     industry_id: '4',
@@ -1016,8 +1063,44 @@
     return added;
   }
 
-  /** ref → 抖音 videoId 的按需缓存：复制/下载解析成功后写入，后续点击直接命中 */
-  const refCache = new Map();
+  /**
+   * 视频内容键 → 抖音 videoId 的按需缓存：复制/下载解析成功后写入，后续点击直接命中。
+   *
+   * 不能按 ref 缓存：`video_ref` 是**请求级引用键**，同一视频每次请求都会换（2026-11-17 实测），
+   * 页面一刷新旧 ref 全部对不上。按 `videoDedupeKey`（标题|作者|发布时间）缓存才能跨页面复用。
+   * 换链配额是**每天**的（用尽后 st=100011「今日可预览视频数量已达上限」），所以缓存必须落
+   * 扩展存储：第二天再点「批量复制」直接从缓存补齐已解析的部分，不重复花配额。
+   */
+  const idCache = new Map();
+  const ID_CACHE_KEY = 'lpIdCache';
+  const ID_CACHE_MAX = 5000;
+  let idCacheSaveTimer = null;
+  function loadIdCache() {
+    try {
+      chrome.storage.local.get(ID_CACHE_KEY, function (obj) {
+        const raw = obj && obj[ID_CACHE_KEY];
+        if (!raw || typeof raw !== 'object') return;
+        Object.keys(raw).forEach(function (key) {
+          const id = raw[key];
+          if (typeof id === 'string' && id) idCache.set(key, id);
+        });
+      });
+    } catch (e) {}
+  }
+  function saveIdCache() {
+    if (idCacheSaveTimer) return;
+    idCacheSaveTimer = setTimeout(function () {
+      idCacheSaveTimer = null;
+      try {
+        let entries = Array.from(idCache.entries());
+        if (entries.length > ID_CACHE_MAX) entries = entries.slice(entries.length - ID_CACHE_MAX);
+        const obj = {};
+        entries.forEach(function (kv) { obj[kv[0]] = kv[1]; });
+        chrome.storage.local.set({ [ID_CACHE_KEY]: obj });
+      } catch (e) {}
+    }, 800);
+  }
+  loadIdCache();
 
   /** 商品图比对键：去掉 query 与 ~tplv- 模板，只留素材文件名 */
   function imageKey(url) {
@@ -1136,7 +1219,7 @@
       if (seen.has(key)) continue;
       seen.add(key);
       if (/^\d+$/.test(v.videoId)) { pushLine(v.videoId); continue; }
-      const id = v.ref ? refCache.get(v.ref) : '';
+      const id = idCache.get(key) || '';
       if (id) pushLine(id);
       else if (v.ref) missRefs.push(v);
     }
@@ -1361,6 +1444,11 @@
     detailLoading = true;
     detailMeta = { begin: '', end: '', done: false, error: '', note: '' };
     detailVideos = [];
+    // 切竞品后旧列表的「待复制」文本不能再被下一次点击命中，正在跑的换链也要尽快停
+    detailCopyRun++;
+    detailCopyBusy = false;
+    const staleCopyBtn = document.querySelector('.lp-dbar [data-dact="copy"]');
+    if (staleCopyBtn) staleCopyBtn.__lpPending = '';
     clearDetailRowButtons();
     renderDetailBar();
 
@@ -1641,12 +1729,12 @@
   /** 单行「复制链接」：ref 必须先换链成真实抖音 ID（v2.7.3 修） */
   async function copyDetailVideoLink(v, btn) {
     if (retryCopyIfPending(btn)) return;
-    let id = /^\d+$/.test(v.videoId) ? v.videoId : (v.ref ? refCache.get(v.ref) : '');
+    let id = /^\d+$/.test(v.videoId) ? v.videoId : (idCache.get(videoDedupeKey(v)) || '');
     if (!id && v.ref) {
       flash(btn, '解析链接…');
       try {
         const r = await resolveVideoEntity(v.ref);
-        if (r.videoId) { refCache.set(v.ref, r.videoId); id = r.videoId; }
+        if (r.videoId) { idCache.set(videoDedupeKey(v), r.videoId); saveIdCache(); id = r.videoId; }
       } catch (e) {
         noteError('换链失败：' + String((e && e.message) || e));
         flash(btn, '解析失败');
@@ -1662,63 +1750,100 @@
     });
   }
 
+  /**
+   * 批量复制：**一次复制全部**（v2.9.2）。
+   *
+   * 旧实现单次只换 20 条、再点一次才继续下一批——510 条要点 26 次；用户要求一下复制全部。
+   * 现在按表格顺序解析整张表（去重后），命中缓存的直接复用。换链接口仍有限流与
+   * 每日「可预览视频数量」上限，所以：限速 + 瞬态重试 + 连续限流即停，复制成功的部分并如实报
+   * 未解析条数；稍后再点一次会继续补解析（已解析的走持久化缓存），最终拼出完整列表。
+   */
   async function detailCopy(btn) {
     if (retryCopyIfPending(btn)) return;
     if (!detailVideos.length) { flash(btn, '暂无数据'); return; }
-    // 单次最多 20 条：换链接口有配额/频率限制，一次几百条只会全失败。
-    // 分批用按钮上的游标推进，再点一次继续下一批（转完一轮回到开头）。
-    const start = (typeof btn.__lpCursor === 'number' && btn.__lpCursor < detailVideos.length) ? btn.__lpCursor : 0;
-    const batch = [];
-    const seen = new Set();
-    for (let i = start; i < detailVideos.length && batch.length < DETAIL_COPY_BATCH; i++) {
-      const v = detailVideos[i];
-      const key = videoDedupeKey(v);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      batch.push({ v: v, src: i });
-    }
-    if (!batch.length) { flash(btn, '暂无可用链接'); return; }
+    // 「全部」以抓取结束后的列表为准：抓取中只复制已收到的几条，会与用户预期不符
+    if (detailLoading) { flash(btn, `还在抓取（已收 ${detailVideos.length} 条），稍候再复制`); return; }
+    if (detailCopyBusy) { flash(btn, '正在解析，请稍候…'); return; }
+    detailCopyBusy = true;
+    const myRun = ++detailCopyRun;
+    const ownerRun = detailRun;
+    const stopped = function () { return myRun !== detailCopyRun || ownerRun !== detailRun; };
+    try {
+      const items = [];
+      const seen = new Set();
+      for (const v of detailVideos) {
+        const key = videoDedupeKey(v);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        items.push(v);
+      }
+      if (!items.length) { flash(btn, '暂无可用链接'); return; }
 
-    // 先按表格顺序占位：命中缓存/已是真实 ID 的同步填，缺的才换链
-    const slots = new Array(batch.length).fill('');
-    const pending = [];
-    batch.forEach(function (x, pos) {
-      const v = x.v;
-      if (/^\d+$/.test(v.videoId)) { slots[pos] = 'https://www.douyin.com/video/' + v.videoId; return; }
-      const cached = v.ref ? refCache.get(v.ref) : '';
-      if (cached) slots[pos] = 'https://www.douyin.com/video/' + cached;
-      else if (v.ref) pending.push({ v: v, pos: pos });
-    });
-    let failed = 0;
-    if (pending.length) {
-      flash(btn, `解析链接 0/${pending.length}…`);
-      const resolved = await resolveVideoLinks(pending.map(function (x) { return x.v; }), function (done, total) {
-        flash(btn, `解析链接 ${done}/${total}…`);
+      // 先按表格顺序占位：命中缓存/已是真实 ID 的同步填，缺的才换链
+      const slots = new Array(items.length).fill('');
+      const pending = [];
+      items.forEach(function (v, pos) {
+        if (/^\d+$/.test(v.videoId)) { slots[pos] = 'https://www.douyin.com/video/' + v.videoId; return; }
+        const cached = idCache.get(videoDedupeKey(v)) || '';
+        if (cached) slots[pos] = 'https://www.douyin.com/video/' + cached;
+        else if (v.ref) pending.push({ v: v, pos: pos });
       });
-      failed = resolved.failed;
-      for (let k = 0; k < resolved.valid.length; k++) {
-        const r = resolved.results[k];
-        if (r && r.videoId) slots[pending[k].pos] = 'https://www.douyin.com/video/' + r.videoId;
+
+      let failed = 0;
+      let quotaOut = false;
+      if (pending.length) {
+        flash(btn, `解析链接 0/${pending.length}…`);
+        const resolved = await resolveVideoLinks(pending.map(function (x) { return x.v; }), function (done, total, fail, note) {
+          flash(btn, `解析链接 ${done}/${total}…` + (note ? ' · ' + note : ''));
+        }, stopped);
+        if (stopped()) return;   // 切了竞品/又发起新任务：旧结果不许写剪贴板
+        failed = resolved.failed;
+        quotaOut = resolved.quotaOut;
+        for (let k = 0; k < resolved.valid.length; k++) {
+          const r = resolved.results[k];
+          if (r && r.videoId) slots[pending[k].pos] = 'https://www.douyin.com/video/' + r.videoId;
+        }
       }
+
+      const lines = Array.from(new Set(slots.filter(Boolean)));
+      // 复制口径留痕：整表行数 / 去重后条目 / 实际解析成功数 / 最终唯一链接数。
+      // 验收与排查都看这一条，避免再从按钮文案反猜「到底处理了多少条」。
+      try {
+        chrome.storage.local.set({
+          lpLastCopyStats: {
+            rows: detailVideos.length,
+            items: items.length,
+            pending: pending.length,
+            filled: slots.filter(Boolean).length,
+            unresolved: failed,
+            quotaOut: quotaOut,
+            urls: lines.length,
+            at: Date.now()
+          }
+        });
+      } catch (e) {}
+      if (!lines.length) {
+        flash(btn, pending.length ? `解析失败（${failed} 条）` : '暂无可用链接');
+        return;
+      }
+      const text = lines.join('\n');
+      btn.__lpPending = text;
+      const suffix = failed ? `（${quotaOut ? '换链配额用尽，' : ''}${failed} 条未解析）` : '';
+      if (quotaOut) {
+        noteError(`批量复制：换链配额用尽，${failed} 条未解析`);
+        renderErrorChip(`罗盘下载：换链配额用尽，已复制 ${lines.length}/${items.length} 条；稍后再点「批量复制」补齐剩余`);
+      }
+      copyText(text, function (ok) {
+        if (ok) {
+          btn.__lpPending = '';
+          flash(btn, `已复制 ${lines.length} 条` + suffix);
+        } else {
+          flash(btn, `再点一次复制（${lines.length} 条已就绪）` + suffix);
+        }
+      });
+    } finally {
+      if (myRun === detailCopyRun) detailCopyBusy = false;
     }
-    const lines = Array.from(new Set(slots.filter(Boolean)));
-    if (!lines.length) { flash(btn, pending.length ? `解析失败（${failed}）` : '暂无可用链接'); return; }
-    const lastSrc = batch[batch.length - 1].src;
-    const nextCursor = lastSrc + 1 >= detailVideos.length ? 0 : lastSrc + 1;
-    const more = nextCursor !== 0;
-    const text = lines.join('\n');
-    btn.__lpPending = text;
-    btn.__lpPendingAdvance = nextCursor;
-    copyText(text, function (ok) {
-      if (ok) {
-        btn.__lpPending = '';
-        btn.__lpCursor = nextCursor;
-        btn.__lpPendingAdvance = null;
-        flash(btn, `已复制 ${lines.length} 条` + (more ? ' · 再点下一批' : '') + (failed ? `（${failed} 条失败）` : ''));
-      } else {
-        flash(btn, `复制失败，再点一次（${lines.length} 条已就绪）`);
-      }
-    });
   }
 
   /* ---------------- 点击（页面拦截冒泡，必须捕获阶段） ---------------- */
