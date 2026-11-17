@@ -1,16 +1,19 @@
 import { computed, ref } from 'vue'
 import {
+  PRODUCT_MAIN_MAX_RESULTS,
   PRODUCT_MAIN_MAX_SOURCES,
   PRODUCT_MAIN_SESSION_MAX_RESULTS,
   buildProductMainImagePrompt,
   clampProductMainCount,
   productMainAssetName,
   productMainFileError,
+  productMainGoalLabel,
   productMainRatioLabel,
   productMainRequestSize,
   productMainSaveName,
   productMainSourceFromDataUrl,
   productMainStyleLabel,
+  type ProductMainGoalKey,
   type ProductMainRatio,
   type ProductMainStyleKey
 } from './product-main-image'
@@ -28,6 +31,8 @@ export interface ProductMainResult {
   elapsedMs: number
   style: ProductMainStyleKey
   styleLabel: string
+  goal: ProductMainGoalKey
+  goalLabel: string
   ratioLabel: string
   /** 已进素材库的条目 id；生成成功即自动入库 */
   assetId?: string
@@ -37,12 +42,13 @@ export interface ProductMainResult {
   assetMissing?: boolean
 }
 
-/** 一次生成的快照：重试必须按当时的提示词、比例、张数与参考图重发。 */
+/** 一次生成的快照：重试必须按当时的提示词、比例、张数、优化目标与参考图重发。 */
 interface ProductMainRequest {
   prompt: string
   size: '1024x1024' | '1536x1024' | '1024x1536'
   n: number
   style: ProductMainStyleKey
+  goal: ProductMainGoalKey
   ratio: ProductMainRatio
   sources: ProductMainSource[]
 }
@@ -66,6 +72,8 @@ interface StoredResult {
   elapsedMs?: number
   style?: string
   styleLabel?: string
+  goal?: string
+  goalLabel?: string
   ratioLabel?: string
 }
 
@@ -73,6 +81,7 @@ interface StoredSession {
   v: 1
   savedAt: number
   style?: string
+  goal?: string
   ratio?: string
   count?: number
   productName?: string
@@ -90,6 +99,7 @@ export function useProductMainImage() {
   const productName = ref('')
   const sellingPoints = ref('')
   const style = ref<ProductMainStyleKey>('white')
+  const goal = ref<ProductMainGoalKey>('balanced')
   const ratio = ref<ProductMainRatio>('1:1')
   const imageCount = ref(1)
   const sources = ref<ProductMainSource[]>([])
@@ -119,6 +129,7 @@ export function useProductMainImage() {
     config.value?.hasImageKey && config.value?.imageEndpoint && config.value?.resolvedImageEndpoint && config.value?.imageModel
   ))
   const styleLabel = computed(() => productMainStyleLabel(style.value))
+  const goalLabel = computed(() => productMainGoalLabel(goal.value))
   const canRetry = computed(() => Boolean(lastRequest) && !busy.value)
   const cancelable = computed(() => busy.value && Boolean(activeCancelKey))
 
@@ -236,21 +247,34 @@ export function useProductMainImage() {
     void persistSession()
   }
 
+  /** 只清结果、保留上传图与参数：多轮 A/B 做完后重新开始，不用重传商品图。 */
+  function clearResults(): void {
+    if (busy.value) return
+    results.value = []
+    error.value = ''
+    lastRequest = null
+    if (persistTimer) { clearTimeout(persistTimer); persistTimer = null }
+    void persistSession()
+  }
+
   function serializeSession(): StoredSession {
     return {
       v: 1,
       savedAt: Date.now(),
       style: style.value,
+      goal: goal.value,
       ratio: ratio.value,
       count: imageCount.value,
       productName: productName.value.slice(0, 60),
       sellingPoints: sellingPoints.value.slice(0, 300),
-      results: results.value.slice(0, PRODUCT_MAIN_SESSION_MAX_RESULTS).map(result => ({
+      results: results.value.slice(-PRODUCT_MAIN_SESSION_MAX_RESULTS).map(result => ({
         assetId: result.assetId,
         model: result.model,
         elapsedMs: result.elapsedMs,
         style: result.style,
         styleLabel: result.styleLabel,
+        goal: result.goal,
+        goalLabel: result.goalLabel,
         ratioLabel: result.ratioLabel
       }))
     }
@@ -281,16 +305,19 @@ export function useProductMainImage() {
       const stored = result.data?.value as StoredSession | null | undefined
       if (!stored || stored.v !== 1 || !Array.isArray(stored.results) || !stored.results.length) return
       if (stored.style) style.value = stored.style as ProductMainStyleKey
+      if (stored.goal) goal.value = stored.goal as ProductMainGoalKey
       if (stored.ratio) ratio.value = stored.ratio as ProductMainRatio
       if (stored.count) imageCount.value = clampProductMainCount(stored.count)
       if (stored.productName) productName.value = String(stored.productName).slice(0, 60)
       if (stored.sellingPoints) sellingPoints.value = String(stored.sellingPoints).slice(0, 300)
-      results.value = stored.results.map(item => ({
+      results.value = stored.results.slice(-PRODUCT_MAIN_MAX_RESULTS).map(item => ({
         url: '',
         model: String(item.model || '—'),
         elapsedMs: Number(item.elapsedMs || 0),
         style: (item.style || style.value) as ProductMainStyleKey,
         styleLabel: String(item.styleLabel || productMainStyleLabel(item.style || style.value)),
+        goal: (item.goal || goal.value) as ProductMainGoalKey,
+        goalLabel: String(item.goalLabel || productMainGoalLabel(item.goal || goal.value)),
         ratioLabel: String(item.ratioLabel || productMainRatioLabel(stored.ratio)),
         assetId: item.assetId,
         assetMissing: !item.assetId
@@ -336,8 +363,8 @@ export function useProductMainImage() {
       try {
         const result = await window.shopilot.assets.addDataUrl({
           dataUrl: image.url,
-          name: productMainAssetName(index + 1, image.style),
-          tags: ['AI生成', '商品主图', image.styleLabel],
+          name: productMainAssetName(index + 1, image.style, image.goal),
+          tags: ['AI生成', '商品主图', image.styleLabel, image.goalLabel],
           source: 'product-main'
         })
         if (!result.ok) throw new Error(result.error.message)
@@ -398,12 +425,14 @@ export function useProductMainImage() {
     const request: ProductMainRequest = {
       prompt: buildProductMainImagePrompt({
         style: style.value,
+        goal: goal.value,
         productName: productName.value,
         sellingPoints: sellingPoints.value
       }),
       size: productMainRequestSize(ratio.value),
       n: clampProductMainCount(imageCount.value),
       style: style.value,
+      goal: goal.value,
       ratio: ratio.value,
       sources: sources.value.slice()
     }
@@ -457,12 +486,21 @@ export function useProductMainImage() {
         elapsedMs: Number(data.elapsedMs || 0),
         style: request.style,
         styleLabel: productMainStyleLabel(request.style),
+        goal: request.goal,
+        goalLabel: productMainGoalLabel(request.goal),
         ratioLabel: productMainRatioLabel(request.ratio)
       }))
-      results.value = generated
+      // 多轮结果累积（最多 8 张）：点击率/转化率是两组不同的方案时，要能在同一屏里对比
+      results.value = [...results.value, ...generated].slice(-PRODUCT_MAIN_MAX_RESULTS)
       const shortfall = urls.length < request.n ? `请求 ${request.n} 张，接口实际返回 ${urls.length} 张` : ''
+      // 先立即落一次索引：用户生成完马上关掉页面时，这一组参数与结果不能因为 500ms 防抖而丢
+      void persistSession()
       schedulePersist()
-      void persistResults(generated, shortfall).then(() => schedulePersist())
+      // 素材 id 落库后再立即写一次索引：只靠 500ms 防抖时，用户生成完马上重载会读到"没有 id"的旧索引
+      void persistResults(generated, shortfall).then(() => {
+        void persistSession()
+        schedulePersist()
+      })
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e)
       say(`生成失败：${error.value}`, true)
@@ -518,6 +556,7 @@ export function useProductMainImage() {
     productName,
     sellingPoints,
     style,
+    goal,
     ratio,
     imageCount,
     sources,
@@ -534,6 +573,7 @@ export function useProductMainImage() {
     model,
     configured,
     styleLabel,
+    goalLabel,
     canRetry,
     cancelable,
     reloadConfig,
@@ -543,6 +583,7 @@ export function useProductMainImage() {
     clearSources,
     useResultAsSource,
     reset,
+    clearResults,
     generate,
     retry,
     cancel,

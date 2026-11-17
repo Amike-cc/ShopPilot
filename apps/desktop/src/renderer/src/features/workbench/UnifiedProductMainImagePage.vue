@@ -31,6 +31,7 @@
             class="pm-drop"
             :class="{ dragging, full: sources.length >= PRODUCT_MAIN_MAX_SOURCES }"
             data-test="product-main-drop"
+            title="正面图最重要；多角度实拍能让模型更准地保持商品外观"
             @click="fileInput?.click()"
             @dragenter.prevent="dragging = true"
             @dragover.prevent="dragging = true"
@@ -74,7 +75,6 @@
             </div>
           </div>
           <p v-if="inputError" class="pm-inline-error" role="alert" data-test="product-main-input-error">{{ inputError }}</p>
-          <p class="pm-block-hint">正面图最重要；多角度实拍能让模型更准地保持商品外观。</p>
         </section>
 
         <section class="pm-block">
@@ -97,11 +97,11 @@
               rows="2"
               :maxlength="PRODUCT_MAIN_POINTS_MAX"
               data-test="product-main-selling-points"
+              title="卖点只作为构图与氛围参考，不会在图片里生成文字"
               placeholder="例如：强调柔软质感、礼盒包装、适合秋冬通勤"
               @keydown.ctrl.enter.prevent="generate"
             ></textarea>
           </label>
-          <p class="pm-block-hint">卖点只作为构图与氛围参考，不会在图片里生成文字。</p>
         </section>
 
         <section class="pm-block">
@@ -124,6 +124,22 @@
         </section>
 
         <section class="pm-block">
+          <div class="pm-block-head"><span>优化目标</span></div>
+          <div class="pm-goals" data-test="product-main-goals">
+            <button
+              v-for="item in PRODUCT_MAIN_GOALS"
+              :key="item.key"
+              type="button"
+              :class="['pm-goal', { active: goal === item.key }]"
+              :data-test="`product-main-goal-${item.key}`"
+              :aria-pressed="goal === item.key"
+              @click="goal = item.key"
+            >{{ item.label }}</button>
+          </div>
+          <p class="pm-block-hint">{{ selectedGoal.description }}</p>
+        </section>
+
+        <section class="pm-block">
           <div class="pm-block-head"><span>输出设置</span></div>
           <div class="pm-params">
             <label class="pm-select">
@@ -139,6 +155,7 @@
               </select>
             </label>
           </div>
+          <p class="pm-block-hint" data-test="product-main-compliance">{{ complianceHint }}</p>
         </section>
 
         </div>
@@ -174,6 +191,7 @@
           </div>
           <div class="pm-stage-badges" data-test="product-main-summary">
             <span class="pm-badge"><AppIcon name="image" :size="11" />{{ styleLabel }}</span>
+            <span class="pm-badge"><AppIcon name="zap" :size="11" />{{ goalLabel }}</span>
             <span class="pm-badge">{{ productMainRatioLabel(ratio) }}</span>
             <span class="pm-badge">{{ imageCount }} 张</span>
           </div>
@@ -195,11 +213,11 @@
         <div v-if="!results.length && !busy" class="pm-empty" data-test="product-main-empty">
           <span class="pm-empty-mark" aria-hidden="true"><AppIcon name="box" :size="28" /></span>
           <h2>三步生成可上架的主图</h2>
-          <p>不需要写提示词：上传实拍图、选风格和比例，剩下的交给模型。</p>
+          <p>不需要写提示词：上传实拍图，选好风格、优化目标和比例，剩下的交给模型。</p>
           <ol class="pm-steps">
             <li><b>1</b><div><strong>上传商品实拍图</strong><span>1–3 张，正面图最重要；多角度实拍能更准地保持商品外观。</span></div></li>
-            <li><b>2</b><div><strong>选风格与比例</strong><span>白底图适合平台首图，场景图适合详情页与投放素材。</span></div></li>
-            <li><b>3</b><div><strong>生成并自动入库</strong><span>结果自动写入素材库，可保存到本地或作为参考图继续调整。</span></div></li>
+            <li><b>2</b><div><strong>选风格、目标与比例</strong><span>白底适合首图，场景适合详情页；点击率/转化率目标会改变模型侧重。</span></div></li>
+            <li><b>3</b><div><strong>生成并自动入库</strong><span>结果自动写入素材库，可保存到本地或作为参考图继续调整；多轮结果会保留下来对比。</span></div></li>
           </ol>
         </div>
 
@@ -207,9 +225,16 @@
           <span class="pm-spinner" aria-hidden="true"></span>
           <div class="pm-generating-copy">
             <strong>{{ phase || '正在生成商品主图…' }}</strong>
-            <span>{{ styleLabel }} · {{ productMainRatioLabel(ratio) }} · {{ imageCount }} 张</span>
+            <span>{{ styleLabel }} · {{ goalLabel }} · {{ productMainRatioLabel(ratio) }} · {{ imageCount }} 张</span>
           </div>
           <button v-if="cancelable" type="button" class="pm-cancel" data-test="product-main-cancel" @click="cancel">取消</button>
+        </div>
+
+        <div v-if="results.length" class="pm-results-head" data-test="product-main-results-head">
+          <span>工作区 · {{ results.length }} 张（多轮结果保留，便于 A/B 对比）</span>
+          <button type="button" data-test="product-main-clear-results" :disabled="busy" @click="clearResults">
+            <AppIcon name="trash" :size="12" />清空结果
+          </button>
         </div>
 
         <div v-if="results.length" class="pm-results" :class="{ single: results.length === 1 }" data-test="product-main-results">
@@ -225,15 +250,15 @@
               />
               <!-- 历史恢复时原图可能已被删：如实说"图没了"，别给破图 -->
               <div v-else-if="result.assetMissing" class="pm-result-missing" data-test="product-main-asset-missing">
-                <strong>原图已从素材库删除</strong>
-                <p>这张结果找不回来了，可以按原参数重新生成。</p>
+                <strong>这张结果的原图不可用</strong>
+                <p>素材库记录缺失或原图已被删除，可以按原参数重新生成。</p>
                 <button v-if="canRetry" type="button" @click="retry">按原参数重新生成</button>
               </div>
               <div v-else class="pm-result-loading" data-test="product-main-asset-loading">正在从素材库读取原图…</div>
             </div>
             <figcaption>
               <span class="pm-result-meta">
-                {{ result.styleLabel }} · {{ result.ratioLabel }}<template v-if="result.elapsedMs"> · {{ (result.elapsedMs / 1000).toFixed(1) }}s</template>
+                {{ result.styleLabel }} · {{ result.goalLabel }} · {{ result.ratioLabel }}<template v-if="result.elapsedMs"> · {{ (result.elapsedMs / 1000).toFixed(1) }}s</template>
               </span>
               <span v-if="result.url" class="pm-result-actions">
                 <button type="button" :data-test="`product-main-save-${index}`" @click="saveImage(result.url, index + 1)">
@@ -274,12 +299,13 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import AiToolSettings from './AiToolSettings.vue'
 import brandMark from '../../assets/generated/shopilot-logo-generated.png'
 import {
   PRODUCT_MAIN_COUNT_OPTIONS,
+  PRODUCT_MAIN_GOALS,
   PRODUCT_MAIN_MAX_SOURCES,
   PRODUCT_MAIN_NAME_MAX,
   PRODUCT_MAIN_POINTS_MAX,
@@ -294,6 +320,7 @@ const {
   productName,
   sellingPoints,
   style,
+  goal,
   ratio,
   imageCount,
   sources,
@@ -308,6 +335,7 @@ const {
   model,
   configured,
   styleLabel,
+  goalLabel,
   canRetry,
   cancelable,
   reloadConfig,
@@ -315,6 +343,7 @@ const {
   removeSource,
   useResultAsSource,
   reset,
+  clearResults,
   generate,
   retry,
   cancel,
@@ -326,6 +355,16 @@ const {
 const fileInput = ref<HTMLInputElement | null>(null)
 const dragging = ref(false)
 const preview = ref<{ url: string; index: number } | null>(null)
+
+/** 选中的优化目标说明（按钮只放标签，说明跟着选择走，不再重复三行字） */
+const selectedGoal = computed(() => PRODUCT_MAIN_GOALS.find(item => item.key === goal.value) || PRODUCT_MAIN_GOALS[0])
+/**
+ * 平台首图合规提示：1:1 + 白底是最稳的组合。
+ * 不绝对化——不同平台/类目的审核口径不完全一样，所以写"更偏好"而不是"必须"。
+ */
+const complianceHint = computed(() => style.value === 'white' && ratio.value === '1:1'
+  ? '1 : 1 + 白底，最稳的平台首图规格'
+  : '平台首图更偏好 1 : 1 白底；当前设置更适合详情页或投放素材')
 
 function openPreview(url: string, index: number): void {
   preview.value = { url, index }
@@ -379,12 +418,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
 
 /* 左侧参数栏：参数区自己滚动，底部生成按钮固定可见 */
 .pm-panel{display:flex;width:348px;flex:0 0 348px;flex-direction:column;min-height:0;overflow:hidden;border-right:1px solid var(--ui-border);background:var(--ui-surface)}
-.pm-panel-scroll{display:flex;flex:1;min-height:0;flex-direction:column;gap:12px;overflow:auto;padding:16px 18px 10px}
-.pm-block{display:flex;flex-direction:column;gap:7px}
+.pm-panel-scroll{display:flex;flex:1;min-height:0;flex-direction:column;gap:10px;overflow:auto;padding:14px 18px 8px}
+.pm-block{display:flex;flex-direction:column;gap:6px}
 .pm-block-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--ui-text-soft);font-size:11.5px;font-weight:600}
 .pm-block-head em{color:var(--ui-text-muted);font-size:10px;font-style:normal;font-weight:500}
 .pm-block-hint{margin:0;color:var(--ui-text-muted);font-size:10px;line-height:1.55}
-.pm-drop{position:relative;display:grid;place-items:center;min-height:116px;padding:10px;border:1.5px dashed var(--ui-border-strong);border-radius:12px;background:var(--ui-surface-subtle);cursor:pointer;transition:border-color .15s,background .15s}
+.pm-drop{position:relative;display:grid;place-items:center;min-height:96px;padding:10px;border:1.5px dashed var(--ui-border-strong);border-radius:12px;background:var(--ui-surface-subtle);cursor:pointer;transition:border-color .15s,background .15s}
 .pm-drop:hover,.pm-drop.dragging{border-color:var(--brand-border);background:var(--brand-soft)}
 .pm-drop.full{cursor:default}
 .pm-drop-empty{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:5px;text-align:center;pointer-events:none}
@@ -400,11 +439,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
 .pm-inline-error{margin:0;padding:7px 9px;border:1px solid rgba(217,45,32,.24);border-radius:8px;background:var(--danger-soft);color:var(--danger-text);font-size:10.5px;line-height:1.55}
 .pm-field{display:flex;flex-direction:column;gap:5px}
 .pm-field>span,.pm-select>span{color:var(--ui-text-soft);font-size:10.5px;font-weight:500}
-.pm-field input,.pm-field textarea{width:100%;min-width:0;padding:8px 10px;border:1px solid var(--ui-border);border-radius:8px;outline:0;background:var(--ui-surface);color:var(--ui-text);font:inherit;font-size:11.5px;line-height:1.55;resize:vertical}
+.pm-field input,.pm-field textarea{width:100%;min-width:0;padding:7px 9px;border:1px solid var(--ui-border);border-radius:8px;outline:0;background:var(--ui-surface);color:var(--ui-text);font:inherit;font-size:11.5px;line-height:1.5;resize:vertical}
 .pm-field input:focus,.pm-field textarea:focus{border-color:var(--brand-border);box-shadow:0 0 0 3px rgba(109,74,255,.09)}
 .pm-field input::placeholder,.pm-field textarea::placeholder{color:var(--ui-text-muted)}
 .pm-styles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
-.pm-style{position:relative;display:flex;min-width:0;flex-direction:column;gap:3px;padding:8px 9px;border:1px solid var(--ui-border);border-radius:9px;background:var(--ui-surface);text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
+.pm-style{position:relative;display:flex;min-width:0;flex-direction:column;gap:3px;padding:7px 8px;border:1px solid var(--ui-border);border-radius:9px;background:var(--ui-surface);text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
 .pm-style:hover{border-color:var(--brand-border);background:var(--ui-surface-subtle)}
 .pm-style.active{border-color:var(--brand);background:var(--brand-soft);box-shadow:0 0 0 1px var(--brand) inset}
 .pm-style strong{color:var(--ui-text);font-size:11px}
@@ -412,17 +451,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
 .pm-style.active strong{color:var(--brand-text)}
 .pm-style-check{position:absolute;top:7px;right:7px;display:grid;place-items:center;width:15px;height:15px;border:1px solid var(--ui-border-strong);border-radius:50%;background:#fff;color:#fff}
 .pm-style.active .pm-style-check{border-color:var(--brand);background:var(--brand)}
-.pm-params{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.pm-select{display:flex;min-width:0;flex-direction:column;gap:5px}
+.pm-goals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:3px;border:1px solid var(--ui-border);border-radius:9px;background:var(--ui-surface-subtle)}
+.pm-goal{min-width:0;padding:6px 3px;border:0;border-radius:7px;background:transparent;color:var(--ui-text-soft);font-size:10px;cursor:pointer;white-space:nowrap}
+.pm-goal:hover{color:var(--brand-text)}
+.pm-goal.active{background:#fff;color:var(--brand-text);font-weight:600;box-shadow:var(--e1)}
+.pm-params{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.pm-select{display:flex;min-width:0;flex-direction:column;gap:5px}
 .pm-select select{width:100%;min-width:0;padding:7px 8px;border:1px solid var(--ui-border);border-radius:8px;outline:0;background:var(--ui-surface);color:var(--ui-text);font:inherit;font-size:10.5px;cursor:pointer}
 .pm-select select:focus{border-color:var(--brand-border)}
 .pm-select select:disabled{opacity:.55;cursor:not-allowed}
-.pm-panel-foot{display:flex;flex-direction:column;gap:7px;padding:8px 18px 12px;border-top:1px solid var(--ui-border);background:var(--ui-surface)}
+.pm-panel-foot{display:flex;flex-direction:column;gap:6px;padding:7px 18px 10px;border-top:1px solid var(--ui-border);background:var(--ui-surface)}
 .pm-config-line{display:inline-flex;max-width:100%;align-items:center;gap:6px;width:fit-content;padding:4px 8px;border:1px solid var(--ui-border);border-radius:7px;background:var(--ui-surface-subtle);color:var(--ui-text-soft);font-size:10px}
 .pm-config-line span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pm-config-line.off{color:var(--warning-text);background:var(--warning-soft);border-color:rgba(247,144,9,.28)}
 .pm-config-error{margin:0;padding:7px 9px;border:1px solid rgba(247,144,9,.32);border-radius:8px;background:var(--warning-soft);color:var(--warning-text);font-size:10.5px;line-height:1.5}
-.pm-generate{display:inline-flex;min-height:42px;align-items:center;justify-content:center;gap:8px;padding:0 16px;border:0;border-radius:11px;background:linear-gradient(135deg,#6d4aff,#8a6bff);color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;box-shadow:0 12px 26px -16px rgba(109,74,255,.75)}
+.pm-generate{display:inline-flex;min-height:38px;align-items:center;justify-content:center;gap:8px;padding:0 16px;border:0;border-radius:11px;background:linear-gradient(135deg,#6d4aff,#8a6bff);color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;box-shadow:0 12px 26px -16px rgba(109,74,255,.75)}
 .pm-generate:hover:not(:disabled){filter:brightness(1.04)}
 .pm-generate:disabled{background:#e8ecf4;color:#a7b0c0;box-shadow:none;cursor:not-allowed}
 .pm-cost-hint{color:var(--ui-text-muted);font-size:9.5px;line-height:1.5;text-align:center}
@@ -462,6 +504,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
 .pm-generating-copy span{color:var(--ui-text-muted);font-size:10px}
 .pm-cancel{flex:0 0 auto;padding:5px 11px;border:1px solid rgba(217,45,32,.32);border-radius:7px;background:#fff;color:var(--danger-text);font-size:10.5px;cursor:pointer}
 .pm-cancel:hover{border-color:var(--danger-text)}
+.pm-results-head{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--ui-text-muted);font-size:10.5px}
+.pm-results-head button{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;padding:4px 9px;border:1px solid var(--ui-border);border-radius:7px;background:#fff;color:var(--ui-text-soft);font-size:10px;cursor:pointer}
+.pm-results-head button:hover:not(:disabled){border-color:var(--brand-border);color:var(--brand-text)}
+.pm-results-head button:disabled{opacity:.5;cursor:not-allowed}
 .pm-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
 .pm-results.single{grid-template-columns:minmax(0,1fr)}
 .pm-result{display:flex;min-width:0;flex-direction:column;margin:0;overflow:hidden;border:1px solid var(--ui-border);border-radius:13px;background:var(--ui-surface);box-shadow:var(--e1)}

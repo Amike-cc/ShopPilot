@@ -6,6 +6,8 @@ import {
   clampProductMainCount,
   productMainAssetName,
   productMainFileError,
+  productMainGoalLabel,
+  productMainGoalShortLabel,
   productMainRatioLabel,
   productMainRequestSize,
   productMainSourceFromDataUrl,
@@ -28,21 +30,40 @@ const appsPage = read('apps/desktop/src/renderer/src/features/workbench/UnifiedA
 const sharedContract = read('packages/shared/src/contracts/asset-library.ts')
 
 describe('商品主图：规则', () => {
-  it('提示词锁定商品本体，并写入所选风格', () => {
+  it('提示词锁定商品本体，并写入所选风格与优化目标', () => {
     const prompt = buildProductMainImagePrompt({
       style: 'white',
+      goal: 'ctr',
       productName: '羊毛围巾',
       sellingPoints: '柔软、礼盒包装'
     })
     expect(prompt).toContain('严格保持参考图中商品的外观')
-    expect(prompt).toContain('不要改造商品本体')
+    expect(prompt).toContain('不要改造、替换或重新设计商品本体')
     expect(prompt).toContain('纯白色')
+    expect(prompt).toContain('主体占画面约 80%')
     expect(prompt).toContain('羊毛围巾')
     expect(prompt).toContain('柔软、礼盒包装')
-    // 中文文字生成不可控：明确不让模型往图里写字
+    // 点击率方向的关键口径：缩略图可辨、对比、A/B 变体
+    expect(prompt).toContain('点击率优先')
+    expect(prompt).toContain('200×200')
+    expect(prompt).toContain('A/B')
+    // 卖点要转成视觉线索，但不能在图里写字
+    expect(prompt).toContain('不依赖文字的视觉线索')
     expect(prompt).toContain('不要添加任何文字、水印、logo')
-    // 未知风格回落到白底，不拼出空提示词
-    expect(buildProductMainImagePrompt({ style: 'unknown' })).toContain('纯白色')
+    // 未知风格/目标回落到白底与平衡，不拼出空提示词
+    const fallback = buildProductMainImagePrompt({ style: 'unknown', goal: 'unknown' })
+    expect(fallback).toContain('纯白色')
+    expect(fallback).toContain('在真实准确的前提下提升吸引力')
+    // 细节图允许局部特写，不能和白底图共用"必须完整不裁切"的构图规则
+    expect(buildProductMainImagePrompt({ style: 'detail' })).toContain('允许对商品做局部特写')
+    expect(buildProductMainImagePrompt({ style: 'white' })).not.toContain('允许对商品做局部特写')
+  })
+
+  it('转化率目标强调真实材质与降低预期落差', () => {
+    const prompt = buildProductMainImagePrompt({ style: 'scene', goal: 'conversion' })
+    expect(prompt).toContain('转化率优先')
+    expect(prompt).toContain('降低买家预期落差')
+    expect(prompt).toContain('不美化缺陷')
   })
 
   it('比例映射到接口支持的三种尺寸，张数收口在 1–4', () => {
@@ -62,20 +83,25 @@ describe('商品主图：规则', () => {
     expect(PRODUCT_MAIN_MAX_SOURCES).toBe(3)
   })
 
-  it('风格/比例标签与下拉框、结果回显同源', () => {
+  it('风格/比例/目标标签与下拉框、结果回显同源', () => {
     expect(productMainStyleLabel('white')).toBe('白底主图')
     expect(productMainStyleLabel('scene')).toBe('场景主图')
     expect(productMainStyleLabel('16:9')).toBe('16:9')
     expect(productMainStyleLabel('')).toBe('—')
     expect(productMainRatioLabel('3:4')).toBe('3 : 4 竖图')
     expect(productMainRatioLabel('')).toBe('—')
+    expect(productMainGoalLabel('ctr')).toBe('点击率优先')
+    expect(productMainGoalLabel('conversion')).toBe('转化率优先')
+    expect(productMainGoalLabel('')).toBe('—')
+    expect(productMainGoalShortLabel('ctr')).toBe('点击率')
+    expect(productMainGoalShortLabel('conversion')).toBe('转化率')
   })
 
-  it('素材名带日期、风格与序号，便于在素材库里找轮次', () => {
-    const at = new Date(2026, 10, 17, 10, 30, 0).getTime()
-    expect(productMainAssetName(1, 'white', at)).toBe('商品主图-1117-1030-白底主图-01')
-    expect(productMainAssetName(12, 'scene', at)).toBe('商品主图-1117-1030-场景主图-12')
-    expect(productMainAssetName(0, 'white', at)).toBe('商品主图-1117-1030-白底主图-01')
+  it('素材名带日期秒、风格、目标与序号，便于在素材库里找轮次', () => {
+    const at = new Date(2026, 10, 17, 10, 30, 5).getTime()
+    expect(productMainAssetName(1, 'white', 'ctr', at)).toBe('商品主图-1117-103005-白底主图-点击率-01')
+    expect(productMainAssetName(12, 'scene', 'balanced', at)).toBe('商品主图-1117-103005-场景主图-平衡-12')
+    expect(productMainAssetName(0, 'white', 'conversion', at)).toBe('商品主图-1117-103005-白底主图-转化率-01')
   })
 
   it('data URL 解析成 sourceImages；不支持的图片类型返回 null', () => {
@@ -151,11 +177,12 @@ describe('商品主图：生成链路', () => {
     expect(tool.inputError.value).toContain('请先上传至少 1 张商品实拍图')
   })
 
-  it('生成时带参考图、比例尺寸与张数；结果按当前风格入库', async () => {
+  it('生成时带参考图、比例尺寸、目标与张数；结果按当前风格/目标入库', async () => {
     const { generated, added } = stubBridge()
     const tool = useProductMainImage()
     tool.addSource(SOURCE)
     tool.style.value = 'scene'
+    tool.goal.value = 'ctr'
     tool.ratio.value = '3:4'
     tool.imageCount.value = 2
     tool.productName.value = '咖啡杯'
@@ -164,7 +191,8 @@ describe('商品主图：生成链路', () => {
 
     expect(generated).toHaveLength(1)
     expect(generated[0]?.sourceImages).toEqual([{ name: 'product.png', mimeType: 'image/png', b64Json: 'AAAA' }])
-    expect(String(generated[0]?.prompt)).toContain('真实、可信的使用场景')
+    expect(String(generated[0]?.prompt)).toContain('真实、可信、略带向往感的使用场景')
+    expect(String(generated[0]?.prompt)).toContain('点击率优先')
     expect(String(generated[0]?.prompt)).toContain('咖啡杯')
     expect(generated[0]?.size).toBe('1024x1536')
     expect(generated[0]?.n).toBe(2)
@@ -174,11 +202,32 @@ describe('商品主图：生成链路', () => {
     for (let i = 0; i < 50 && !tool.results.value.every(item => item.assetId); i++) await Promise.resolve()
     expect(tool.results.value).toHaveLength(2)
     expect(tool.results.value.map(item => item.styleLabel)).toEqual(['场景主图', '场景主图'])
+    expect(tool.results.value.map(item => item.goalLabel)).toEqual(['点击率优先', '点击率优先'])
     expect(added[0]?.source).toBe('product-main')
-    expect(added[0]?.tags).toEqual(['AI生成', '商品主图', '场景主图'])
-    expect(String(added[0]?.name)).toMatch(/^商品主图-\d{4}-\d{4}-场景主图-01$/)
+    expect(added[0]?.tags).toEqual(['AI生成', '商品主图', '场景主图', '点击率优先'])
+    expect(String(added[0]?.name)).toMatch(/^商品主图-\d{4}-\d{6}-场景主图-点击率-01$/)
     expect(tool.results.value.every(item => Boolean(item.assetId))).toBe(true)
     expect(tool.notice.value).toContain('已存入素材库 2 张')
+  })
+
+  it('多轮生成累积结果，便于点击率/转化率方案对比', async () => {
+    stubBridge()
+    const tool = useProductMainImage()
+    tool.addSource(SOURCE)
+    tool.imageCount.value = 2
+    tool.goal.value = 'ctr'
+    await tool.generate()
+    expect(tool.results.value).toHaveLength(2)
+    // 换目标再来一组：第二组追加，不覆盖第一组
+    tool.goal.value = 'conversion'
+    await tool.generate()
+    expect(tool.results.value).toHaveLength(4)
+    expect(tool.results.value.map(item => item.goalLabel)).toEqual(['点击率优先', '点击率优先', '转化率优先', '转化率优先'])
+    // 清空结果只清结果，保留商品图与参数
+    tool.clearResults()
+    expect(tool.results.value).toHaveLength(0)
+    expect(tool.sources.value).toHaveLength(1)
+    expect(tool.goal.value).toBe('conversion')
   })
 
   it('失败时保留错误并可按原参数重试（当前选择器改了也不影响）', async () => {
@@ -186,6 +235,7 @@ describe('商品主图：生成链路', () => {
     const tool = useProductMainImage()
     tool.addSource(SOURCE)
     tool.style.value = 'flat'
+    tool.goal.value = 'ctr'
     tool.ratio.value = '4:3'
     tool.imageCount.value = 2
     await tool.generate()
@@ -193,14 +243,16 @@ describe('商品主图：生成链路', () => {
     expect(tool.error.value).toContain('接口 502')
     expect(tool.results.value).toHaveLength(0)
 
-    // 用户改掉选择器后重试：必须沿用它当初的 flat / 4:3 / 2 张
+    // 用户改掉选择器后重试：必须沿用它当初的 flat / 点击率 / 4:3 / 2 张
     tool.style.value = 'white'
+    tool.goal.value = 'conversion'
     tool.ratio.value = '1:1'
     tool.imageCount.value = 1
     // 第二次请求仍由同一个桩返回失败，只核对请求参数
     await tool.retry()
     expect(generated).toHaveLength(2)
     expect(String(generated[1]?.prompt)).toContain('俯拍平铺')
+    expect(String(generated[1]?.prompt)).toContain('点击率优先')
     expect(generated[1]?.size).toBe('1536x1024')
     expect(generated[1]?.n).toBe(2)
   })
@@ -248,15 +300,18 @@ describe('商品主图：会话历史', () => {
     const tool = useProductMainImage()
     tool.addSource(SOURCE)
     tool.ratio.value = '3:4'
+    tool.goal.value = 'ctr'
     tool.productName.value = '帆布包'
     await tool.generate()
     await flush()
 
-    const stored = store.get('ui.productMain.session.v1') as { v: number; ratio: string; productName: string; results: Array<Record<string, unknown>> } | undefined
+    const stored = store.get('ui.productMain.session.v1') as { v: number; goal: string; ratio: string; productName: string; results: Array<Record<string, unknown>> } | undefined
     expect(stored?.v).toBe(1)
+    expect(stored?.goal).toBe('ctr')
     expect(stored?.ratio).toBe('3:4')
     expect(stored?.productName).toBe('帆布包')
     expect(stored?.results?.[0]?.assetId).toBe('ast_1')
+    expect(stored?.results?.[0]?.goalLabel).toBe('点击率优先')
     expect(JSON.stringify(stored)).not.toContain('data:image')
   })
 
@@ -266,22 +321,25 @@ describe('商品主图：会话历史', () => {
       v: 1,
       savedAt: Date.now(),
       style: 'detail',
+      goal: 'conversion',
       ratio: '4:3',
       count: 2,
       productName: '手工皮包',
       sellingPoints: '头层牛皮',
-      results: [{ assetId: 'ast_1', model: 'gpt-image-1', elapsedMs: 900, style: 'detail', styleLabel: '细节特写', ratioLabel: '4 : 3 横图' }]
+      results: [{ assetId: 'ast_1', model: 'gpt-image-1', elapsedMs: 900, style: 'detail', styleLabel: '细节特写', goal: 'conversion', goalLabel: '转化率优先', ratioLabel: '4 : 3 横图' }]
     })
     const tool = useProductMainImage()
     await tool.restoreSession()
     await flush()
 
     expect(tool.style.value).toBe('detail')
+    expect(tool.goal.value).toBe('conversion')
     expect(tool.ratio.value).toBe('4:3')
     expect(tool.imageCount.value).toBe(2)
     expect(tool.productName.value).toBe('手工皮包')
     expect(tool.results.value[0]?.url).toBe('data:image/png;base64,ast_1')
     expect(tool.results.value[0]?.styleLabel).toBe('细节特写')
+    expect(tool.results.value[0]?.goalLabel).toBe('转化率优先')
     expect(tool.notice.value).toContain('已恢复上次生成的 1 张主图')
   })
 
@@ -319,6 +377,8 @@ describe('商品主图：独立模块接线', () => {
       'product-main-name',
       'product-main-selling-points',
       'product-main-styles',
+      'product-main-goals',
+      'product-main-compliance',
       'product-main-ratio',
       'product-main-count',
       'product-main-model',
@@ -327,6 +387,8 @@ describe('商品主图：独立模块接线', () => {
       'product-main-empty',
       'product-main-generating',
       'product-main-results',
+      'product-main-results-head',
+      'product-main-clear-results',
       'product-main-cancel',
       'product-main-preview',
       'product-main-preview-close',
@@ -334,6 +396,9 @@ describe('商品主图：独立模块接线', () => {
     ]) {
       expect(page, `页面缺少 ${hook}`).toContain(`data-test="${hook}"`)
     }
+    expect(page).toContain('product-main-goal-')
+    expect(page).toContain('result.goalLabel')
+    expect(page).toContain('多轮结果保留，便于 A/B 对比')
     expect(page).toContain('product-main-result-')
     expect(page).toContain('product-main-save-')
     expect(page).toContain('product-main-asset-saved-')
@@ -348,7 +413,7 @@ describe('商品主图：独立模块接线', () => {
     expect(composable).toContain('confirmed: true')
     expect(composable).toContain('sourceImages')
     expect(composable).toContain("source: 'product-main'")
-    expect(composable).toContain("tags: ['AI生成', '商品主图', image.styleLabel]")
+    expect(composable).toContain("tags: ['AI生成', '商品主图', image.styleLabel, image.goalLabel]")
     expect(page).toContain(':sections="[\'image\']"')
     expect(page).toContain('@closed="reloadConfig"')
     // 不接文本模型：商品主图只发生图请求

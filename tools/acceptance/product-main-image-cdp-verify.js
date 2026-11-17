@@ -278,15 +278,19 @@ async function main() {
     await setText(ui, '[data-test="product-main-name"]', '陶瓷马克杯')
     await setText(ui, '[data-test="product-main-selling-points"]', '哑光釉面、适合秋冬热饮、礼盒装')
     await click(ui, '[data-test="product-main-style-scene"]')
+    await click(ui, '[data-test="product-main-goal-ctr"]')
     await setSelect(ui, '[data-test="product-main-ratio"]', '3:4')
     await setSelect(ui, '[data-test="product-main-count"]', '2')
     const params = await ui.eval(`
       return {
         summary: (document.querySelector('[data-test="product-main-summary"]')?.textContent || '').replace(/\\s+/g, ' ').trim(),
-        styleActive: document.querySelector('[data-test="product-main-style-scene"]')?.getAttribute('aria-pressed')
+        styleActive: document.querySelector('[data-test="product-main-style-scene"]')?.getAttribute('aria-pressed'),
+        goalActive: document.querySelector('[data-test="product-main-goal-ctr"]')?.getAttribute('aria-pressed'),
+        compliance: (document.querySelector('[data-test="product-main-compliance"]')?.textContent || '').trim()
       }
     `)
     check('风格/比例/张数改动即时反映在结果区摘要', params.summary.includes('场景主图') && params.summary.includes('3 : 4') && params.summary.includes('2 张') && params.styleActive === 'true', JSON.stringify(params))
+    check('「点击率优先」进入摘要，非白底/1:1 时给出首图合规提示', params.summary.includes('点击率优先') && params.goalActive === 'true' && params.compliance.includes('平台首图更偏好 1 : 1 白底'), JSON.stringify(params))
 
     const generated = await click(ui, '[data-test="product-main-generate"]')
     const gotResults = await waitFor(ui, `return document.querySelectorAll('[data-test^="product-main-result-"]').length >= 2`, 25000)
@@ -306,14 +310,15 @@ async function main() {
     const request = mock.requests[0]
     check('请求走 /images/edits 且是 multipart image（商品实拍图作为参考图）', Boolean(request && /images\/edits/.test(request.url) && request.hasImageField && /multipart\/form-data/i.test(request.contentType)), JSON.stringify(request ? { url: request.url, contentType: request.contentType, hasImageField: request.hasImageField } : null))
     check('比例/张数真实进入请求（3:4 → 1024x1536，2 张）', request?.size === '1024x1536' && request?.n === 2, JSON.stringify({ size: request?.size, n: request?.n }))
-    check('商品名称、卖点与场景风格写进提示词', request?.prompt.includes('陶瓷马克杯') && request?.prompt.includes('哑光釉面') && request?.prompt.includes('真实、可信的使用场景'), String(request?.prompt || '').slice(0, 160))
+    check('商品名称、卖点与场景风格写进提示词', request?.prompt.includes('陶瓷马克杯') && request?.prompt.includes('哑光釉面') && request?.prompt.includes('真实、可信、略带向往感的使用场景'), String(request?.prompt || '').slice(0, 160))
+    check('点击率口径写进提示词（缩略图可辨 + A/B 变体）', request?.prompt.includes('点击率优先') && request?.prompt.includes('200×200') && request?.prompt.includes('A/B'), String(request?.prompt || '').slice(0, 200))
 
     const library = await ui.eval(`
       const r = await window.shopilot.assets.list({ source: 'product-main' })
       return r.ok ? { total: r.data.total, items: r.data.items.map(item => ({ name: item.name, tags: item.tags, source: item.source })) } : { error: r.error }
     `, 10000)
-    check('结果自动进素材库且来源为 product-main', library.total >= 1 && library.items.every(item => item.source === 'product-main' && item.tags.includes('商品主图') && item.tags.includes('场景主图')), JSON.stringify(library))
-    check('素材名带风格与序号，便于检索', /^商品主图-\d{4}-\d{4}-场景主图-\d{2}$/.test(String(library.items[0]?.name || '')), String(library.items[0]?.name || ''))
+    check('结果自动进素材库且来源为 product-main', library.total >= 1 && library.items.every(item => item.source === 'product-main' && item.tags.includes('商品主图') && item.tags.includes('场景主图') && item.tags.includes('点击率优先')), JSON.stringify(library))
+    check('素材名带风格、目标与序号，便于检索', /^商品主图-\d{4}-\d{6}-场景主图-点击率-\d{2}$/.test(String(library.items[0]?.name || '')), String(library.items[0]?.name || ''))
 
     await ui.send('Page.captureScreenshot', { format: 'png' }).then(result => fs.writeFileSync(path.join(OUT, 'product-main-result.png'), Buffer.from(result.data, 'base64')))
 
@@ -342,11 +347,29 @@ async function main() {
     check('生成失败时结果区给出错误与「按原参数重试」', failedShown && failText.includes('生成失败') && failText.includes('500'), failText)
     await click(ui, '[data-test="product-main-retry"]')
     const retried = await waitFor(ui, `
-      return !document.querySelector('[data-test="product-main-error"]') && document.querySelectorAll('[data-test^="product-main-result-"]').length === ${beforeRetry}
+      return !document.querySelector('[data-test="product-main-error"]') && document.querySelectorAll('[data-test^="product-main-result-"]').length > ${beforeRetry}
     `, 25000)
     check('重试按原参数重新生成并出图（错误态清除）', retried)
+    const afterRetry = await ui.eval(`return document.querySelectorAll('[data-test^="product-main-result-"]').length`)
     const retryRequest = mock.requests[mock.requests.length - 1]
     check('重试仍带参考图且沿用原比例/张数', retryRequest?.hasImageField && retryRequest?.size === '1024x1536' && retryRequest?.n === 2, JSON.stringify({ size: retryRequest?.size, n: retryRequest?.n, hasImage: retryRequest?.hasImageField }))
+
+    // 换「转化率优先」再生成一组：两组结果同屏保留，方便做 A/B
+    await setText(ui, '[data-test="product-main-selling-points"]', '哑光釉面、适合秋冬热饮、礼盒装')
+    await click(ui, '[data-test="product-main-goal-conversion"]')
+    await click(ui, '[data-test="product-main-generate"]')
+    const variantAdded = await waitFor(ui, `return document.querySelectorAll('[data-test^="product-main-result-"]').length > ${afterRetry}`, 25000)
+    const variantState = await ui.eval(`
+      return {
+        count: document.querySelectorAll('[data-test^="product-main-result-"]').length,
+        metas: [...document.querySelectorAll('.pm-result-meta')].map(el => (el.textContent || '').replace(/\\s+/g, ' ').trim()),
+        summary: (document.querySelector('[data-test="product-main-summary"]')?.textContent || '').replace(/\\s+/g, ' ').trim()
+      }
+    `)
+    check('换目标再生成：结果累积，点击率/转化率两组同屏对比',
+      variantAdded && variantState.count > afterRetry && variantState.metas.some(text => text.includes('点击率优先')) && variantState.metas.some(text => text.includes('转化率优先')) && variantState.summary.includes('转化率优先'),
+      JSON.stringify(variantState))
+    const beforeCancel = variantState.count
 
     // 生成中取消（mock 对 SLOW_IMAGE 拖 5 秒）
     await setText(ui, '[data-test="product-main-selling-points"]', 'SLOW_IMAGE 慢速用例')
@@ -363,10 +386,16 @@ async function main() {
     `)
     check('生成中可点取消', cancelVisible && cancelClicked && cancelFinished, JSON.stringify({ cancelVisible, cancelClicked, cancelFinished }))
     check('取消后收尾：提示已取消、不算失败、已有结果保留',
-      cancelState.canceledNotice.includes('已取消') && !cancelState.error && cancelState.results === beforeRetry,
+      cancelState.canceledNotice.includes('已取消') && !cancelState.error && cancelState.results === beforeCancel,
       JSON.stringify(cancelState))
 
     // 会话索引落库（参数 + 素材 id，不含 base64）
+    // 先等索引追上当前工作区：写入有 500ms 防抖，刚生成完立刻读会读到上一轮
+    await waitFor(ui, `
+      const r = await window.shopilot.settings.get('ui.productMain.session.v1')
+      const value = r.ok ? r.data.value : null
+      return Boolean(value && Array.isArray(value.results) && value.results.length === ${beforeCancel} && value.results.every(item => item.assetId))
+    `, 10000)
     const storedBefore = await ui.eval(`
       const r = await window.shopilot.settings.get('ui.productMain.session.v1')
       const value = r.ok ? r.data.value : null
@@ -375,11 +404,12 @@ async function main() {
         hasSession: Boolean(value && value.v === 1 && Array.isArray(value.results) && value.results.length > 0),
         ratio: value && value.ratio,
         style: value && value.style,
+        goal: value && value.goal,
         count: value && value.results ? value.results.length : 0,
         hasBase64: JSON.stringify(value || {}).includes('data:image')
       }
     `, 8000)
-    check('会话索引已落到设置里（参数/素材 id，不含 base64）', storedBefore.ok && storedBefore.hasSession && storedBefore.ratio === '3:4' && storedBefore.style === 'scene' && !storedBefore.hasBase64, JSON.stringify(storedBefore))
+    check('会话索引已落到设置里（参数/素材 id，不含 base64）', storedBefore.ok && storedBefore.hasSession && storedBefore.ratio === '3:4' && storedBefore.style === 'scene' && storedBefore.goal === 'conversion' && storedBefore.count === beforeCancel && !storedBefore.hasBase64, JSON.stringify(storedBefore))
 
     // 重载渲染进程：参数与结果从素材库恢复
     await ui.send('Page.reload', {})
@@ -408,10 +438,27 @@ async function main() {
     check('重载后参数与结果自动恢复，原图从素材库读回',
       shellBack && restored && restoredState.count >= 1 && restoredState.decoded && !restoredState.loading && !restoredState.missing,
       JSON.stringify(restoredState))
-    check('恢复的参数（场景 / 3:4）与商品名都在',
-      restoredState.summary.includes('场景主图') && restoredState.summary.includes('3 : 4') && restoredState.name === '陶瓷马克杯',
+    check('恢复的参数（场景 / 3:4 / 转化率）与商品名都在',
+      restoredState.summary.includes('场景主图') && restoredState.summary.includes('3 : 4') && restoredState.summary.includes('转化率优先') && restoredState.name === '陶瓷马克杯',
       JSON.stringify({ summary: restoredState.summary, name: restoredState.name }))
     await ui.send('Page.captureScreenshot', { format: 'png' }).then(result => fs.writeFileSync(path.join(OUT, 'product-main-restored.png'), Buffer.from(result.data, 'base64')))
+
+    // 清空结果：工作区清空 + 会话索引同步清空（保留参数与商品名）
+    await click(ui, '[data-test="product-main-clear-results"]')
+    const cleared = await waitFor(ui, `
+      return Boolean(document.querySelector('[data-test="product-main-empty"]')) && document.querySelectorAll('[data-test^="product-main-result-"]').length === 0
+    `, 5000)
+    const clearedStore = await ui.eval(`
+      const r = await window.shopilot.settings.get('ui.productMain.session.v1')
+      const value = r.ok ? r.data.value : null
+      return {
+        results: value && Array.isArray(value.results) ? value.results.length : -1,
+        name: document.querySelector('[data-test="product-main-name"]')?.value || ''
+      }
+    `, 8000)
+    check('清空结果：工作区清空、会话缓存同步清空，参数保留',
+      cleared && clearedStore.results === 0 && clearedStore.name === '陶瓷马克杯',
+      JSON.stringify({ cleared, ...clearedStore }))
     if (consoleErrors.length) console.log('页面告警:', JSON.stringify(consoleErrors.slice(-8), null, 1))
   } catch (error) {
     check('验收执行未抛异常', false, String(error?.stack || error))
