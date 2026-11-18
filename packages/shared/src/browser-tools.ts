@@ -119,6 +119,7 @@ export const WARM_STORE_LIMITS = {
 } as const
 
 export function clampWarmStoreLimit(value: unknown): number {
+  if (value === null || value === undefined || String(value).trim() === '') return WARM_STORE_LIMITS.defaultValue
   const n = Math.floor(Number(value))
   if (!Number.isFinite(n)) return WARM_STORE_LIMITS.defaultValue
   return Math.min(WARM_STORE_LIMITS.max, Math.max(WARM_STORE_LIMITS.min, n))
@@ -128,6 +129,35 @@ export function clampWarmStoreLimit(value: unknown): number {
 export function warmStoreLimitLabel(value: unknown): string {
   const n = clampWarmStoreLimit(value)
   return `${n} 家 · 约 ${n * WARM_STORE_LIMITS.estimatedMbPerStore}MB`
+}
+
+/* ---------------------------- 同店标签页保活 ---------------------------- */
+
+/**
+ * 同一店铺内最多保活几个标签页（**含当前活动页**）。
+ *
+ * 为什么按店铺而不是全局：只有"当前显示的店铺"会额外挂后台标签，切走店铺时多余标签
+ * 会卸载；按店上限既能让同店切标签不重载，又不会让 N 家店 × M 个标签线性吃内存。
+ * 每店默认 3 个（活动 + 2 个最近用过的后台页），每多一个约多占 110MB。
+ */
+export const TAB_KEEP_ALIVE_LIMITS = {
+  min: 1,
+  max: 6,
+  defaultValue: 3,
+  estimatedMbPerTab: 110
+} as const
+
+export function clampTabKeepAliveLimit(value: unknown): number {
+  if (value === null || value === undefined || String(value).trim() === '') return TAB_KEEP_ALIVE_LIMITS.defaultValue
+  const n = Math.floor(Number(value))
+  if (!Number.isFinite(n)) return TAB_KEEP_ALIVE_LIMITS.defaultValue
+  return Math.min(TAB_KEEP_ALIVE_LIMITS.max, Math.max(TAB_KEEP_ALIVE_LIMITS.min, n))
+}
+
+/** 设置页文案：`3 个/店 · 约 330MB` */
+export function tabKeepAliveLimitLabel(value: unknown): string {
+  const n = clampTabKeepAliveLimit(value)
+  return `${n} 个/店 · 约 ${n * TAB_KEEP_ALIVE_LIMITS.estimatedMbPerTab}MB`
 }
 
 /* ------------------------------- 查找 ------------------------------- */

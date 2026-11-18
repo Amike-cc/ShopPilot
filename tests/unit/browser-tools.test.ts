@@ -4,6 +4,7 @@ import {
   DEFAULT_ZOOM_FACTOR,
   ZOOM_STEPS,
   canControlDownload,
+  clampTabKeepAliveLimit,
   clampWarmStoreLimit,
   clampZoomFactor,
   downloadStateLabel,
@@ -12,6 +13,7 @@ import {
   isDownloadActiveState,
   isTerminalDownloadState,
   stepZoomFactor,
+  tabKeepAliveLimitLabel,
   warmStoreLimitLabel
 } from '@shared/browser-tools'
 
@@ -115,5 +117,23 @@ describe('多店保活档位', () => {
     expect(warmStoreLimitLabel(1)).toBe('1 家 · 约 150MB')
     expect(warmStoreLimitLabel(3)).toBe('3 家 · 约 450MB')
     expect(warmStoreLimitLabel(99)).toBe('4 家 · 约 600MB')
+  })
+})
+
+describe('同店标签页保活档位', () => {
+  it('clamp 到 1–6：默认 3，越界与脏值收敛', () => {
+    expect(clampTabKeepAliveLimit(3)).toBe(3)
+    expect(clampTabKeepAliveLimit(0)).toBe(1)
+    expect(clampTabKeepAliveLimit(99)).toBe(6)
+    expect(clampTabKeepAliveLimit('4')).toBe(4)
+    expect(clampTabKeepAliveLimit(null)).toBe(3)
+    expect(clampTabKeepAliveLimit('abc')).toBe(3)
+    expect(clampTabKeepAliveLimit(2.9)).toBe(2)
+  })
+
+  it('文案按每标签页 110MB 估算', () => {
+    expect(tabKeepAliveLimitLabel(1)).toBe('1 个/店 · 约 110MB')
+    expect(tabKeepAliveLimitLabel(3)).toBe('3 个/店 · 约 330MB')
+    expect(tabKeepAliveLimitLabel(99)).toBe('6 个/店 · 约 660MB')
   })
 })

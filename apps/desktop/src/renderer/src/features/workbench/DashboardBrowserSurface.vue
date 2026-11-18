@@ -390,6 +390,7 @@ import { useCreatorInvite } from './use-creator-invite'
 import InvitePanelView from '../invite/InvitePanelView.vue'
 import { useStoreWebviews, type OpenWebviewEntry, type ViewDiagnostic } from './use-store-webviews'
 import { resolveBrowserAddress } from './browser-address'
+import { mergeWebviewOrder } from './webview-order'
 const emit = defineEmits<{
   // 环境面板的跳转入口：打开设置中心并落到指定页签（安全 / 数据与维护）
   'open-settings': [tab?: string]
@@ -869,20 +870,31 @@ async function controlDownload(downloadId: string, action: 'pause' | 'resume' | 
  * URL/标题/登录态由主进程数据库与持久化 partition 保留，重新切回再按 URL 恢复。
  * 这避免一个店铺的历史标签页数量直接线性放大 Chromium renderer 内存。
  */
-const openWebviews = computed<OpenWebviewEntry[]>(() => {
+/**
+ * 期望挂载的 webview 集合（2026-11-18 标签保活）：
+ *   · 每个已打开店铺的**活动页**始终挂载（与旧行为一致，切店保住当前页）；
+ *   · 当前显示店铺里主进程标记 `keepAlive` 的后台标签也挂载（LRU，上限由设置控制）；
+ *   · 采集专用页仍按原逻辑隐藏挂载。
+ * 真正的 DOM 顺序交给 webviewOrder 合并，新增只追加、不移动旧元素。
+ */
+const desiredWebviews = computed<OpenWebviewEntry[]>(() => {
   const entries: OpenWebviewEntry[] = []
   for (const storeId of ws.openStoreIds) {
     const store = ws.stores.find(item => item.id === storeId)
     const tabs = ws.tabsByStore[storeId] || []
     const activeId = ws.activeTabIdByStore[storeId] || tabs.slice().sort((a, b) => a.orderIndex - b.orderIndex)[0]?.id
     const activeTab = tabs.find(tab => tab.id === activeId)
-    if (activeTab) {
+    const visible = tabs
+      .filter(tab => tab.internal !== true && (tab.id === activeTab?.id || tab.keepAlive === true))
+      .sort((a, b) => a.orderIndex - b.orderIndex)
+    if (activeTab && !visible.some(tab => tab.id === activeTab.id)) visible.push(activeTab)
+    for (const tab of visible) {
       entries.push({
-        key: `${storeId}:${activeTab.id}`,
+        key: `${storeId}:${tab.id}`,
         storeId,
-        tabId: activeTab.id,
+        tabId: tab.id,
         storeName: store?.name || '店铺',
-        tabTitle: activeTab.title || ''
+        tabTitle: tab.title || ''
       })
     }
     // 采集专用标签页：**隐藏挂载**（class 计算天然不是 active → opacity:0），
@@ -900,6 +912,19 @@ const openWebviews = computed<OpenWebviewEntry[]>(() => {
     }
   }
   return entries
+})
+
+/** 当前已挂载 webview 的稳定顺序：只追加/删除，绝不为新标签重排已有元素 */
+const webviewOrder = ref<string[]>([])
+watch(desiredWebviews, (list) => {
+  const next = mergeWebviewOrder(webviewOrder.value, list.map(entry => entry.key))
+  const changed = next.length !== webviewOrder.value.length || next.some((key, index) => key !== webviewOrder.value[index])
+  if (changed) webviewOrder.value = next
+}, { immediate: true, flush: 'sync' })
+
+const openWebviews = computed<OpenWebviewEntry[]>(() => {
+  const byKey = new Map(desiredWebviews.value.map(entry => [entry.key, entry]))
+  return webviewOrder.value.map(key => byKey.get(key)).filter((entry): entry is OpenWebviewEntry => Boolean(entry))
 })
 
 // ---------- webview 适配层（ADR-001：元素登记/attach/看门狗/诊断动作见 use-store-webviews.ts）----------

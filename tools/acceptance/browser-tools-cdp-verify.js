@@ -34,7 +34,7 @@ const CHUNK_INTERVAL_MS = 120
 
 const json = value => JSON.stringify(value)
 const PAGE_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>fixture</title></head>
-<body><h1>alpha beta alpha gamma</h1><p>alpha 用于页面内查找的命中计数。</p></body></html>`
+<body><h1>alpha beta alpha gamma</h1><p>alpha 用于页面内查找的命中计数。</p><input id="keepalive-input" placeholder="keepalive" /></body></html>`
 
 /** 慢速下载夹具：8MB / 64KB 每 120ms ≈ 15s，足够暂停-继续-取消。 */
 function createFixture() {
@@ -371,6 +371,64 @@ async function main() {
       return tabs.length === ${beforeTabs} && el && !String(el.getURL?.() || '').includes('/second') ? { count: tabs.length, url: String(el.getURL?.() || '') } : null
     `, { label: 'restore single tab' })
     check('恢复测试收尾：回到单标签原页', Boolean(backToSingle), json(backToSingle))
+
+    // ---------- 标签页保活：切走再切回，页面状态不能丢 ----------
+    const rootTarget = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json())
+      .find(item => item.type === 'webview' && String(item.url || '').includes(`:${SITE}/`) && !/second|reopen-me|hang/.test(String(item.url || '')))
+    if (!rootTarget) throw new Error('保活用例找不到根页 guest target')
+    const rootGuest = new CdpClient(rootTarget.webSocketDebuggerUrl)
+    await rootGuest.ready
+    const seeded = await rootGuest.eval(`
+      const input = document.getElementById('keepalive-input')
+      input.value = 'keep-me'
+      window.__keepAliveMarker = 'alive-' + Math.random().toString(36).slice(2)
+      return { value: input.value, marker: window.__keepAliveMarker }
+    `)
+    check('在原标签写入输入内容与运行时标记', seeded.value === 'keep-me' && String(seeded.marker).startsWith('alive-'), json(seeded))
+
+    // 新标签走地址栏到第二页，再切回原标签
+    await ui.eval(`document.querySelector('[data-test="browser-new-tab"]').click(); await new Promise(r => setTimeout(r, 600)); return true`)
+    await ui.eval(`
+      const input = document.querySelector('[data-test="browser-url-input"]')
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(input, 'http://127.0.0.1:${SITE}/second')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await new Promise(r => setTimeout(r, 1000))
+      return true
+    `)
+    await ui.eval(`document.querySelector('[data-test="browser-tab-0"]')?.click(); await new Promise(r => setTimeout(r, 900)); return true`)
+    let kept = null
+    try {
+      kept = await rootGuest.eval(`
+        return {
+          value: document.getElementById('keepalive-input')?.value || '',
+          marker: window.__keepAliveMarker || '',
+          url: location.href
+        }
+      `, 8000)
+    } catch (error) {
+      kept = { error: String(error?.message || error) }
+    }
+    const activeUrl = await ui.eval(`
+      const active = [...document.querySelectorAll('webview')].find(el => el.classList.contains('active'))
+      return String(active?.getURL?.() || '')
+    `)
+    check('切走标签再切回：输入内容与运行时标记仍在（标签保活生效，没有重新加载）',
+      kept && kept.value === 'keep-me' && String(kept.marker).startsWith('alive-') && kept.url.includes(`:${SITE}/`),
+      json(kept))
+    check('切回后活动 webview 就是原标签页', Boolean(kept?.url) && kept.url === activeUrl, json({ kept, activeUrl }))
+
+    // 收尾：关掉新标签，恢复单标签，rootGuest 断开（缩放用例会按当前 target 重连）
+    await ui.eval(`
+      const tabs = [...document.querySelectorAll('[data-test^="browser-tab-"]')]
+      tabs[1]?.querySelector('.browser-tab-close')?.click()
+      await new Promise(r => setTimeout(r, 700))
+      return true
+    `)
+    const singleAgain = await waitFor(`return document.querySelectorAll('[data-test^="browser-tab-"]').length === ${beforeTabs} ? { ok: true } : null`, { label: 'keepalive cleanup' })
+    check('保活用例收尾：回到单标签', Boolean(singleAgain?.ok))
+    rootGuest.close()
 
     // ---------- 3) 缩放 ----------
     const zoomInitial = await ui.eval(`

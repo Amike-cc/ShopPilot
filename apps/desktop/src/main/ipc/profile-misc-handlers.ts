@@ -13,7 +13,7 @@ import * as ProfileManager from '../stores/profile-manager'
 import * as StoreManager from '../stores/store-manager'
 import * as TaskStore from '../tasks/task-store'
 import { verifyStoreFingerprint } from '../browser/fingerprint-injector'
-import { setStoreWarmCacheLimit } from '../browser/window-manager'
+import { setStoreWarmCacheLimit, setTabKeepAliveLimit } from '../browser/window-manager'
 import { getDatabase } from '../db/database'
 import { writeAudit, queryAudit } from '../services/audit-logger'
 import { auditQueryFilterSchema } from '@shared/schemas/audit'
@@ -477,6 +477,11 @@ export function registerProfileAndMiscHandlers(): void {
       // 越界值由 setStoreWarmCacheLimit 内部 clamp（1–4），这里不重复校验。
       if (key.value === 'browser.warmStoreLimit') {
         try { setStoreWarmCacheLimit(JSON.parse(value.json)) } catch { /* 值非法：保持原值，下面照常返回成功 */ }
+      }
+      // 同店标签页保活数（2026-11-18）：写入后重算各店 keepAlive 并广播标签集合，
+      // 渲染层会立即挂载/卸载后台 webview，不需要重启。
+      if (key.value === 'browser.tabKeepAliveLimit') {
+        try { setTabKeepAliveLimit(JSON.parse(value.json)) } catch { /* 值非法：保持原值 */ }
       }
       return success({ success: true }, requestId)
     } catch (err: any) {

@@ -47,6 +47,17 @@ function generateRequestId(): string {
   return randomUUID()
 }
 
+/** 标签页运行态（只读）：渲染层重载后恢复按钮/loading 状态用，不暴露页面内容。 */
+function tabRuntimeState(tab: any): { loading: boolean; canGoBack: boolean; canGoForward: boolean } {
+  try {
+    const wc = tab?.webContents
+    if (!wc || wc.isDestroyed()) return { loading: false, canGoBack: false, canGoForward: false }
+    return { loading: wc.isLoading(), canGoBack: wc.canGoBack(), canGoForward: wc.canGoForward() }
+  } catch {
+    return { loading: false, canGoBack: false, canGoForward: false }
+  }
+}
+
 /**
  * 浏览器层错误映射：window-manager 抛的是人话 Error，
  * 这里按关键字归到契约错误码，别一律 INTERNAL_ERROR。
@@ -939,17 +950,22 @@ export function registerBrowserHandlers(): void {
   handle(IPC_CHANNELS.BROWSER_STATE, async (): Promise<IPCResult> => {
     const requestId = generateRequestId()
     try {
-      const stores = WindowManager.getOpenStoreIds().map(storeId => ({
-        storeId,
-        activeTabId: WindowManager.getActiveTabId(storeId),
-        tabs: WindowManager.getStoreTabs(storeId).filter(t => t.worker !== true).map(t => ({
-          id: t.id, url: t.url, title: t.title, isPinned: t.isPinned, orderIndex: t.orderIndex,
-          guestAttached: t.guestAttached === true && !!t.webContents && !t.webContents.isDestroyed(),
-          // 采集专用页必须把标记带给渲染层：渲染层据此"挂隐藏 webview 但不进标签栏"，
-          // 少了这个字段，渲染层重载后会把专用页当成用户的标签页画出来
-          internal: t.internal === true
-        }))
-      }))
+      const stores = WindowManager.getOpenStoreIds().map(storeId => {
+        const keepAliveIds = WindowManager.getTabKeepAliveIds(storeId)
+        return {
+          storeId,
+          activeTabId: WindowManager.getActiveTabId(storeId),
+          tabs: WindowManager.getStoreTabs(storeId).filter(t => t.worker !== true).map(t => ({
+            id: t.id, url: t.url, title: t.title, isPinned: t.isPinned, orderIndex: t.orderIndex,
+            keepAlive: keepAliveIds.has(t.id),
+            ...tabRuntimeState(t),
+            guestAttached: t.guestAttached === true && !!t.webContents && !t.webContents.isDestroyed(),
+            // 采集专用页必须把标记带给渲染层：渲染层据此"挂隐藏 webview 但不进标签栏"，
+            // 少了这个字段，渲染层重载后会把专用页当成用户的标签页画出来
+            internal: t.internal === true
+          }))
+        }
+      })
       return success({ displayedStoreId: WindowManager.getDisplayedStoreId(), stores }, requestId)
     } catch (err: any) {
       return browserError(err, requestId)

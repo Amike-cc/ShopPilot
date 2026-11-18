@@ -22,6 +22,8 @@ export interface TabInfo {
   loading?: boolean
   canGoBack?: boolean
   canGoForward?: boolean
+  /** 主进程判定：这个非活动标签是否要保持挂载（同店 LRU 保活） */
+  keepAlive?: boolean
   guestAttached?: boolean
   /** 采集专用页：不进标签栏、不占活动位，只由浏览器面板挂一个隐藏 webview 给它 */
   internal?: boolean

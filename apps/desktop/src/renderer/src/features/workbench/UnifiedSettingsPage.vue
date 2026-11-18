@@ -142,7 +142,7 @@
           <p class="settings-hint">影响发票采集（每 3 小时）与店铺采集计划；关闭时定时任务不自动触发，「立即采集」仍可手动使用。</p>
         </div>
         <div class="settings-group" data-test="maintenance-warm-limit">
-          <div class="settings-group-head"><h3>多店保活</h3><span>后台保留几家店铺常驻内存；切回这些店铺不会重新加载页面</span></div>
+          <div class="settings-group-head"><h3>内存与保活</h3><span>后台保留几家店铺、同店保留几个标签页常驻内存；切回不重新加载</span></div>
           <div class="settings-field-row">
             <span class="settings-check">后台保活店铺数</span>
             <div class="settings-actions">
@@ -160,6 +160,23 @@
             </div>
           </div>
           <p class="settings-hint" data-test="maintenance-warm-hint">{{ warmLimitHint }}</p>
+          <div class="settings-field-row">
+            <span class="settings-check">同店保活标签页数</span>
+            <div class="settings-actions">
+              <button
+                v-for="n in tabKeepAliveOptions"
+                :key="n"
+                type="button"
+                class="unified-button"
+                :class="{ primary: tabKeepAlive === n }"
+                :data-test="`maintenance-tab-keepalive-${n}`"
+                :aria-pressed="tabKeepAlive === n"
+                :disabled="tabKeepAliveSaving"
+                @click="applyTabKeepAlive(n)"
+              >{{ n }} 个</button>
+            </div>
+          </div>
+          <p class="settings-hint" data-test="maintenance-tab-keepalive-hint">{{ tabKeepAliveHint }}</p>
         </div>
         <div class="settings-group" data-test="maintenance-backup">
           <div class="settings-group-head"><h3>备份与恢复</h3><span>备份含校验和；恢复失败绝不覆盖现有数据</span></div>
@@ -285,7 +302,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { WARM_STORE_LIMITS, clampWarmStoreLimit, warmStoreLimitLabel } from '@shared/browser-tools'
+import { TAB_KEEP_ALIVE_LIMITS, WARM_STORE_LIMITS, clampTabKeepAliveLimit, clampWarmStoreLimit, tabKeepAliveLimitLabel, warmStoreLimitLabel } from '@shared/browser-tools'
 import type { BrowserExtensionItem, BrowserExtensionListResult } from '@shared/contracts/extensions'
 import { platformHomeUrl } from '@shared/constants/platforms'
 import { useWorkspaceStore } from '../../stores/workspace'
@@ -387,6 +404,11 @@ const WARM_LIMIT_SETTING = 'browser.warmStoreLimit'
 const warmLimit = ref<number>(WARM_STORE_LIMITS.defaultValue)
 const warmLimitSaving = ref(false)
 const warmLimitOptions = [1, 2, 3, 4]
+/** 同店标签页保活数（2026-11-18）：1–6 个/店，默认 3（活动页 + 2 个后台页） */
+const TAB_KEEP_ALIVE_SETTING = 'browser.tabKeepAliveLimit'
+const tabKeepAlive = ref<number>(TAB_KEEP_ALIVE_LIMITS.defaultValue)
+const tabKeepAliveSaving = ref(false)
+const tabKeepAliveOptions = [1, 2, 3, 4, 5, 6]
 // 自动备份：主进程默认开（距上次备份满 24h 拍一次）；这里只负责显示/改写开关。
 const AUTO_BACKUP_SETTING = 'backup.auto'
 const autoBackupEnabled = ref(true)
@@ -406,6 +428,7 @@ const backupKeepChoices = computed(() =>
 )
 let savedBackupKeep = 7
 const warmLimitHint = computed(() => `当前 ${warmStoreLimitLabel(warmLimit.value)}。每多保活一家约多占 ${WARM_STORE_LIMITS.estimatedMbPerStore}MB；正在跑任务、采集或邀约的店铺不受此上限影响，不会被回收。`)
+const tabKeepAliveHint = computed(() => `当前 ${tabKeepAliveLimitLabel(tabKeepAlive.value)}。每多保活一个标签页约多占 ${TAB_KEEP_ALIVE_LIMITS.estimatedMbPerTab}MB；只对当前显示的店铺生效，切走店铺后后台标签会释放，切回时再按网址恢复。`)
 const maintenanceLoading = ref(false)
 const maintenanceLoadError = ref('')
 const maintenanceMsg = ref('')
@@ -1071,10 +1094,11 @@ async function loadMaintenance(): Promise<void> {
   maintenanceLoadError.value = ''
   const errors: string[] = []
   try {
-    const [collection, backupList, warm, autoBackup, backupKeepSetting, paths] = await Promise.all([
+    const [collection, backupList, warm, tabWarm, autoBackup, backupKeepSetting, paths] = await Promise.all([
       window.shopilot.settings.get(AUTO_COLLECTION_SETTING),
       window.shopilot.backup.list(),
       window.shopilot.settings.get(WARM_LIMIT_SETTING),
+      window.shopilot.settings.get(TAB_KEEP_ALIVE_SETTING),
       window.shopilot.settings.get(AUTO_BACKUP_SETTING),
       window.shopilot.settings.get(BACKUP_KEEP_SETTING),
       window.shopilot.maintenance.paths()
@@ -1089,6 +1113,8 @@ async function loadMaintenance(): Promise<void> {
     // 没存过或值非法都回落默认 1 家（与主进程启动读取同一口径：clamp 到 1–4）
     if (warm.ok) warmLimit.value = clampWarmStoreLimit(warm.data?.value)
     else errors.push('多店保活：' + responseError(warm, '读取失败'))
+    if (tabWarm.ok) tabKeepAlive.value = clampTabKeepAliveLimit(tabWarm.data?.value)
+    else errors.push('标签页保活：' + responseError(tabWarm, '读取失败'))
     // 主进程默认 true；只有显式 false 才关。读不到按默认开显示，但标成"读取失败"。
     if (autoBackup.ok) {
       autoBackupEnabled.value = autoBackup.data?.value !== false
@@ -1225,6 +1251,28 @@ async function applyWarmLimit(limit: number): Promise<void> {
     maintenanceSay('保存后台保活设置失败：' + String((error as Error)?.message || error), false)
   } finally {
     warmLimitSaving.value = false
+  }
+}
+
+/**
+ * 同店标签页保活数（2026-11-18）。
+ * 与店铺保活同一条通道：主进程收到键后立刻重算 keepAlive 并广播标签集合，
+ * 不需要重启；保存成功才改选中态。
+ */
+async function applyTabKeepAlive(limit: number): Promise<void> {
+  const next = clampTabKeepAliveLimit(limit)
+  if (tabKeepAliveSaving.value || tabKeepAlive.value === next) return
+  tabKeepAliveSaving.value = true
+  maintenanceMsg.value = ''
+  try {
+    const result = await window.shopilot.settings.set(TAB_KEEP_ALIVE_SETTING, next)
+    if (!result.ok) throw new Error(responseError(result, '保存失败'))
+    tabKeepAlive.value = next
+    maintenanceSay(`同店标签页保活数已设为 ${next} 个（${tabKeepAliveLimitLabel(next)}）`, true)
+  } catch (error) {
+    maintenanceSay('保存标签页保活设置失败：' + String((error as Error)?.message || error), false)
+  } finally {
+    tabKeepAliveSaving.value = false
   }
 }
 

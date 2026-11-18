@@ -40,7 +40,7 @@ import { registerCustomerServiceHandlers } from './ipc/customer-service-handlers
 import { scheduleStartupCheck } from './services/update-manager'
 import { installLockGate, startBackgroundServices } from './services/bg-services'
 import * as Security from './services/security-manager'
-import { setBrowserHostWindow, setBrowserViewsVisible, setStoreWarmCacheLimit, emitToRenderer } from './browser/window-manager'
+import { setBrowserHostWindow, setBrowserViewsVisible, setStoreWarmCacheLimit, setTabKeepAliveLimit, emitToRenderer } from './browser/window-manager'
 import { customerMessageMonitor } from './services/customer-message-monitor'
 import { clearProxyAuthTracking, applyDefaultSessionPermissions, registerCustomerServiceWebContents } from './browser/session-manager'
 import { verifyStoreFingerprint, registerFingerprintTarget, unregisterFingerprintTarget } from './browser/fingerprint-injector'
@@ -559,6 +559,16 @@ async function initialize(): Promise<void> {
       setStoreWarmCacheLimit(saved ?? 1)
     } catch (e: any) {
       logMain('warn', `[browser] 读取后台保活设置失败，按 1 家处理: ${String(e?.message || e).slice(0, 120)}`)
+    }
+
+    // 同店标签页保活数（2026-11-18）：默认 3 个/店（活动页 + 2 个后台页）。
+    // 和店铺保活一样：读失败/值非法不阻断启动，由 clamp 回落默认值。
+    try {
+      const row = getDatabase().prepare("SELECT value_json FROM app_settings WHERE key = 'browser.tabKeepAliveLimit'").get() as { value_json?: string } | undefined
+      const saved = row?.value_json ? JSON.parse(row.value_json) : null
+      setTabKeepAliveLimit(saved ?? 3)
+    } catch (e: any) {
+      logMain('warn', `[browser] 读取标签页保活设置失败，按 3 个/店处理: ${String(e?.message || e).slice(0, 120)}`)
     }
 
     // 应用锁门禁必须在所有业务通道注册之前挂上（统一包装 ipcMain.handle）

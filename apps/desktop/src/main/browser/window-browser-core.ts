@@ -23,13 +23,14 @@ import { getDatabase } from '../db/database'
 import { getStore, updateStoreStatus, updateStoreLastActive } from '../stores/store-manager'
 import { onStoreStatusChanged } from '../stores/store-status-bus'
 import { StoreStatus } from '@shared/enums/store-status'
-import { clampWarmStoreLimit } from '@shared/browser-tools'
+import { clampTabKeepAliveLimit, clampWarmStoreLimit, TAB_KEEP_ALIVE_LIMITS } from '@shared/browser-tools'
 import { assertNavigableUrl } from '@shared/navigation'
 import { EVENT_CHANNELS } from '@shared/contracts/ipc'
 import { classifyLoadFailure, formatViewUrl, isProxyLoadFailure } from '@shared/view-state'
 import { logMain } from '../services/logger'
 import { isStoreDownloadActive } from './download-manager'
 import { planTabClose } from './tab-close-plan'
+import { selectKeepAliveTabIds } from './tab-keep-alive'
 import { peekClosedTab, popClosedTab, pushClosedTab, shouldRememberClosedTab } from './closed-tab-stack'
 import type { ClosedTabEntry } from './closed-tab-stack'
 import {
@@ -112,6 +113,23 @@ function closeStoreWhenIdle(storeId: string): void {
  * 调大 = 切店更快，但每家常驻 ~150MB；调小 = 更快释放内存。
  */
 let storeWarmCacheLimit: number = STORE_WARM_CACHE_LIMIT
+
+/** 同店标签页保活数（含活动页，默认 3）：只在当前显示店铺上额外挂后台标签。 */
+let tabKeepAliveLimit: number = TAB_KEEP_ALIVE_LIMITS.defaultValue
+
+export function getTabKeepAliveLimit(): number {
+  return tabKeepAliveLimit
+}
+
+/** 写入新上限并立即重算各店 keepAlive（渲染层据此挂载/卸载后台 webview）。 */
+export function setTabKeepAliveLimit(limit: unknown): number {
+  const next = clampTabKeepAliveLimit(limit)
+  if (next === tabKeepAliveLimit) return next
+  tabKeepAliveLimit = next
+  logMain('info', `[browser] 同店标签页保活数调整为 ${next} 个/店`)
+  for (const storeId of browserStates.keys()) emitTabs(storeId)
+  return next
+}
 
 export function getStoreWarmCacheLimit(): number {
   return storeWarmCacheLimit
@@ -299,7 +317,7 @@ function canNavigate(tab: Tab, direction: 'back' | 'forward'): boolean {
   }
 }
 
-function tabSnapshot(tab: Tab) {
+function tabSnapshot(tab: Tab, keepAliveIds: Set<string>) {
   let loading = false
   try { loading = !!tab.webContents && !tab.webContents.isDestroyed() && tab.webContents.isLoading() } catch { /* ignore */ }
   return {
@@ -312,12 +330,28 @@ function tabSnapshot(tab: Tab) {
     // 前进/后退按钮的真实可用性：没有 guest、或处于历史边界时界面应置灰
     canGoBack: canNavigate(tab, 'back'),
     canGoForward: canNavigate(tab, 'forward'),
+    /**
+     * 渲染层据此决定是否给非活动标签也挂 webview（保活）。只有当前显示店铺的
+     * 活动页 + 固定页 + 最近使用的后台页为 true；切店后其它店铺只保活动页。
+     */
+    keepAlive: keepAliveIds.has(tab.id),
     guestAttached: !!tab.webContents && !tab.webContents.isDestroyed() && tab.guestAttached === true,
     // 采集专用标签页：渲染层据此"挂隐藏 webview 但不进标签栏、不当作活动页"
     internal: tab.internal === true,
     // 后台工作页（达人邀约）：主进程隐藏窗口承载，渲染层连隐藏 webview 都不该挂
     worker: tab.worker === true
   }
+}
+
+export function getTabKeepAliveIds(storeId: string): Set<string> {
+  const state = browserStates.get(storeId)
+  if (!state) return new Set()
+  return selectKeepAliveTabIds(
+    Array.from(state.tabs.values()),
+    state.activeTabId,
+    tabKeepAliveLimit,
+    displayedStoreId === storeId
+  )
 }
 
 function emitTabs(storeId: string): void {
@@ -328,10 +362,11 @@ function emitTabs(storeId: string): void {
   }
   // 后台工作页对渲染层**完全不存在**：既不出现在标签栏，也不该让渲染层误以为
   // "这家店被用户打开了"，更不能让渲染层给它挂 webview（那会把隐藏窗口的页面抢走）。
+  const keepAliveIds = getTabKeepAliveIds(storeId)
   const tabs = Array.from(state.tabs.values())
     .filter(tab => tab.worker !== true)
     .sort((a, b) => a.orderIndex - b.orderIndex)
-    .map(tabSnapshot)
+    .map(tab => tabSnapshot(tab, keepAliveIds))
   emit(EVENT_CHANNELS.BROWSER_TAB_UPDATED, { storeId, tabs, activeTabId: state.activeTabId })
 }
 
@@ -405,7 +440,11 @@ export function displayStore(storeId: string | null, source: 'renderer' | 'main'
   const previousStoreId = displayedStoreId
   if (storeId === null) {
     displayedStoreId = null
-    for (const id of browserStates.keys()) applyStoreBackgroundThrottling(id)
+    for (const id of browserStates.keys()) {
+      applyStoreBackgroundThrottling(id)
+      // 没有显示店铺时所有店铺都退化为"只保活动页"，后台标签由渲染层卸载释放内存
+      emitTabs(id)
+    }
     emit(EVENT_CHANNELS.BROWSER_DISPLAY_CHANGED, { storeId: null, source })
     scheduleAllStoreReaps()
     return
@@ -442,6 +481,8 @@ export function displayStore(storeId: string | null, source: 'renderer' | 'main'
   updateStoreLastActive(storeId)
   for (const id of browserStates.keys()) applyStoreBackgroundThrottling(id)
   emitTabs(storeId)
+  // 旧店铺退到后台：它的后台标签保活集合要收缩到只留活动页（渲染层据此卸载多余 webview）
+  if (previousStoreId && previousStoreId !== storeId) emitTabs(previousStoreId)
   emit(EVENT_CHANNELS.BROWSER_DISPLAY_CHANGED, { storeId, source })
   // 用户切到别的店铺 = 离开刚才那家：立刻把它关干净（被任务占用时不打断，等空了再关）。
   // 只认渲染层发起（用户点的）；主进程为任务临时显示的店铺不算"用户离开"。
@@ -695,6 +736,7 @@ export function createTab(storeId: string, url?: string, opts: { activate?: bool
     title: '新标签页',
     isPinned: false,
     orderIndex: state.tabs.size,
+    lastActiveAt: Date.now(),
     guestAttached: false,
     internal: opts.internal === true
   }
@@ -1067,6 +1109,7 @@ export function activateTab(storeId: string, tabId: string): void {
   }
 
   state.activeTabId = tabId
+  tab.lastActiveAt = Date.now()
   for (const item of state.tabs.values()) setFingerprintTargetActive(storeId, item.id, item.id === tabId)
   storeLifecycle.used(storeId, displayedStoreId === storeId ? 'displayed' : 'background')
   applyStoreBackgroundThrottling(storeId)
