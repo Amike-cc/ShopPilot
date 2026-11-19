@@ -125,7 +125,8 @@ function startMockServer() {
     req.on('data', chunk => { body += chunk.toString('binary') })
     req.on('end', () => {
       const contentType = String(req.headers['content-type'] || '')
-      requests.push({ method: req.method, url: req.url, contentType, hasImageField: body.includes('name="image"') })
+      const imageFields = (body.match(/name="image"/g) || []).length
+      requests.push({ method: req.method, url: req.url, contentType, hasImageField: imageFields > 0, imageFields })
       if (req.method !== 'POST' || !/images\/(generations|edits)/.test(String(req.url))) {
         res.writeHead(404, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: { message: 'not found' } }))
@@ -317,7 +318,8 @@ async function main() {
       JSON.stringify({ beforeRetry, ...retryState }))
     check('重试沿用原参数（比例/张数没被选择器带跑）', retryState.lastParams.includes('1 : 1 方图') && retryState.lastParams.includes('1 张'), JSON.stringify(retryState.lastParams))
 
-    // 3) 粘贴截图直接作为下一轮参考图（与上传共用同一套校验）
+    // 3) 粘贴截图直接作为下一轮参考图（与上传共用同一套校验）；一次粘贴两张
+    const beforePaste = await ui.eval(`return document.querySelectorAll('[data-test="chat-image-assistant-message"]').length`)
     const pasted = await ui.eval(`
       const ta = document.querySelector('[data-test="chat-image-input"]')
       const binary = atob(${JSON.stringify(PASTE_B64)})
@@ -325,6 +327,9 @@ async function main() {
       for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
       const dt = new DataTransfer()
       dt.items.add(new File([bytes], 'pasted-shot.jpg', { type: 'image/jpeg' }))
+      const extra = new Uint8Array(bytes.length + 1)
+      extra.set(bytes)
+      dt.items.add(new File([extra], 'pasted-style.webp', { type: 'image/webp' }))
       const event = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
       ta.dispatchEvent(event)
       await new Promise(r => setTimeout(r, 2000))
@@ -332,22 +337,33 @@ async function main() {
       const err = [...document.querySelectorAll('.ci-config-error')].map(el => (el.textContent || '').trim())
       return {
         chip: Boolean(chip),
+        chips: document.querySelectorAll('.ci-ref').length,
         text: (chip?.textContent || '').replace(/\\s+/g, ' ').trim(),
         prevented: event.defaultPrevented,
         errors: err,
         notice: (document.querySelector('.ci-notice')?.textContent || '').trim()
       }
     `)
-    check('粘贴截图即作为下一轮参考图', pasted.chip && pasted.text.includes('pasted-shot'), JSON.stringify(pasted))
+    check('粘贴两张图片即作为两张参考图', pasted.chip && pasted.chips === 2 && pasted.text.includes('pasted-shot') && pasted.text.includes('pasted-style'), JSON.stringify(pasted))
     await ui.send('Page.captureScreenshot', { format: 'png' }).then(result => fs.writeFileSync(path.join(OUT, 'chat-image-refactor.png'), Buffer.from(result.data, 'base64')))
+
+    // 两张参考图必须都进入 /images/edits 的 multipart
+    await setText(ui, '[data-test="chat-image-input"]', '保持两张参考图的主体，融合第二张的光线')
+    await click(ui, '[data-test="chat-image-send"]')
+    const multiDone = await waitFor(ui, `return document.querySelectorAll('[data-test="chat-image-assistant-message"]').length > ${beforePaste}`, 25000)
+    const multiRequests = mock.requests.filter(item => /images\/edits/.test(String(item.url)))
+    const multiRequest = multiRequests[multiRequests.length - 1]
+    check('两张参考图都进入 /images/edits（multipart image ×2）', Boolean(multiDone) && multiRequest?.imageFields === 2, JSON.stringify({ multiDone, imageFields: multiRequest?.imageFields }))
 
     // 4) 生成中取消（2026-11-17）：mock 对 SLOW_IMAGE 拖 5 秒，点取消应立刻收尾且不留失败态
     //    先清掉上一步留下的参考图，避免这轮走 /images/edits 干扰判断
     await ui.eval(`
-      const chip = document.querySelector('[data-test="chat-image-reference"]')
-      const btn = chip && chip.querySelector('button')
-      if (btn) btn.click()
-      await new Promise(r => setTimeout(r, 300))
+      for (let i = 0; i < 5; i++) {
+        const button = document.querySelector('.ci-ref button')
+        if (!button) break
+        button.click()
+        await new Promise(r => setTimeout(r, 80))
+      }
       return true
     `)
     await setText(ui, '[data-test="chat-image-input"]', 'SLOW_IMAGE 慢速用例：白色背景的保温杯')
@@ -387,6 +403,10 @@ async function main() {
     `, 8000)
     check('会话索引已落到设置里（提示词/参数/素材 id，不含 base64）', storedBefore.ok && storedBefore.hasSession && storedBefore.count >= 2, JSON.stringify(storedBefore))
 
+    // 2026-11-19：未发送草稿也要能跨重载恢复（文本 + 参数，不存参考图 base64）
+    await setText(ui, '[data-test="chat-image-input"]', '未发送草稿-验收')
+    await sleep(800)
+
     // 2026-11-17 优化：会话历史。重载渲染进程后应恢复对话，并按 assetId 把原图从素材库读回来
     await ui.send('Page.reload', {})
     await sleep(2500)
@@ -411,6 +431,7 @@ async function main() {
         userText: user ? (user.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 24) : '',
         hasImage: Boolean(img && String(img.src).startsWith('data:image/')),
         params: assistant ? (assistant.querySelector('[data-test="chat-image-message-params"]')?.textContent || '').trim() : '',
+        draft: document.querySelector('[data-test="chat-image-input"]')?.value || '',
         loading: Boolean(document.querySelector('[data-test="chat-image-asset-loading"]')),
         missing: Boolean(document.querySelector('[data-test="chat-image-asset-missing"]'))
       }
@@ -421,6 +442,9 @@ async function main() {
     check('恢复的会话里提示词与参数都在（不是只有图）',
       restoredState.userText.includes('白色背景') && restoredState.params.includes('mock-image'),
       JSON.stringify(restoredState))
+    check('未发送草稿跨重载恢复（文本与参数）',
+      restoredState.draft === '未发送草稿-验收',
+      JSON.stringify({ draft: restoredState.draft }))
     await ui.send('Page.captureScreenshot', { format: 'png' }).then(result => fs.writeFileSync(path.join(OUT, 'chat-image-restored.png'), Buffer.from(result.data, 'base64')))
     if (consoleErrors.length) console.log('页面告警:', JSON.stringify(consoleErrors.slice(-8), null, 1))
   } catch (error) {

@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  CHAT_IMAGE_MAX_REFERENCES,
   buildChatImagePrompt,
   chatImageAssetName,
+  chatImageErrorHint,
+  chatImageFileError,
   chatImageRatioLabel,
   chatImageRequestSize,
   chatImageSaveName,
@@ -41,9 +44,33 @@ describe('对话生图：规则', () => {
     expect(plain).toContain('不要添加水印')
     const edited = buildChatImagePrompt('把背景换成海边日落', true)
     expect(edited).toContain('基于参考图修改')
+    expect(edited).toContain('参考图可能有多张')
     expect(edited).toContain('只修改用户指定的部分')
     expect(edited).toContain('保持参考图中未被要求修改的主体')
     expect(buildChatImagePrompt('   ', false)).toBe('')
+  })
+
+  it('比例写进提示词：1:1 方图 / 3:4 竖图 / 4:3 横图', () => {
+    expect(buildChatImagePrompt('商品图', false, '1:1')).toContain('1:1 方图构图')
+    expect(buildChatImagePrompt('商品图', false, '3:4')).toContain('3:4 竖图构图')
+    expect(buildChatImagePrompt('商品图', false, '4:3')).toContain('4:3 横图构图')
+    expect(buildChatImagePrompt('商品图', false, '')).not.toContain('构图，主体')
+  })
+
+  it('参考图校验：最多 3 张、PNG/JPEG/WebP、单张 5MB', () => {
+    expect(CHAT_IMAGE_MAX_REFERENCES).toBe(3)
+    expect(chatImageFileError({ type: 'image/png', size: 1024 })).toBe('')
+    expect(chatImageFileError({ type: 'image/webp', size: 1024 })).toBe('')
+    expect(chatImageFileError({ type: 'image/gif', size: 1024 })).toContain('PNG / JPEG / WebP')
+    expect(chatImageFileError({ type: 'image/jpeg', size: 6 * 1024 * 1024 })).toContain('5MB')
+  })
+
+  it('失败提示把错误码翻译成可操作建议；未知错误不硬编', () => {
+    expect(chatImageErrorHint('AI_IMAGE_NOT_CONFIGURED', '未配置')).toContain('模型设置')
+    expect(chatImageErrorHint('AI_TIMEOUT', '超时')).toContain('减少一次生成的张数')
+    expect(chatImageErrorHint('AI_REQUEST_FAILED', 'HTTP 401 unauthorized')).toContain('Key')
+    expect(chatImageErrorHint('AI_REQUEST_FAILED', 'HTTP 429 rate limit')).toContain('限流')
+    expect(chatImageErrorHint('UNKNOWN', '怪错误')).toBe('')
   })
 
   it('data URL 解析成 sourceImages；非图片返回 null', () => {
@@ -473,6 +500,120 @@ describe('对话生图：取消生成', () => {
   })
 })
 
+describe('对话生图：多参考图 / 草稿 / 成功重生成', () => {
+  afterEach(() => { delete (globalThis as { window?: unknown }).window })
+
+  function stubBridge(plan: Array<'ok' | 'timeout'> = []) {
+    const calls: Array<Record<string, unknown>> = []
+    const added: Array<Record<string, unknown>> = []
+    const store = new Map<string, unknown>()
+    ;(globalThis as { window?: unknown }).window = {
+      shopilot: {
+        ai: {
+          imageConfigGet: async () => ({
+            ok: true,
+            data: { imageModel: 'cfg-model', hasImageKey: true, imageEndpoint: 'https://e', resolvedImageEndpoint: 'https://r' }
+          }),
+          generateImage: async (request: Record<string, unknown>) => {
+            calls.push(request)
+            const step = plan.shift() || 'ok'
+            if (step === 'timeout') {
+              return { ok: false, error: { code: 'AI_TIMEOUT', message: '请求超过 600000ms 未返回' } }
+            }
+            return {
+              ok: true,
+              data: { model: 'gpt-image-1', elapsedMs: 800, images: [{ b64Json: 'AAAA', mimeType: 'image/png' }] }
+            }
+          },
+          saveImage: async () => ({ ok: true, data: {} }),
+          cancelImage: async () => ({ ok: true, data: {} })
+        },
+        assets: {
+          addDataUrl: async (input: Record<string, unknown>) => {
+            added.push(input)
+            return { ok: true, data: { item: { id: `ast_${added.length}` }, duplicate: false } }
+          },
+          read: async (id: string) => ({ ok: true, data: { dataUrl: `data:image/png;base64,${id}` } })
+        },
+        settings: {
+          get: async (key: string) => ({ ok: true, data: { key, value: store.get(key) ?? null } }),
+          set: async (key: string, value: unknown) => { structuredClone(value); store.set(key, value); return { ok: true, data: { success: true } } }
+        }
+      }
+    }
+    return { calls, added, store }
+  }
+
+  it('最多 3 张参考图；重复图不重复加；三张全部进入 sourceImages', async () => {
+    const { calls } = stubBridge()
+    const chat = useChatImage()
+    expect(chat.addReference({ name: 'a.png', dataUrl: 'data:image/png;base64,AAAA' })).toBe('')
+    expect(chat.addReference({ name: 'b.jpg', dataUrl: 'data:image/jpeg;base64,BBBB' })).toBe('')
+    expect(chat.addReference({ name: 'c.webp', dataUrl: 'data:image/webp;base64,CCCC' })).toBe('')
+    // 重复 dataUrl 不算新图
+    expect(chat.addReference({ name: 'again.png', dataUrl: 'data:image/png;base64,AAAA' })).toBe('')
+    expect(chat.references.value).toHaveLength(3)
+    expect(chat.addReference({ name: 'd.png', dataUrl: 'data:image/png;base64,DDDD' })).toContain('最多引用 3 张')
+
+    chat.draft.value = '三张参考图合成一张主图'
+    await chat.send()
+    expect(calls[0]?.sourceImages).toEqual([
+      { name: 'a.png', mimeType: 'image/png', b64Json: 'AAAA' },
+      { name: 'b.jpg', mimeType: 'image/jpeg', b64Json: 'BBBB' },
+      { name: 'c.webp', mimeType: 'image/webp', b64Json: 'CCCC' }
+    ])
+    expect(chat.messages.value[0]?.references).toHaveLength(3)
+    // 发送后清空下一轮引用，避免无意识连续改同一组图
+    expect(chat.references.value).toHaveLength(0)
+  })
+
+  it('草稿恢复文本/比例/张数，修改后自动落盘', async () => {
+    const { store } = stubBridge()
+    store.set('ui.chatImage.draft.v1', { v: 1, savedAt: Date.now(), draft: '未发出的草稿', ratio: '3:4', count: 2 })
+    const chat = useChatImage()
+    await chat.restoreDraft()
+    expect(chat.draft.value).toBe('未发出的草稿')
+    expect(chat.ratio.value).toBe('3:4')
+    expect(chat.imageCount.value).toBe(2)
+
+    chat.draft.value = '改过的草稿'
+    await new Promise(resolve => setTimeout(resolve, 600))
+    const stored = store.get('ui.chatImage.draft.v1') as { draft: string; ratio: string; count: number }
+    expect(stored.draft).toBe('改过的草稿')
+    expect(stored.ratio).toBe('3:4')
+    expect(stored.count).toBe(2)
+  })
+
+  it('成功结果可以重新生成：替换原助手消息、保留用户消息、沿用参考图与参数', async () => {
+    const { calls } = stubBridge()
+    const chat = useChatImage()
+    chat.addReference({ name: 'ref.png', dataUrl: 'data:image/png;base64,AAAA' })
+    chat.draft.value = '白色背景的商品主图'
+    chat.ratio.value = '4:3'
+    await chat.send()
+    const firstAssistant = chat.messages.value.find(message => message.role === 'assistant')!
+    expect(firstAssistant.images).toHaveLength(1)
+
+    await chat.retry(firstAssistant.id)
+    expect(chat.messages.value.filter(message => message.role === 'user')).toHaveLength(1)
+    expect(chat.messages.value.filter(message => message.role === 'assistant')).toHaveLength(1)
+    expect(chat.messages.value.find(message => message.role === 'assistant')?.id).not.toBe(firstAssistant.id)
+    expect(calls).toHaveLength(2)
+    expect(calls[1]?.size).toBe('1536x1024')
+    expect(calls[1]?.sourceImages).toHaveLength(1)
+  })
+
+  it('失败消息记录错误码，供界面给出可操作建议', async () => {
+    stubBridge(['timeout'])
+    const chat = useChatImage()
+    chat.draft.value = '超时用例'
+    await chat.send()
+    const assistant = chat.messages.value.find(message => message.role === 'assistant')
+    expect(assistant?.errorCode).toBe('AI_TIMEOUT')
+    expect(chatImageErrorHint(assistant?.errorCode, assistant?.error)).toContain('减少一次生成的张数')
+  })
+})
+
 describe('对话生图：独立模块接线', () => {
   it('模块键、侧栏入口、页面路由、商城卡都存在', () => {
     expect(modules).toContain("'ai-chat-image'")
@@ -494,6 +635,7 @@ describe('对话生图：独立模块接线', () => {
       'chat-image-ratio',
       'chat-image-count',
       'chat-image-reference',
+      'chat-image-add-reference',
       'chat-image-user-message',
       'chat-image-assistant-message',
       'chat-image-generating',
@@ -502,7 +644,13 @@ describe('对话生图：独立模块接线', () => {
       'chat-image-model',
       'chat-image-composer-meta',
       'chat-image-preview',
-      'chat-image-preview-close'
+      'chat-image-preview-close',
+      'chat-image-preview-prev',
+      'chat-image-preview-next',
+      'chat-image-preview-counter',
+      'chat-image-error-hint',
+      'chat-image-elapsed',
+      'chat-image-attach-error'
     ]) {
       expect(page, `页面缺少 ${hook}`).toContain(`data-test="${hook}"`)
     }
@@ -510,10 +658,22 @@ describe('对话生图：独立模块接线', () => {
     expect(page).toContain('chat-image-save-')
     expect(page).toContain('chat-image-use-reference-')
     expect(page).toContain('chat-image-retry-')
-    expect(page).toContain('@keydown.enter.exact.prevent="sendMessage"')
-    // 粘贴截图直接当参考图
+    expect(page).toContain('chat-image-regenerate-')
+    expect(page).toContain('chat-image-copy-prompt-')
+    expect(page).toContain('chat-image-edit-')
+    // 粘贴/拖入/上传共用同一套校验
     expect(page).toContain('@paste="onPaste"')
-    expect(page).toContain('applyReferenceFile')
+    expect(page).toContain('@drop.prevent="onDrop"')
+    expect(page).toContain('applyReferenceFiles')
+  })
+
+  it('中文输入法组词回车不误发；Enter 发送、Shift+Enter 换行、Ctrl+Enter 也可发送', () => {
+    expect(page).toContain('@keydown="onComposerKeydown"')
+    expect(page).toContain('event.isComposing')
+    expect(page).toContain('event.keyCode === 229')
+    expect(page).toContain("event.key !== 'Enter' || event.shiftKey")
+    expect(page).not.toContain('@keydown.enter.exact.prevent="sendMessage"')
+    expect(page).toContain('Shift+Enter 换行')
   })
 
   it('比例/张数搬到输入框上方，顶栏不再重复一份', () => {
@@ -531,7 +691,7 @@ describe('对话生图：独立模块接线', () => {
     // 设计稿的圆形发送键与底部免责声明
     expect(page).toContain('ci-send-round')
     expect(page).toContain('内容由 AI 生成，请注意甄别')
-    expect(page).toContain('上传或粘贴参考图、输入文字或主体')
+    expect(page).toContain('描述画面，或上传/粘贴/拖入参考图后描述要改什么')
   })
 
   it('滚动只在"还在看最新"时跟随，发自己的消息才强制到底', () => {
@@ -573,11 +733,11 @@ describe('对话生图：独立模块接线', () => {
     expect(client).toContain("new AiError('AI_CANCELLED', '已取消生成')")
   })
 
-  it('生图请求真实、带确认与参考图；保存走主进程另存为', () => {
+  it('生图请求真实、带确认与多参考图；保存走主进程另存为', () => {
     expect(composable).toContain('window.shopilot.ai.generateImage({')
     expect(composable).toContain('confirmed: true')
-    expect(composable).toContain('sourceImages: [source]')
-    expect(composable).toContain('buildChatImagePrompt(text, Boolean(source))')
+    expect(composable).toContain('...(sourceImages.length ? { sourceImages } : {})')
+    expect(composable).toContain('buildChatImagePrompt(text, sourceImages.length > 0, requestedRatio)')
     expect(composable).toContain('window.shopilot.ai.saveImage({')
     expect(composable).toContain("throw new Error('接口没有返回可预览的图片')")
     // 不接文本模型，不偷偷把对话发给另一个供应商

@@ -17,6 +17,9 @@ export const CHAT_IMAGE_COUNT_OPTIONS = [1, 2, 4] as const
 
 /** 与商品图工作台同口径：上传参考图单张最大 5MB */
 export const CHAT_IMAGE_MAX_REFERENCE_BYTES = 5 * 1024 * 1024
+/** 一次最多引用几张：商品/风格/细节各一张通常够用，再多只会把请求体撑大。 */
+export const CHAT_IMAGE_MAX_REFERENCES = 3
+export const CHAT_IMAGE_ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const
 
 /** 生图接口只接受这三种尺寸 */
 export function chatImageRequestSize(ratio: string): '1024x1024' | '1536x1024' | '1024x1536' {
@@ -44,12 +47,53 @@ export function chatImageRatioLabel(ratio: unknown): string {
 }
 
 /** 有参考图时明确「只改指定部分」，避免模型把整张图重画导致主体丢失 */
-export function buildChatImagePrompt(text: string, hasReference: boolean): string {
+export function buildChatImagePrompt(text: string, hasReference: boolean, ratio = ''): string {
   const instruction = String(text || '').trim()
   if (!instruction) return ''
   const common = '输出一张主体清晰、光线自然、可直接用于电商场景的图片；不要添加水印、logo、品牌标识或用户没有要求的文字。'
-  if (!hasReference) return `${instruction}。${common}`
-  return `基于参考图修改：${instruction}。保持参考图中未被要求修改的主体、颜色、材质与构图一致，只修改用户指定的部分。${common}`
+  const composition = ratio === '3:4'
+    ? '画面按 3:4 竖图构图，主体完整、上下留白自然。'
+    : ratio === '4:3'
+      ? '画面按 4:3 横图构图，主体清晰、左右留白均衡。'
+      : ratio === '1:1'
+        ? '画面按 1:1 方图构图，主体居中、四周留白均衡。'
+        : ''
+  if (!hasReference) return `${instruction}。${composition}${common}`
+  return `基于参考图修改：${instruction}。参考图可能有多张，保持参考图中未被要求修改的主体、颜色、材质、结构与标识一致，只修改用户指定的部分。${composition}${common}`
+}
+
+/** 上传/粘贴前校验：类型与大小两件事在这里收口；空串表示可用。 */
+export function chatImageFileError(file: { type?: string; size?: number }): string {
+  const type = String(file?.type || '').toLowerCase()
+  if (!(CHAT_IMAGE_ALLOWED_TYPES as readonly string[]).includes(type)) return '仅支持 PNG / JPEG / WebP 图片'
+  const size = Number(file?.size) || 0
+  if (size > CHAT_IMAGE_MAX_REFERENCE_BYTES) {
+    return `图片 ${(size / 1024 / 1024).toFixed(1)}MB，超过参考图 5MB 上限`
+  }
+  return ''
+}
+
+/**
+ * 把失败翻译成下一步能做什么（2026-11-19）。
+ *
+ * 主进程给出的 message 负责"发生了什么"，这里只补"用户能怎么办"，避免把
+ * `fetch failed` / `HTTP 401` 原样丢给用户。没有匹配就返回空串，不硬编建议。
+ */
+export function chatImageErrorHint(code: unknown, message: unknown): string {
+  const text = String(message || '')
+  const parsed = /^([A-Z][A-Z0-9_]+):/.exec(text)?.[1] || ''
+  const c = String(code || parsed || '').toUpperCase()
+  if (c === 'AI_IMAGE_NOT_CONFIGURED') return '先点右上角「模型设置」，补齐生图接口、模型与 Key。'
+  if (c === 'AI_BAD_ENDPOINT') return '检查生图地址：填写基础地址或完整的 /images/generations 地址。'
+  if (c === 'AI_TIMEOUT') return '上游超时：减少一次生成的张数、稍后重试，或检查网络与代理。'
+  if (c === 'AI_EMPTY_OUTPUT') return '接口没有返回图片：换更具体的描述，或确认该模型支持图片输出。'
+  if (c === 'AI_IMAGE_FETCH_FAILED') return '结果图片地址读取失败：检查该地址是否可访问，或让服务商直接返回 b64_json。'
+  if (c === 'AI_CANCELLED') return ''
+  if (/401|403|unauthorized|forbidden/i.test(text)) return '凭据被拒绝：检查 Key 是否有效、是否有该图片模型的权限。'
+  if (/429|rate limit|quota|额度/i.test(text)) return '请求被限流或额度不足：稍后再试，或检查服务商余额。'
+  if (/safety|policy|moderation|content|敏感/i.test(text)) return '可能触发内容安全策略：调整描述，避免违规或敏感内容。'
+  if (c === 'AI_REQUEST_FAILED') return '请求失败：检查网络、代理和接口状态后重试。'
+  return ''
 }
 
 export interface ChatImageSource {

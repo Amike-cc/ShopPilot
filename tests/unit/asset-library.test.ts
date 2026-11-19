@@ -176,7 +176,7 @@ describe('素材库页面与对话生图互通', () => {
     expect(bridge).toContain('takePendingAssetReference')
     expect(bridge).toContain('pendingAssetReference.value = null')
     expect(chatPage).toContain('takePendingAssetReference()')
-    expect(chatPage).toContain('setReference(pending)')
+    expect(chatPage).toContain('addReference({ name: pending.name, dataUrl: pending.dataUrl })')
   })
 
   it('对话生图结果自动入库（2026-11-17 起不再靠手动按钮），来源标记为 AI 生成', () => {
