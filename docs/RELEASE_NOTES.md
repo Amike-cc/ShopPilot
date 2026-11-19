@@ -1,4 +1,4 @@
-# ShopPilot 0.9.48 变更说明（彻底移除达人邀约）
+# ShopPilot 0.9.49 变更说明（彻底移除达人邀约）
 
 > **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。
 

@@ -123,7 +123,7 @@
                 <span v-else-if="statusClass(store.status) !== 'online'" :class="['sb-store-warn', statusClass(store.status)]">{{ statusLabel(store.status) }}</span>
                 <!-- 正常只留一个状态点；异常才用文字说出来（安静时安静，出错时显眼） -->
                 <i v-if="statusClass(store.status) === 'online'" :class="['ui-dot', statusClass(store.status)]" :title="statusLabel(store.status)" aria-hidden="true"></i>
-                <!-- .store-action 是验收脚本用来"打开这家店"的锚点（custom-task / m1 / 邀约系列），
+                <!-- .store-action 是验收脚本用来"打开这家店"的锚点（custom-task / m1 系列），
                      保持 22×22 的真实尺寸与可点击：不能只留一个装饰图标。 -->
                 <span
                   class="store-action"
@@ -244,7 +244,7 @@
             <div v-if="notificationOpen" class="notification-center ui-menu" data-test="notification-center" role="dialog" aria-label="通知中心">
               <header class="notification-head"><strong>通知</strong><span>{{ notificationCount }} 条</span></header>
               <div v-if="!notifications.length" class="notification-empty" data-test="notification-empty">
-                暂无通知。达人邀约状态与客服未读会出现在这里。
+                暂无通知。客服未读会出现在这里。
               </div>
               <button
                 v-for="item in notifications"
@@ -480,7 +480,7 @@
       <section class="command-palette" role="dialog" aria-modal="true" aria-label="全局搜索">
         <div class="command-search">
           <AppIcon name="search" :size="17" />
-          <input ref="commandInput" v-model="globalQuery" autofocus placeholder="搜索功能、店铺或达人邀约…" aria-label="搜索功能与店铺" @keydown.esc="commandOpen = false">
+          <input ref="commandInput" v-model="globalQuery" autofocus placeholder="搜索功能或店铺…" aria-label="搜索功能与店铺" @keydown.esc="commandOpen = false">
           <kbd class="ui-kbd">Esc</kbd>
         </div>
         <div v-if="commandResults.length" class="command-results">
@@ -507,7 +507,7 @@ import PlatformIcon from '../../components/PlatformIcon.vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import AgentDock from '../agent/AgentDock.vue'
 import DashboardBrowserSurface from './DashboardBrowserSurface.vue'
-// 首屏按需加载：这些页面级重资产（数据中心/设置/邀约）只在用户真正
+// 首屏按需加载：这些页面级重资产（数据中心/设置）只在用户真正
 // 切到对应页签时才拉取对应 chunk，首屏 JS 不再把它们打进来。组件名与 props/emits 用法不变。
 const UnifiedStorePage = defineAsyncComponent(() => import('./UnifiedStorePage.vue'))
 const UnifiedDataPage = defineAsyncComponent(() => import('./UnifiedDataPage.vue'))

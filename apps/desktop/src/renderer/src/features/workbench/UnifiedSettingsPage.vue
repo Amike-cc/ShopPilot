@@ -416,7 +416,7 @@ const backupKeepChoices = computed(() =>
     : [...backupKeepOptions, backupKeep.value].sort((a, b) => a - b)
 )
 let savedBackupKeep = 7
-const warmLimitHint = computed(() => `当前 ${warmStoreLimitLabel(warmLimit.value)}。每多保活一家约多占 ${WARM_STORE_LIMITS.estimatedMbPerStore}MB；正在跑任务、采集或邀约的店铺不受此上限影响，不会被回收。`)
+const warmLimitHint = computed(() => `当前 ${warmStoreLimitLabel(warmLimit.value)}。每多保活一家约多占 ${WARM_STORE_LIMITS.estimatedMbPerStore}MB；正在跑任务或采集的店铺不受此上限影响，不会被回收。`)
 const tabKeepAliveHint = computed(() => `当前 ${tabKeepAliveLimitLabel(tabKeepAlive.value)}。每多保活一个标签页约多占 ${TAB_KEEP_ALIVE_LIMITS.estimatedMbPerTab}MB；只对当前显示的店铺生效，切走店铺后后台标签会释放，切回时再按网址恢复。`)
 const maintenanceLoading = ref(false)
 const maintenanceLoadError = ref('')
