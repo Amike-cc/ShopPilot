@@ -196,27 +196,6 @@ export const stepInputSchemas: Record<string, z.ZodSchema> = {
      */
     skipIfChecked: z.boolean().optional(),
     /**
-     * 跳过"所在行文本含这些文案"的候选（2026-10-04）。
-     * 用途：**7 天内邀过的达人不再重复邀约** —— 台账里的昵称清单从这里进来，
-     * 点「详情」之前就把那些行剔掉，省掉一次详情页访问；全被剔掉则交给 loop 翻页。
-     */
-    skipTexts: z.array(z.string().min(1).max(120)).max(500).optional(),
-    /**
-     * skipTexts 的匹配方式：
-     *   · contains（默认，兼容既有平台/旧任务）：整行文本包含任一昵称；
-     *   · exact-nickname：只比较"从行里提取出的昵称"与清单是否相等。
-     * 抖店用后者：行文本包含状态徽标/类目，短昵称（如「小美」）用 contains 会误杀「小美美」。
-     */
-    skipTextsMatch: z.enum(['contains', 'exact-nickname']).optional(),
-    /** 命中后回传"这一行的达人昵称"（供引擎写邀约台账） */
-    recordRowText: z.boolean().optional(),
-    /**
-     * 标记"这一步是真正的发送动作"。
-     * 达人邀约用它把"点了发送"与"发送前失败"分开：发送之后本轮若异常中断，
-     * 引擎会把本轮勾选名单如实记为 unknown（可能已发出），而不是一条都不记。
-     */
-    markSendAttempt: z.boolean().optional(),
-    /**
      * "找不到目标就先点这个开关"（2026-10-04 加）。
      *
      * 真机场景：微信广场「带货销售总额」下拉里的档位。下拉面板收起时档位是 display:none、
@@ -236,37 +215,27 @@ export const stepInputSchemas: Record<string, z.ZodSchema> = {
     within: within.optional(),
     /**
      * 找不到目标时用的错误码（默认 TASK_SELECTOR_CHANGED）。
-     * 批量循环里用它可以区分"页面改版找不到了"和"没有下一个候选了"：
-     * 例如微信按列表逐个邀约时，点「详情」找不到 = 没有更多达人了，
-     * 给它 TASK_SELECTION_SHORTFALL，loop 就会**干净停止**而不是报失败。
+     * 批量循环里用它可以区分"页面改版找不到了"和"没有下一个候选了"。
      */
     missingCode: z.string().min(1).max(40).optional(),
     /**
-     * 当前页候选都处理过（ALL_VISITED）时的错误码。
-     * 与 missingCode 分开：找不到元素仍是"页面没渲染好/改版"（应失败或继续等），
-     * 而"这一页都点过"可以交给 loop 的 onCode 滚动/翻页后重试。
-     */
-    allVisitedCode: z.string().min(1).max(40).optional(),
-    /**
      * 目标处于禁用态时用的错误码（默认 TASK_TARGET_DISABLED）。
      * 用途：翻页按钮在最后一页会被平台置灰——那个禁用不是"平台限制操作"，
-     * 而是"没有更多了"，交给它 TASK_SELECTION_SHORTFALL 就能干净收工。
+     * 而是"没有更多了"，交给它一个 stopOn 能识别的码就能干净收工。
      */
     disabledCode: z.string().min(1).max(40).optional(),
     /**
      * 目标不存在时，若页面上出现这段**替代文案**，就立刻按 absentCode 失败（不等超时）。
      *
-     * 用途：平台用"另一种说法"表达"这件事做不了，但页面本身是正常的"——
-     * 实测微信达人详情页：可邀约的显示「邀请带货」，不达合作门槛的显示
-     * 「暂未到达合作门槛」（页面渲染完好，只是这位达人不能邀约）。
+     * 用途：平台用"另一种说法"表达"这件事做不了，但页面本身是正常的"。
      * 不区分的话，这两件事会被同一个错误码混在一起：前者是"页面没渲染出来"（等一下还能好），
-     * 后者是"这位达人天生不能邀约"（等多久都一样）——而"等下一位"与"重试同一位"是完全相反的处理。
+     * 后者是"对象天生不可用"（等多久都一样）——而"换下一个"与"重试同一次"是完全相反的处理。
      */
     absentText: z.string().min(1).max(200).optional(),
     /** absentText 命中时的错误码（默认 TASK_SELECTOR_CHANGED） */
     absentCode: z.string().min(1).max(40).optional(),
     /**
-     * 点完可能在新标签页打开时用（微信达人广场实测：「详情」是 window.open，
+     * 点完可能在新标签页打开时用（实测抖店「详情」是 window.open，
      * 页面本身不跳转）。给了它就等新标签页出现、把本次运行切到新标签页上继续，
      * 并默认关掉旧的运行标签页（否则每个候选都留一个标签页）。
      * 后续紧跟的 waitForPage 仍会独立校验地址——这里只是"跟过去"，不做断言。
@@ -279,10 +248,9 @@ export const stepInputSchemas: Record<string, z.ZodSchema> = {
      * 点击后应当发生的**同标签页跳转**：`{ includes, attempts? }`。
      * 给了它就：点击 → 轮询当前地址是否含 includes；未出现则重新定位再点一次（最多 attempts 次）。
      * **默认 1 = 不重发点击**：重发会真的再点一次，只对"点不生效时再点也不产生第二次提交"的
-     * 导航触发类安全——必须是任务作者显式声明的意图（如微信「邀请带货」写 attempts:4，
-     * 它只跳表单页、真正发送在后面一步）。会提交的步骤别写 attempts，宁可超时让人重跑。
-     * 用途：微信详情页「邀请带货」是 SPA 内部 pushState，按钮早早就在 DOM 里但事件尚未挂上，
-     * 点早了会被丢弃——固定 sleep 不可靠（实测 3s 失败、4s 成功），轮询+重试才是稳的。
+     * 导航触发类安全——必须是任务作者显式声明的意图。会提交的步骤别写 attempts，宁可超时让人重跑。
+     * 用途：SPA 内部 pushState 时按钮早早就在 DOM 里但事件尚未挂上，点早了会被丢弃——
+     * 固定 sleep 不可靠，轮询+重试才是稳的。
      */
     waitUrl: z.object({
       includes: z.string().min(1).max(300),
@@ -290,12 +258,8 @@ export const stepInputSchemas: Record<string, z.ZodSchema> = {
     }).strict().optional(),
     /**
      * nth:'round' —— 取"列表里第 N 条"（N = 当前循环轮次，1 起）。
-     * nth:'unvisited' —— 取**第一条本次运行还没点过的**（按行容器文本去重，点过就记住）。
-     *   微信广场实测：列表每次加载都会重新洗牌（同样地址、首行每次不同），
-     *   所以"第 N 条"并不能保证换人；"还没点过的第一条"才是不会重复邀约同一人的判据。
-     *   当前页全都点过 = 该页取不出（配 missingCode 让 loop 翻页后重试）。
      */
-    nth: z.enum(['round', 'unvisited']).optional(),
+    nth: z.enum(['round']).optional(),
     /**
      * 真实点击时，若落点被**非交互图片**盖住（平台装饰图/优惠券横幅等），临时把该图片
      * 设为 pointer-events:none 再点，4 秒后恢复。只对非交互 IMG 生效（祖先里有
@@ -408,35 +372,10 @@ export const stepInputSchemas: Record<string, z.ZodSchema> = {
      * 页面上达人选人区的「已选2条」还在，被当成本次计数 → progress 恒为 0 →
      * 误报"只勾中 0 位"（其实商品勾上了）。给了它才启用宽松计数写法。
      */
-    counterIncludes: z.string().min(1).max(40).optional(),
-    /**
-     * 行文本包含这些词的**不勾**（2026-10-04 加，快手真机动机）。
-     *
-     * 快手广场点「批量邀约」时，平台会把**近 7 天内已邀过（含被拒）的达人静默剔除**，
-     * 而列表行上没有任何"已邀约"标记（真机逐行量过）。全被剔除时这次点击等于没发生
-     * （选择被清空、抽屉不开），整批就在"等抽屉"上白等到超时。
-     * 台账里记着我们自己近 7 天邀过的昵称 → 勾选时直接跳过这些行，别让平台替我们剔。
-     */
-    skipTexts: z.array(z.string().min(1).max(120)).max(500).optional(),
-    /**
-     * 达人邀约批量流专用：为 true 时把本次实际勾选的完整昵称回传给轮末记账。
-     * 快手商品弹窗同样用 clickAll（选商品），它**不带**这个标记——不能把商品名写成达人。
-     */
-    recordNames: z.boolean().optional()
+    counterIncludes: z.string().min(1).max(40).optional()
   }).strict().refine((v) => !!v.selector !== !!v.text, { message: 'selector 与 text 必须二选一' }),
   setInput: z.object({ selector, text: z.string().max(2000) }).strict(),
-  // AI 生成：从 sourceSelector 读商品信息 → 主进程调大模型 → 写入 selector（参数仍只有选择器与文本/数值）
-  // sourceSelector 允许留空 = 运行时改用「写入目标最近的固定定位浮层」（邀约抽屉）当来源，找不到就如实失败；
-  // deep 时写入走 typeText 同款受信任输入（微信表单不吃合成 input 事件）
-  aiGenerate: z.object({
-    selector,
-    sourceSelector: z.string().max(500),
-    maxLen: z.number().int().min(20).max(300),
-    instruction: z.string().max(300).optional(),
-    deep: z.boolean().optional()
-  }).strict(),
   // ---------- 微信小店（assist-form）----------
-  mirrorTabUrl: z.object({ urlIncludes: z.string().min(1).max(300) }).strict(),
   typeText: z.object({ selector, text: z.string().max(2000), deep: z.boolean().optional() }).strict(),
   waitForText: z.object({
     text: z.string().min(1).max(200),
@@ -583,68 +522,38 @@ export const stepInputSchemas: Record<string, z.ZodSchema> = {
     message: 'useTab 的 tabId、path 与 urlIncludes 必须且只能指定一个'
   }),
   /**
-   * 批次循环：把"一轮完整动作"（如 筛选→勾 40 位→批量邀约→确认发送）重复执行。
+   * 批次循环：把"一轮完整动作"重复执行。
    *   - stopOn：命中这些错误码即**干净停止**（本轮记入 summary、不再继续、整个 run 仍成功）。
-   *     用途："邀约额度用完"（确认发送变禁用 → TASK_QUOTA_EXCEEDED）与"可选达人不足"
-   *     （TASK_SELECTION_SHORTFALL）都算正常收尾，不是失败；
+   *     用途："额度用完""没有更多可选对象"这类正常收尾；
    *   - onCode：命中这些错误码时**先跑恢复步骤、再把本轮同一个子步骤重跑**（最多 recoverLimit 次）。
-   *     用途：微信广场"本页达人都已邀约过"（TASK_PAGE_EXHAUSTED）→ 点「下一页」→ 重试取人；
+   *     用途："本页对象都已处理过" → 点「下一页」→ 重试；
    *     与 stopOn 的区别：stopOn 是收工，onCode 是"换个条件继续干"；
    *   - 其它错误照常向上抛 → run 如实失败（不吞错、不假装成功）；
-   *   - 嵌套步骤逐个走白名单校验（task-store 递归校验），且整步不可恢复（会重复发送）。
+   *   - 嵌套步骤逐个走白名单校验（task-store 递归校验），且整步不可恢复（会重复提交）。
    */
   loop: z.object({
     label: z.string().max(60).optional(),
-    /** 平台名（微信小店/抖店…）：仅用于写"邀约台账"时留档，不参与任何点击逻辑 */
-    platform: z.string().max(40).optional(),
     maxRounds: z.number().int().min(1).max(50),
-    /**
-     * 本次运行的**总量上限**（达人邀约用）：到量即停，且每轮勾选数按剩余额度收敛。
-     * 缺省 = 只受 maxRounds × 每轮数量约束（旧行为）。
-     */
-    totalCap: z.number().int().min(1).max(500).optional(),
-    /**
-     * 轮末记账的状态（达人邀约）：默认 sent（已发送）。
-     * 抖店逐人沟通点的是「在线沟通」，只能证明"已发起"，写 inviting 更如实。
-     */
-    recordStatus: z.enum(['sent', 'inviting']).optional(),
-    /** 记账状态的原因（如「已发起在线沟通，平台未回读结果」） */
-    recordStatusReason: z.string().max(200).optional(),
     stopOn: z.array(z.string().min(1).max(40)).min(1).max(8),
     onCode: z.array(z.object({
       code: z.string().min(1).max(40),
       // 恢复动作（如「点下一页」）；同样逐条走白名单校验
       steps: z.array(taskStepSchema).min(1).max(10),
-      /**
-       * 本轮内最多恢复几次（防止"翻页点不动"时空转）。
-       *
-       * 上限从 30 提到 60（2026-10-04）：用户要求"7 天内邀过的达人不再重复邀约"，
-       * 而平台的"已邀约"标记**只在详情页**（列表行没有，真机实测），本地台账又只能覆盖我们自己邀过的
-       * ——手工邀过的人只能靠平台兜底：点进详情页发现按钮禁用 → TASK_DAREN_ALREADY_INVITED → advance 跳过。
-       * 连着遇到 20~30 位已邀过的（发过几轮之后很正常）就会把上限耗尽而**误判成平台异常收工**。
-       */
+      /** 本轮内最多恢复几次（防止"翻页点不动"时空转）。 */
       limit: z.number().int().min(1).max(60).optional(),
       /**
        * restart=true：命中后**重开本轮**（而不是重试当前子步骤）。
-       * 用途：这一位达人打不开（平台间歇性渲染失败）→ 记下他、回广场取下一位继续。
-       * limit 在 restart 语义下表示"**连续**跳过多少轮后放弃"（跨轮累计，成功一轮即清零），
-       * 防止平台整体故障时静默跳过所有人。
+       * limit 在 restart 语义下表示"**连续**重开多少轮后放弃"（跨轮累计，成功一轮即清零），
+       * 防止平台整体故障时静默跳过所有失败。
        */
       restart: z.boolean().optional(),
       /**
-       * advance=true：命中后**重开本轮，但保留本轮的"已访问"记录** —— 即"跳过这一位、换下一位"。
-       * 与 restart 的唯一差别就是那条记录（restart 要回滚它才能在重试时**再选中同一位**）：
-       * 用途：页面正常、但平台明说这一位不满足合作条件（微信详情页「暂未到达合作门槛」）。
-       * 重试同一位永远没用，必须换人；用 restart 会因为回滚记录而原地打转。
-       * limit 同为"连续跳过多少位后放弃"（成功邀约一位即清零）。
+       * advance=true：与 restart 同义（重开本轮再试），保留字段只为兼容旧任务数据。
+       * limit 同为"连续重开多少轮后放弃"。
        */
       advance: z.boolean().optional()
     }).strict()).max(4).optional(),
-    // 一轮动作的步骤数上限。原先 40（抖店一轮 ≈ 17–28 步，含多等级/多权益）。
-    // 提到 80 是因为微信小店的辅助流把**广场筛选搬进了轮内**（2026-10-03 真机实测：
-    // 切到详情页再切回来时广场页会被重新加载、页内筛选随之丢失，所以必须每轮重新应用）：
-    // 一份把可选项全选上的极端配置 = 类型 1 + 类目 34 + 销售总额 16+2 + 其他 7 步筛选 +
-    // 一轮邀约动作 ≈ 18 步 ≈ 78 步。上限给到 80 只是"允许合法配置建得出来"，
+    // 一轮动作的步骤数上限。上限只是"允许合法配置建得出来"，
     // 不会让任何一步绕过白名单校验（嵌套步骤仍逐条过 taskStepSchema）。
     steps: z.array(taskStepSchema).min(1).max(80)
   }).strict()
@@ -694,8 +603,6 @@ export function normalizeStepRetryLimit(type: string, retryLimit?: number | null
 export const DEFAULT_STEP_TIMEOUT: Record<string, number> = {
   waitForUserConfirmation: 3600000,
   clickAll: 120000,
-  aiGenerate: 90000,
-  mirrorTabUrl: 45000,
   typeText: 30000,
   waitForText: 30000,
   ensureRows: 120000,
@@ -725,10 +632,5 @@ export const taskCreateSchema = z.object({
   steps: z.array(taskStepSchema).min(1).max(100),
   // 复用 agent 那份 schedule schema：定义两处必然漂移——2026-09-29 实测，主进程这份没有 backgroundOpen，
   // parse 时把调用方传的 backgroundOpen 静默strip 掉，于是定时任务后台开页面的开关永远为假。
-  schedule: agentScheduleSchema.nullish(),
-  // 达人邀约 v2：类型/来源/批次显式化。旧调用方不传时由 createTask 按名称前缀兜底，
-  // 但新代码（批次服务/面板）必须传，避免再次把名称当类型。
-  kind: z.enum(['custom', 'creator_invite']).optional(),
-  source: z.enum(['manual', 'panel', 'agent', 'campaign']).optional(),
-  campaignId: z.string().max(80).nullish()
+  schedule: agentScheduleSchema.nullish()
 })

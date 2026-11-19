@@ -37,36 +37,19 @@ const PREFIX_CODES: readonly string[] = [
   'TASK_TARGET_OUT_OF_VIEWPORT',
   // 文案缺席断言命中（平台用文案告诉我们它拒绝了）：这是**业务结果**，不是内部错误
   'TASK_TEXT_PRESENT',
-  // 额度预检不过（微信今日剩余不足 / 抖店确认发送禁用等）
+  // 额度预检不过（页面提示今日剩余不足 / 确认按钮因额度置灰等）
   'TASK_QUOTA_EXCEEDED',
   // **额度读不到**（页面没渲染完/改版导致额度文案里始终没有数字）：这是"读失败"，不是
-  // "额度用尽"。必须与 TASK_QUOTA_EXCEEDED 分开——后者在邀约循环的 stopOn 里＝按预期
-  // 成功收尾，混用会让"读不到额度"变成"任务报成功、0 位邀约发出"（2026-09-28 审查）。
+  // "额度用尽"。必须与 TASK_QUOTA_EXCEEDED 分开——后者可能在 stopOn 里＝按预期
+  // 成功收尾，混用会让"读不到额度"变成"任务报成功、什么都没执行"（2026-09-28 审查）。
   'TASK_QUOTA_UNREADABLE',
-  // 广场可选达人不足（要 40 位但池子里只有更少）——发送前中止，别发错数量
-  'TASK_SELECTION_SHORTFALL',
-  // 当前分页里的候选都已处理过，由 loop 的 onCode 恢复步骤消化
-  'TASK_PAGE_EXHAUSTED',
-  // 抖店逐人沟通：当前屏候选都处理过 → onCode 滚动一屏后重试；连续多屏仍如此则干净收尾
-  'TASK_DOU_DIAN_PAGE_VISITED',
-  // 这一位达人的详情页打不开（微应用间歇性不渲染），交给 onCode 退避重试
-  'TASK_DAREN_PAGE_UNOPENABLE',
-  // 页面正常，但平台明说不满足合作条件：重试同一位永远没用，必须跳过换人
-  'TASK_DAREN_NOT_INVITABLE',
-  // 「邀请带货」禁用且平台说明是"已经邀约过"：同样要跳过换人
-  'TASK_DAREN_ALREADY_INVITED',
   // 店铺视图当时未挂载（弹层遮挡导致摘除）：需要真实落点的步骤无法进行
   'TASK_VIEW_DETACHED',
-  // 邀约商品没真正选上：必须在发送前如实失败，绝不能落进 stopOn 被当成"按预期收工"
-  'TASK_PRODUCT_NOT_SELECTED',
-  // 提交后页面上出现了平台给的**失败文案**（实测快手「部分邀约发送失败」）
-  'TASK_SEND_PARTIAL',
   // 页面被重定向到登录页（登录态失效）：用户能自己解决，与"页面慢/改版"区分开
   'TASK_LOGIN_REQUIRED',
   // 页签点了但没选中（平台同名页签数据不同）
   'TASK_TAB_NOT_ACTIVE',
-  // 微信小店（assist-form）流程专属：邀约页未打开 / 受信任写入未生效
-  'TASK_INVITE_PAGE_NOT_OPEN',
+  // 受信任输入写入未生效
   'TASK_INPUT_NOT_APPLIED',
   // 店铺浏览器/任务标签页被关闭（此前落进 INTERNAL_ERROR，看不出真实原因）
   'BROWSER_CLOSED',

@@ -2,11 +2,11 @@
  * 步骤副作用边界 —— **单一事实来源**。
  *
  * 为什么单独一份：这条边界原先在三个地方各写了一遍，而且三份内容不一致：
- *   · `agent-domain-rules.deriveJobRisk` 只按**文案正则**判风险（`\b(click|write|fill|select|invite|update|create)\b`）；
+ *   · `agent-domain-rules.deriveJobRisk` 只按**文案正则**判风险（`\b(click|write|fill|select|update|create)\b`）；
  *   · `tasks/task-step-schemas.NON_RESUMABLE_TYPES` 列了 13 个步骤类型；
  *   · `services/agent-planner.SIDE_EFFECT_TYPES` 只有 2 个（click/clickByText）。
  *
- * 后果（2026-09-26 审计确认）：`"type":"clickByText"`、`setInput`、`typeText`、`aiGenerate`、
+ * 后果（2026-09-26 审计确认）：`"type":"clickByText"`、`setInput`、`typeText`、
  * `ensureRows*`、`useTab`、`loop`、`clickAll`、`clickIfPresent` 都不匹配那条正则
  * （`\bclick\b` 要求 click 后面是词边界），于是这类浏览器 Job 被判成 `read`：
  *   1) 可以派给 `storeScope.readOnly` 的执行者（越权）；
@@ -19,11 +19,10 @@
 /**
  * 需要**用户盯着页面看**的步骤类型：这类步骤存在时，运行标签页必须对用户可见。
  *
- *   · `waitForUserConfirmation`：用户要在页面上核对完再点确认；
- *   · `mirrorTabUrl`：门禁阶段就是把页面镜像给用户核对。
+ *   · `waitForUserConfirmation`：用户要在页面上核对完再点确认。
  */
 export const USER_FACING_STEP_TYPES: ReadonlySet<string> = new Set<string>([
-  'waitForUserConfirmation', 'mirrorTabUrl'
+  'waitForUserConfirmation'
 ])
 
 /**
@@ -47,8 +46,6 @@ export const AGENT_SIDE_EFFECT_STEP_TYPES: ReadonlySet<string> = new Set<string>
   'click', 'clickByText', 'clickAll', 'clickIfPresent',
   // 写入类
   'setInput', 'typeText', 'ensureRows', 'ensureRowsById', 'fillDraft',
-  // 由模型生成内容并写入（邀约话术）
-  'aiGenerate',
   // 循环体里通常含点击/写入（一循环就是一轮真实发送）
   'loop'
 ])
@@ -73,9 +70,7 @@ export const AGENT_NON_RESUMABLE_STEP_TYPES: ReadonlySet<string> = new Set<strin
  * 与"有没有副作用"不是一回事，别混用：
  *   · `setInput` / `typeText` / `fillDraft` 改页面状态，但重跑只是把**同一个值再写一遍**（覆盖）；
  *   · `ensureRows*` 是"确保选中"，重跑收敛到同一状态；
- *   · `aiGenerate` 重跑=重新生成并覆盖同一个输入框（`invite-steps` 给的 `retryLimit: 2` 依赖这条，
- *     真机动机见那里的注释：第 25 轮模型超时不该把已真实发出的 24 位一起打掉）；
- *   · 而 `click*` 再点一次就是**真的多发一次**（重复提交/重复邀约），`loop` 重跑=整整多跑一轮。
+ *   · 而 `click*` 再点一次就是**真的多发一次**（重复提交），`loop` 重跑=整整多跑一轮。
  *
  * 与 [[AGENT_NON_RESUMABLE_STEP_TYPES]] 的区别（2026-09-28 审查确认，这是两件事）：
  *   · NON_RESUMABLE 管"能不能**从失败恢复重放**"——恢复是新 run 从第 0 步重放，连同前面的点击
@@ -95,13 +90,11 @@ export const STEP_IDEMPOTENT_TYPES: ReadonlySet<string> = new Set<string>([
   'readApi',
   // 读重复卡片列表：纯读，重跑最多是再读一遍
   'readCards',
-  // 列表滚动到下一屏（抖店逐人沟通流）：纯滚动无副作用，重跑最多多滚一屏
+  // 列表滚动到下一屏：纯滚动无副作用，重跑最多多滚一屏
   'scrollNext',
-  'mirrorTabUrl', 'requireQuota', 'requireEnabled', 'requireTextAbsent',
+  'requireQuota', 'requireEnabled', 'requireTextAbsent',
   // 覆盖式写入：重跑只是把同一个值再写一遍
-  'setInput', 'typeText', 'fillDraft', 'ensureRows', 'ensureRowsById',
-  // 生成并覆盖同一输入框
-  'aiGenerate'
+  'setInput', 'typeText', 'fillDraft', 'ensureRows', 'ensureRowsById'
 ])
 
 export function isIdempotentStepType(type: unknown): boolean {

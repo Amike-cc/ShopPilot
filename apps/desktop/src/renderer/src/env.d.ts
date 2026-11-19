@@ -55,7 +55,6 @@ declare global {
         registerWebview: (storeId: string, tabId: string, webContentsId: number) => Promise<IPCResult>
         /** 上报浏览器内容区域边界，供已注册 webview 同步布局 */
         setViewport: (bounds: { x: number; y: number; width: number; height: number }) => Promise<IPCResult>
-        inviteClickAt: (input: { storeId: string; x: number; y: number }) => Promise<IPCResult>
         partitionUsage: () => Promise<IPCResult>
         partitionClean: (storeId: string) => Promise<IPCResult>
         tab: {
@@ -70,9 +69,6 @@ declare global {
           control: (storeId: string, tabId: string, action: 'back' | 'forward' | 'reload' | 'stop' | 'hard-reload') => Promise<IPCResult>
         }
         navigate: (storeId: string, tabId: string, url: string) => Promise<IPCResult>
-        prepareInviteSquare: (storeId: string, input: any) => Promise<IPCResult>
-        /** 邀约台账：近 N 天已邀过的达人昵称（"7 天内不重复邀约"的判据来源） */
-        recentInviteHistory: (input: { storeId: string; days?: number; limit?: number }) => Promise<IPCResult>
         clearData: (storeId: string, types: string[], origin?: string) => Promise<IPCResult>
         capture: (storeId: string, tabId: string, format: string) => Promise<IPCResult>
         /** 编排器「拾取元素」：picker-mode 下在店铺页面上点一下，取回锚点（对话框贴右保留） */
@@ -203,32 +199,6 @@ declare global {
         list: () => Promise<IPCResult>
         restore: (backupId: string) => Promise<IPCResult>
         prune: () => Promise<IPCResult>
-      }
-      /** 达人邀约 v2：批次 / 逐人记录 / 汇总（启动仍由主进程创建 TaskRun） */
-      invite: {
-        startCampaign: (input: any) => Promise<IPCResult>
-        campaigns: (input?: { storeId?: string; limit?: number }) => Promise<IPCResult>
-        campaignDetail: (campaignId: string) => Promise<IPCResult>
-        cancelScheduled: (campaignId: string) => Promise<IPCResult>
-        records: (input?: { storeId?: string; campaignId?: string; status?: string; limit?: number; offset?: number }) => Promise<IPCResult>
-        updateRecordStatus: (input: { id: string; storeId: string; status: string; reason?: string }) => Promise<IPCResult>
-        summary: (input?: { storeId?: string }) => Promise<IPCResult>
-        quota: (input: { storeId: string }) => Promise<IPCResult>
-        creators: {
-          list: (input?: { storeId?: string; platform?: string; query?: string; blacklisted?: boolean; limit?: number }) => Promise<IPCResult>
-          update: (input: { storeId: string; platform: string; creatorKey: string; tags?: string[]; note?: string | null; blacklisted?: boolean; blacklistReason?: string | null }) => Promise<IPCResult>
-          blacklisted: (input: { storeId: string; platform: string }) => Promise<IPCResult>
-        }
-        scripts: {
-          list: (input: { storeId: string; platform?: string }) => Promise<IPCResult>
-          save: (input: { id?: string; storeId: string; platform: string; name: string; mode?: 'manual' | 'ai'; template: string; maxLen?: number | null }) => Promise<IPCResult>
-          remove: (input: { id: string; storeId: string }) => Promise<IPCResult>
-        }
-        productSets: {
-          list: (input: { storeId: string; platform?: string }) => Promise<IPCResult>
-          save: (input: { id?: string; storeId: string; platform: string; name: string; productIds: string[] }) => Promise<IPCResult>
-          remove: (input: { id: string; storeId: string }) => Promise<IPCResult>
-        }
       }
       task: {
         create: (input: any) => Promise<IPCResult>

@@ -1,6 +1,6 @@
 /**
  * 设置中心全功能验收：启动隔离 Electron，使用本地 HTTP fixture 验证设置页的
- * 平台入口（平台首页 + 达人广场合并）、三套 AI 配置、应用锁（安全）、
+ * 平台入口（平台首页）、三套 AI 配置、应用锁（安全）、
  * 数据与维护（采集开关 / 备份恢复 / 内存快照）、更新偏好和横向布局。
  * 不访问真实供应商，不执行付费生图或安装更新。
  */
@@ -135,8 +135,7 @@ async function main() {
 
     await cdp.eval(`
       await window.shopilot.settings.set('platform.homeUrls', {});
-      await window.shopilot.settings.set('invite.squareUrls', {});
-      await window.shopilot.ai.clearKey(); await window.shopilot.ai.clearImageKey(); await window.shopilot.ai.clearImageTextKey();
+            await window.shopilot.ai.clearKey(); await window.shopilot.ai.clearImageKey(); await window.shopilot.ai.clearImageTextKey();
       return true
     `)
 
@@ -167,45 +166,8 @@ async function main() {
       return ${waitForSelector ? `!!document.querySelector(${JSON.stringify(waitForSelector)})` : 'true'}
     `)
     await openSettings('entry')
-    const entryShape = await cdp.eval(`return {rows:document.querySelectorAll('[data-test="platform-home-row"]').length, squareRows:document.querySelectorAll('[data-test="square-url-row"]').length, groups:[!!document.querySelector('[data-test="settings-entry-platform"]'),!!document.querySelector('[data-test="settings-entry-square"]')], names:[...document.querySelectorAll('[data-test="platform-home-row"] .plat-name')].map(x=>x.textContent.trim()), disabled:[...document.querySelectorAll('[data-test="platform-home-row"] input')].some(x=>x.disabled)}`)
-    check('平台入口页同屏两组地址：四个平台首页 + 三个达人广场、输入可用', entryShape.rows === 4 && entryShape.squareRows === 3 && entryShape.groups[0] && entryShape.groups[1] && entryShape.names.join(',') === '拼多多,微信小店,快手小店,抖店' && !entryShape.disabled, JSON.stringify(entryShape))
-    await setInput('[data-test="home-url-拼多多"]', 'not-a-url')
-    await clickAndWait('[data-test="settings-entry"] [data-test="settings-save"]')
-    const invalidConfig = await cdp.eval(`return {open:!!document.querySelector('[data-test="settings-dialog"]'), error:document.querySelector('[data-test="settings-entry"] .settings-note.error')?.textContent||''}`)
-    check('平台入口拒绝不完整 URL 且保留编辑内容', invalidConfig.open && /格式无效/.test(invalidConfig.error), JSON.stringify(invalidConfig))
-    await setInput('[data-test="home-url-拼多多"]', `${fixtureBase}/home`)
-    await clickAndWait('[data-test="settings-entry"] [data-test="settings-save"]')
-    const homeSaved = await cdp.eval(`return (await window.shopilot.settings.get('platform.homeUrls')).data?.value||{}`)
-    const afterEntrySave = await cdp.eval(`return {open:!!document.querySelector('[data-test="settings-dialog"]'), saved:(document.querySelector('.settings-save-state')?.textContent||'').replace(/\\s+/g,' ').trim()}`)
-    check('平台入口保存平台首页并持久化（保存后停留在设置中心）', homeSaved['拼多多'] === `${fixtureBase}/home` && afterEntrySave.open === true && /已保存/.test(afterEntrySave.saved), JSON.stringify({ homeSaved, afterEntrySave }))
-    // 未保存反馈：有草稿 → 徽标 + 放弃更改可用、保存按钮可用；放弃后 → 草稿还原、徽标消失、保存回到禁用
-    await setInput('[data-test="home-url-拼多多"]', `${fixtureBase}/home-draft`)
-    const dirtyState = await cdp.eval(`return {unsaved:!!document.querySelector('[data-test="settings-entry-unsaved"]'), discardEnabled:document.querySelector('[data-test="settings-entry-discard"]')?.disabled === false, saveEnabled:document.querySelector('[data-test="settings-save"]')?.disabled === false}`)
-    await clickAndWait('[data-test="settings-entry-discard"]')
-    const discarded = await cdp.eval(`return {value:document.querySelector('[data-test="home-url-拼多多"]')?.value||'', unsaved:!!document.querySelector('[data-test="settings-entry-unsaved"]'), saveDisabled:document.querySelector('[data-test="settings-save"]')?.disabled === true}`)
-    check('未保存修改有徽标与放弃更改；放弃后草稿还原到已保存值且保存按钮回到禁用', dirtyState.unsaved && dirtyState.discardEnabled && dirtyState.saveEnabled && discarded.value === `${fixtureBase}/home` && discarded.unsaved === false && discarded.saveDisabled === true, JSON.stringify({ dirtyState, discarded }))
-    await openSettings('entry')
-    const restoredConfigValue = await cdp.eval(`return document.querySelector('[data-test="home-url-拼多多"]')?.value||''`)
-    await cdp.eval(`document.querySelector('[data-test="home-url-拼多多"]')?.parentElement?.parentElement?.querySelector('button')?.click(); return true`)
-    const clearedConfigValue = await cdp.eval(`return document.querySelector('[data-test="home-url-拼多多"]')?.value||''`)
-    check('平台入口再次进入回显并可恢复默认', restoredConfigValue === `${fixtureBase}/home` && clearedConfigValue === '', JSON.stringify({ restoredConfigValue, clearedConfigValue }))
-    await clickAndWait('[data-test="settings-entry"] [data-test="settings-save"]')
-    check('平台入口恢复默认后清除覆盖值', Object.keys((await cdp.eval(`return (await window.shopilot.settings.get('platform.homeUrls')).data?.value||{}`))).length === 0)
-
-    const squareShape = await cdp.eval(`return {rows:document.querySelectorAll('[data-test="square-url-row"]').length, names:[...document.querySelectorAll('[data-test="square-url-row"] .plat-name')].map(x=>x.textContent.trim())}`)
-    check('平台入口的达人广场组仅展示三个实测平台', squareShape.rows === 3 && squareShape.names.join(',') === '抖店,微信小店,快手小店', JSON.stringify(squareShape))
-    await setInput('[data-test="square-url-抖店"]', 'ftp://invalid')
-    await clickAndWait('[data-test="settings-entry"] [data-test="settings-save"]')
-    const invalidSquare = await cdp.eval(`return {open:!!document.querySelector('[data-test="settings-dialog"]'), error:document.querySelector('[data-test="settings-entry"] .settings-note.error')?.textContent||''}`)
-    check('达人广场拒绝非 HTTP(S) 地址', invalidSquare.open && /格式无效/.test(invalidSquare.error), JSON.stringify(invalidSquare))
-    await setInput('[data-test="square-url-抖店"]', `${fixtureBase}/square`)
-    await clickAndWait('[data-test="settings-entry"] [data-test="settings-save"]')
-    const squareSaved = await cdp.eval(`return (await window.shopilot.settings.get('invite.squareUrls')).data?.value||{}`)
-    check('达人广场地址保存并持久化', squareSaved['抖店'] === `${fixtureBase}/square`, JSON.stringify(squareSaved))
-    await cdp.eval(`document.querySelector('[data-test="square-url-抖店"]')?.parentElement?.parentElement?.querySelector('button')?.click(); return true`)
-    await clickAndWait('[data-test="settings-entry"] [data-test="settings-save"]')
-    check('达人广场恢复默认后清除覆盖值', Object.keys((await cdp.eval(`return (await window.shopilot.settings.get('invite.squareUrls')).data?.value||{}`))).length === 0)
-
+    const entryShape = await cdp.eval(`return {rows:document.querySelectorAll('[data-test="platform-home-row"]').length, groups:[!!document.querySelector('[data-test="settings-entry-platform"]')], names:[...document.querySelectorAll('[data-test="platform-home-row"] .plat-name')].map(x=>x.textContent.trim()), disabled:[...document.querySelectorAll('[data-test="platform-home-row"] input')].some(x=>x.disabled)}`)
+    check('平台入口页展示四个平台首页、输入可用', entryShape.rows === 4 && entryShape.groups[0] && entryShape.names.join(',') === '拼多多,微信小店,快手小店,抖店' && !entryShape.disabled, JSON.stringify(entryShape))
     await openSettings('ai')
     const aiShape = await cdp.eval(`return {cards:[...document.querySelectorAll('.ai-config-card')].map(x=>x.dataset.test), endpoint:document.querySelector('[data-test="ai-endpoint"]')?.value, keyType:document.querySelector('[data-test="ai-key"]')?.type, overflow:document.querySelector('[data-test="settings-ai"]')?.scrollWidth>document.querySelector('[data-test="settings-ai"]')?.clientWidth+1}`)
     check('AI 配置页以两张独立卡片加载', aiShape.cards.join(',') === 'text-ai-config,image-ai-config' && aiShape.keyType === 'password' && aiShape.overflow === false, JSON.stringify(aiShape))

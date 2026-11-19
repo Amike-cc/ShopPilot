@@ -21,5 +21,4 @@ export {
   listLiveRuns, startEngine, RECONCILE_QUEUED_SQL, RECONCILE_ACTIVE_SQL, fireScheduled
 } from './task-runner-control'
 export { findActiveRunForTask } from './task-runner-lifecycle'
-export { classifyInviteBlockNotice } from './task-step-dom'
 export { ENUM_DEEP_FN, VISIBLE_JS, PICK_SORT_FN, SCOPE_FN, ABSENT_FN } from './task-step-dom'

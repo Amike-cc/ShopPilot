@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import {
   STEP_IDEMPOTENT_TYPES,
   canRetryStepInPlace,
@@ -17,10 +15,10 @@ import { normalizeStepRetryLimit } from '../../apps/desktop/src/main/tasks/task-
  * 校验报错），而主进程 `validateStepInput` 完全没拦，引擎的 run 内重试路径
  * （`task-runner` 的 `attempt < step.retryLimit`）也不查副作用集合——只有"跨 run 恢复"
  * 那条路查了。于是直落 `task:create`/`task:update` 的通道（粘贴 JSON、导入、将来的
- * 第三方调用方）可以给 `clickByText` 设 `retryLimit: 5`，一次超时就是**重复提交/重复邀约**。
+ * 第三方调用方）可以给 `clickByText` 设 `retryLimit: 5`，一次超时就是**重复提交**。
  *
  * 现在两处取值都走 `isIdempotentStepType`，并且 `waitUrl` 的重发点击默认关掉
- * （要重发必须由档案显式声明 attempts，如微信「邀请带货」的 attempts:4）。
+ * （要重发必须由任务作者显式声明 attempts）。
  */
 
 /** 允许原地重试 = 可覆盖写入 + 只读/等待/导航类；其余（点击/循环/门禁/切标签）必须为 0 */
@@ -31,15 +29,15 @@ const RETRY_ALLOWED = [
   'readApi',
   // 读重复卡片列表：纯读页面（一张账单一张卡），重跑最多再读一遍
   'readCards',
-  // 纯滚动（2026-10-21 抖店逐人沟通）：只改滚动位置，不产生业务副作用，重跑安全
+  // 纯滚动：只改滚动位置，不产生业务副作用，重跑安全
   'scrollNext',
-  'mirrorTabUrl', 'requireQuota', 'requireEnabled', 'requireTextAbsent',
-  'setInput', 'typeText', 'fillDraft', 'ensureRows', 'ensureRowsById', 'aiGenerate'
+  'requireQuota', 'requireEnabled', 'requireTextAbsent',
+  'setInput', 'typeText', 'fillDraft', 'ensureRows', 'ensureRowsById'
 ]
 const RETRY_FORBIDDEN = ['click', 'clickByText', 'clickAll', 'clickIfPresent', 'loop', 'waitForUserConfirmation', 'useTab']
 
 describe('步骤重试闸（单一事实来源）', () => {
-  it('幂等集合与引擎步骤类型是一一对应：25 允许 + 7 禁止 = 全部 32 种', () => {
+  it('幂等集合与引擎步骤类型是一一对应：允许 + 禁止 = 全部步骤类型', () => {
     expect([...STEP_IDEMPOTENT_TYPES].sort()).toEqual([...RETRY_ALLOWED].sort())
     expect(RETRY_ALLOWED.length + RETRY_FORBIDDEN.length).toBe(TASK_STEP_TYPES.length)
     // 每个引擎步骤类型都被明确分类，没有"漏登记"的类型（漏登记=只能靠 fail-closed 兜）
@@ -86,7 +84,7 @@ describe('步骤重试闸（单一事实来源）', () => {
     expect(canRetryStepInPlace('clickByText', 3)).toBe(false)
     expect(canRetryStepInPlace('loop', 2)).toBe(false)
     // 幂等步骤照常
-    expect(canRetryStepInPlace('aiGenerate', 2)).toBe(true)
+    expect(canRetryStepInPlace('typeText', 2)).toBe(true)
     expect(canRetryStepInPlace('setInput', 1)).toBe(true)
     expect(canRetryStepInPlace('setInput', 0)).toBe(false)
   })
@@ -104,44 +102,12 @@ describe('步骤重试闸（单一事实来源）', () => {
     // 缺任一条件都不放行：只 skipIfChecked（可能重复点）或只 verifyChecked（点了不校验）
     expect(canRetryStepInPlace('clickByText', 2, { skipIfChecked: true })).toBe(false)
     expect(canRetryStepInPlace('clickByText', 2, { verifyChecked: true })).toBe(false)
-    // 普通点击（含"发送邀约"这种提交动作）依然禁止
-    expect(canRetryStepInPlace('clickByText', 2, { text: '发送邀约', mode: 'real' })).toBe(false)
-    expect(normalizeStepRetryLimit('clickByText', 2, { text: '发送邀约' })).toBe(0)
+    // 普通点击（提交类动作）依然禁止
+    expect(canRetryStepInPlace('clickByText', 2, { text: '确认发送', mode: 'real' })).toBe(false)
+    expect(normalizeStepRetryLimit('clickByText', 2, { text: '确认发送' })).toBe(0)
     // 类型不对/输入不是对象也一律 fail-closed
     expect(canRetryStepInPlace('click', 2, checkboxFilter)).toBe(false)
     expect(canRetryStepInPlace('clickByText', 2, null)).toBe(false)
     expect(normalizeStepRetryLimit('clickByText', 3, 'nonsense')).toBe(0)
-  })
-})
-
-describe('邀约档案的重试声明（真机动机不能被我改坏）', () => {
-  const source = readFileSync(resolve('packages/shared/src/invite-steps.ts'), 'utf8')
-
-  it('档案里每个 retryLimit 都只出现在幂等步骤或"构造上幂等的复选框筛选"上', () => {
-    // 按 push 的对象块切分，逐块取第一个 type
-    const chunks = source.split(/(?:round|out)\.push\(\{/).slice(1)
-    const declared: Array<{ type: string; limit: number; checkboxFilter: boolean }> = []
-    for (const chunk of chunks) {
-      const m = /type:\s*'([a-zA-Z0-9]+)'/.exec(chunk)
-      const r = /retryLimit:\s*(\d+)/.exec(chunk)
-      if (!m || !r) continue
-      declared.push({
-        type: m[1],
-        limit: Number(r[1]),
-        checkboxFilter: /skipIfChecked:\s*true/.test(chunk) && /verifyChecked:\s*true/.test(chunk)
-      })
-    }
-    expect(declared.length, '档案里应当至少有一条显式重试声明（aiGenerate）').toBeGreaterThan(0)
-    for (const d of declared) {
-      const allowed = isIdempotentStepType(d.type) || d.checkboxFilter
-      expect(allowed, `档案给「${d.type}」设了 retryLimit:${d.limit}，但它既不是幂等步骤、也不是带 skipIfChecked+verifyChecked 的复选框筛选`).toBe(true)
-      // 而且要能通过主进程归一化（不被归零）
-      const input = d.checkboxFilter ? { skipIfChecked: true, verifyChecked: true } : undefined
-      expect(normalizeStepRetryLimit(d.type, d.limit, input)).toBe(d.limit)
-    }
-  })
-
-  it('微信「邀请带货」的 waitUrl.attempts 是显式声明的（默认已改为不重发点击）', () => {
-    expect(source).toMatch(/waitUrl:\s*\{\s*includes:[^}]*attempts:\s*4/)
   })
 })

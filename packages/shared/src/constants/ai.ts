@@ -49,9 +49,6 @@ export const AI_IMAGE_SETTING_KEYS = {
   timeoutMs: 'ai.image.timeoutMs'
 } as const
 
-/** 达人广场地址覆盖表（按平台名），留空表示用平台档案里的内置默认 */
-export const INVITE_SQUARE_URLS_SETTING = 'invite.squareUrls'
-
 /**
  * 服务商预设：**只是便捷预填**（基础地址 + 常见模型名），不代表"只能选这些"——
  * 任何 OpenAI 兼容地址（含中转站/自建网关）都可直接手填。

@@ -2,7 +2,7 @@
  * 模型用量与预算的 Main 侧公共实现（审计 P1）。
  *
  * 为什么单独一份：`agent_usage` 的写入与"当日用量快照"原先只在 `agent-runtime.ts` 里，
- * 于是 **legacy AI 栈**（`ai-client.chatComplete`：设置里的「测试连接」与达人邀约话术生成）
+ * 于是 **legacy AI 栈**（`ai-client.chatComplete`：设置里的「测试连接」与通用文本生成）
  * 完全不计量、不受预算约束——同一份 Key 的消耗有一半进了账，另一半看不见。
  *
  * 本模块只依赖 db 与 shared（不 import agent-runtime / ai-client），因此两边都能安全引用，

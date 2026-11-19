@@ -101,7 +101,6 @@ export const AGENT_SOFTWARE_ACTION_TYPES = [
   'deleteSkill',
   'createPlugin',
   'listPlugins',
-  'runInvite',
   // Job 闭环（详情/反馈/结果审阅/人工确认/安全恢复/取消）
   'getJobDetail',
   'jobFeedback',
@@ -492,8 +491,6 @@ export const agentSoftwareActionSchema = z.discriminatedUnion('type', [
     skillIds: z.array(z.string().min(1).max(80)).min(1).max(8)
   }).strict(),
   z.object({ type: z.literal('listPlugins') }).strict(),
-  /** 达人邀约发送：按店铺已保存的邀约配置构造任务并由主 Agent 默认执行（提交类，按自治策略执行）。 */
-  z.object({ type: z.literal('runInvite'), storeId: z.string().max(80).optional(), count: z.number().int().min(1).max(50).optional() }).strict(),
 
   // ── Job 闭环（详情 / 反馈 / 结果审阅 / 人工确认 / 安全恢复 / 取消）──
   z.object({ type: z.literal('getJobDetail'), jobId: z.string().min(1).max(100) }).strict(),

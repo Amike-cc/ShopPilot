@@ -126,7 +126,7 @@ export const useWorkspaceStore = defineStore('workspace', {
      *  否则 A 店的加载结束会把 B 店的转圈清掉 */
     loadingTabs: [] as string[],
     /** 右栏 */
-    rightPanel: 'invite' as 'bookmarks' | 'downloads' | 'env' | 'invite',
+    rightPanel: 'bookmarks' as 'bookmarks' | 'downloads' | 'env',
     bookmarks: [] as any[],
     bookmarksStoreId: null as string | null,
     downloads: [] as any[],

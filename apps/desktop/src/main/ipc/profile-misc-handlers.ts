@@ -85,16 +85,15 @@ const SETTING_VALUE_MAX_BYTES = 64 * 1024
  * 从通用口子放行就等于绕开那些通道的校验。黑名单只能挡住想得到的那几个前缀，
  * 白名单能保证"没登记过的键进不来"。
  *
- * 这里列的就是渲染层实际用到的全部键族（含按店铺拼出来的 invite.config.store.<id>）：
+ * 这里列的就是渲染层实际用到的全部键族：
  * - ui.*               左/右侧栏收起状态、Agent UI 之外的界面偏好
  * - update.*           更新通道与启动自动检查（§21 双通道）
  * - platform.homeUrls  各平台首页地址覆盖
- * - invite.*           邀约配置（配置树 / 广场地址 / 按店铺配置）
  * - security.idleMinutes 空闲自动锁定分钟数（应用锁的其它键仍被挡在门外）
  * - collection.*       采集口径（如 collection.autoEnabled 自动采集总开关，默认关）
  * - browser.*          浏览器内存策略（如 browser.warmStoreLimit 后台保活店铺数 1–4）
  */
-const SETTING_ALLOW_PREFIXES = ['ui.', 'update.', 'platform.homeUrls', 'invite.', 'security.idleMinutes', 'collection.', 'browser.', 'backup.auto', 'backup.retentionKeep']
+const SETTING_ALLOW_PREFIXES = ['ui.', 'update.', 'platform.homeUrls', 'security.idleMinutes', 'collection.', 'browser.', 'backup.auto', 'backup.retentionKeep']
 
 /** 前三段属于"非敏感但需要说明"的越权尝试；其余不在白名单里的一律按参数错误返回 */
 const SETTING_SENSITIVE_PREFIXES = ['securi', 'ai_cred', 'ai.', 'proxy_cred', 'agent.']

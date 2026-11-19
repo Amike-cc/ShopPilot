@@ -47,8 +47,6 @@ const api = {
   // 浏览器（契约域 browser:* / browser:tab:*）
   browser: {
     open: (storeId: string, opts?: { display?: boolean }) => invoke(IPC_CHANNELS.BROWSER_OPEN, { storeId, ...(opts || {}) }),
-    // 邀约专用：在店铺当前标签页视口坐标注入受信任鼠标点击（达人广场「在线沟通」需 isTrusted）
-    inviteClickAt: (input: { storeId: string; x: number; y: number }) => invoke(IPC_CHANNELS.BROWSER_INVITE_CLICK_AT, input),
     close: (storeId: string) => invoke(IPC_CHANNELS.BROWSER_CLOSE, { storeId }),
     display: (storeId: string | null) => invoke(IPC_CHANNELS.BROWSER_DISPLAY, { storeId }),
     /** 注册标签页对应的 webview 内容，供主进程维护其挂载关系 */
@@ -77,9 +75,6 @@ const api = {
     },
     
     navigate: (storeId: string, tabId: string, url: string) => invoke(IPC_CHANNELS.BROWSER_NAVIGATE, { storeId, tabId, url }),
-    prepareInviteSquare: (storeId: string, input: Omit<IpcRequest<'browser:prepareInviteSquare'>, 'storeId'>) => invoke(IPC_CHANNELS.BROWSER_PREPARE_INVITE_SQUARE, { storeId, ...input }),
-    /** 邀约台账：近 N 天已邀过的达人昵称（"7 天内不重复邀约"的判据来源） */
-    recentInviteHistory: (input: { storeId: string; days?: number; limit?: number }) => invoke(IPC_CHANNELS.INVITE_RECENT_HISTORY, input),
     clearData: (storeId: string, types: IpcRequest<'browser:clearData'>['types'], origin?: string) => invoke(IPC_CHANNELS.BROWSER_CLEAR_DATA, { storeId, types, origin }),
     capture: (storeId: string, tabId: string, format: 'png' | 'jpeg') => invoke(IPC_CHANNELS.BROWSER_CAPTURE, { storeId, tabId, format }),
     /** 编排器「拾取元素」：picker-mode 下在店铺页面上点一下，取回锚点填进参数框 */
@@ -279,36 +274,6 @@ const api = {
   },
 
   // 任务引擎 - §6.4（只能触发白名单动作，任意代码路径不存在）
-  /**
-   * 达人邀约 v2：批次 / 逐人记录 / 汇总。
-   * 启动仍由主进程创建 TaskRun；这里不暴露任何任意步骤执行入口。
-   */
-  invite: {
-    startCampaign: (input: IpcRequest<'invite:campaign:start'>) => invoke(IPC_CHANNELS.INVITE_CAMPAIGN_START, JSON.parse(JSON.stringify(input))),
-    campaigns: (input: { storeId?: string; limit?: number } = {}) => invoke(IPC_CHANNELS.INVITE_CAMPAIGN_LIST, input),
-    campaignDetail: (campaignId: string) => invoke(IPC_CHANNELS.INVITE_CAMPAIGN_DETAIL, { campaignId }),
-    cancelScheduled: (campaignId: string) => invoke(IPC_CHANNELS.INVITE_CAMPAIGN_CANCEL, { campaignId }),
-    records: (input: { storeId?: string; campaignId?: string; status?: string; limit?: number; offset?: number } = {}) => invoke(IPC_CHANNELS.INVITE_RECORDS_LIST, input),
-    updateRecordStatus: (input: { id: string; storeId: string; status: string; reason?: string }) => invoke(IPC_CHANNELS.INVITE_RECORDS_UPDATE_STATUS, input),
-    summary: (input: { storeId?: string } = {}) => invoke(IPC_CHANNELS.INVITE_RECORDS_SUMMARY, input),
-    quota: (input: { storeId: string }) => invoke(IPC_CHANNELS.INVITE_QUOTA_GET, input),
-    creators: {
-      list: (input: { storeId?: string; platform?: string; query?: string; blacklisted?: boolean; limit?: number } = {}) => invoke(IPC_CHANNELS.INVITE_CREATORS_LIST, input),
-      update: (input: IpcRequest<'invite:creators:update'>) => invoke(IPC_CHANNELS.INVITE_CREATORS_UPDATE, JSON.parse(JSON.stringify(input))),
-      blacklisted: (input: { storeId: string; platform: string }) => invoke(IPC_CHANNELS.INVITE_CREATORS_BLACKLIST, input)
-    },
-    scripts: {
-      list: (input: { storeId: string; platform?: string }) => invoke(IPC_CHANNELS.INVITE_SCRIPTS_LIST, input),
-      save: (input: IpcRequest<'invite:scripts:save'>) => invoke(IPC_CHANNELS.INVITE_SCRIPTS_SAVE, JSON.parse(JSON.stringify(input))),
-      remove: (input: { id: string; storeId: string }) => invoke(IPC_CHANNELS.INVITE_SCRIPTS_DELETE, input)
-    },
-    productSets: {
-      list: (input: { storeId: string; platform?: string }) => invoke(IPC_CHANNELS.INVITE_PRODUCT_SETS_LIST, input),
-      save: (input: IpcRequest<'invite:productSets:save'>) => invoke(IPC_CHANNELS.INVITE_PRODUCT_SETS_SAVE, JSON.parse(JSON.stringify(input))),
-      remove: (input: { id: string; storeId: string }) => invoke(IPC_CHANNELS.INVITE_PRODUCT_SETS_DELETE, input)
-    }
-  },
-
   // 任务引擎（契约域 task:*）
   task: {
     create: (input: IpcRequest<'task:create'>) => invoke(IPC_CHANNELS.TASK_CREATE, input),

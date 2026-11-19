@@ -233,7 +233,7 @@ export const STEP_CATALOG: StepCatalogEntry[] = [
     idempotent: true,
     fields: [
       { key: 'selector', label: '选择器', kind: 'text', required: true, maxLength: 500, pick: 'selector' },
-      { key: 'metric', label: '指标名', kind: 'text', maxLength: 60, placeholder: '落库用的键名，如 invite.quota' },
+      { key: 'metric', label: '指标名', kind: 'text', maxLength: 60, placeholder: '落库用的键名，如 invoice.total' },
       { key: 'deep', label: '穿透 ShadowRoot', kind: 'boolean' }
     ]
   },
@@ -360,7 +360,7 @@ export const STEP_CATALOG: StepCatalogEntry[] = [
       { key: 'selector', label: '选择器', kind: 'text', maxLength: 500, placeholder: 'tbody input[type=checkbox]', pick: 'selector' },
       { key: 'text', label: '文案', kind: 'text', maxLength: 200, placeholder: '与选择器二选一', pick: 'text' },
       // 上限 100 = 各平台档案里登记的最大单次批量数（快手 maxBatch=100，抖店 40）。
-      // 这里曾是 40（照抖店抄的常量），于是快手邀约填 41–100 位时面板校验通过、主进程
+      // 这里曾是 40（照某个平台抄的常量），于是配置 41–100 项时面板校验通过、主进程
       // schema 却拒绝，功能直接不可用（2026-09-28 审查确认的"平台常量写死漂移"）。
       // 真正的平台上限由档案负责：`invite-task` 已按 profile.maxBatch 夹取。
       { key: 'max', label: '最多勾选', kind: 'number', required: true, min: 1, max: 100, default: 1, placeholder: '平台单次上限不同：抖店 40 / 快手 100' },
@@ -449,7 +449,7 @@ export const STEP_CATALOG: StepCatalogEntry[] = [
     sideEffect: false,
     idempotent: true,
     fields: [
-      { key: 'text', label: '文案', kind: 'text', required: true, maxLength: 200, placeholder: '例如 部分邀约发送失败', pick: 'text' },
+      { key: 'text', label: '文案', kind: 'text', required: true, maxLength: 200, placeholder: '例如 提交失败', pick: 'text' },
       { key: 'deep', label: '穿透 ShadowRoot', kind: 'boolean' },
       { key: 'hint', label: '失败时的提示', kind: 'text', maxLength: 300 },
       { key: 'waitMs', label: '命中前最长轮询毫秒', kind: 'number', min: 0, max: 60000 }
@@ -465,7 +465,7 @@ export const STEP_CATALOG: StepCatalogEntry[] = [
     sideEffect: false,
     idempotent: false,
     fields: [
-      { key: 'message', label: '确认提示语', kind: 'text', required: true, maxLength: 500, placeholder: '确认向 40 位达人发送邀约？' }
+      { key: 'message', label: '确认提示语', kind: 'text', required: true, maxLength: 500, placeholder: '确认提交本次操作？' }
     ]
   }
 ]

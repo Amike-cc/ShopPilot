@@ -112,8 +112,8 @@ function assertEndpointUsable(endpoint: string): void {
  * legacy 文本补全（chatComplete）的输出 token 上限。
  *
  * 为什么不是 1200（原值）：推理型模型会把预算先花在 `reasoning_content`（思考）上，
- * 1200 用尽时 `finish_reason=length`、`content` 为空——真机实测（2026-10-03）用户的
- * 「微信小店达人邀约」任务就因此恒定失败在「AI 生成话术」这一步。
+ * 1200 用尽时 `finish_reason=length`、`content` 为空——真机实测（2026-10-03）长文本
+ * 生成任务就因此恒定失败在「输出为空」这一步。
  * 放宽到 8192 只影响"调用方主动申请更大预算"的场景，默认值仍是 400。
  */
 const LEGACY_CHAT_MAX_OUTPUT_TOKENS = 8192
@@ -145,8 +145,8 @@ export async function chatComplete(opts: { system: string; user: string; maxToke
    * 实测该网关（api.deepseek.com）上的 `deepseek-flash` / `deepseek-v4-pro` 都是推理型，
    * 会先把思考写进 `reasoning_content`、正文才轮到 `content`；预算用尽时返回
    * `finish_reason=length` + 空 `content`（实测 800 → 思考 1249 字；1200 → 思考 1860 字，均无正文），
-   * 于是「AI 生成话术」恒定失败（用户 2026-10-03 09:57 的邀约任务就折在这一步）。
-   * 这里只放宽**上限**：默认仍是 400，调用方按需申请（邀约话术那条链路申请更宽并带一次加倍重试）。
+   * 于是长文本生成恒定失败（用户 2026-10-03 09:57 的任务就折在这一步）。
+   * 这里只放宽**上限**：默认仍是 400，调用方按需申请。
    */
   const maxTokens = clampMaxOutputTokens(opts.maxTokens ?? 400, 64, LEGACY_CHAT_MAX_OUTPUT_TOKENS)
   const target = resolveMeteringTarget()
@@ -191,8 +191,8 @@ export async function chatComplete(opts: { system: string; user: string; maxToke
        * 空内容时把"为什么空"带出来（2026-10-03 真机实测驱动）。
        *
        * 原先只报「模型返回了空内容」，看不出是超长截断、内容审核还是**推理型模型把正文写进了
-       * `reasoning_content`**（后者实测遇到：同一个 Key，短提示词的「测试连接」能过，而邀约话术
-       * 这条中等长度的提示词 content 恒为空）。这里只记录 finish_reason 与各字段**长度**，
+       * `reasoning_content`**（后者实测遇到：同一个 Key，短提示词的「测试连接」能过，而中等长度
+       * 的提示词 content 恒为空）。这里只记录 finish_reason 与各字段**长度**，
        * 不落正文（可能含商品/店铺信息）。
        */
       const choice = data?.choices?.[0] || {}
@@ -543,66 +543,4 @@ export async function generateImage(opts: { prompt: string; size?: string; n?: n
   } finally {
     clearTimeout(timer)
   }
-}
-
-/** 清洗模型输出：去引号/标签/多余空白，并夹到 maxLen（平台对邀约话术有字数上限） */
-export function cleanScript(raw: string, maxLen: number): string {
-  let s = String(raw ?? '')
-  s = s.replace(/```[\s\S]*?```/g, (m) => m.replace(/```[a-z]*\n?/gi, ''))   // 去掉代码块围栏
-  s = s.replace(/^\s*(话术|邀约话术|文案|回复)\s*[:：]\s*/i, '')                 // 去掉"话术："之类的前缀
-  s = s.replace(/["'“”‘’]/g, '')                                             // 去掉引号
-  s = s.replace(/\s+/g, ' ').trim()                                          // 换行/连续空白压成单空格
-  if (s.length > maxLen) s = s.slice(0, maxLen)
-  return s
-}
-
-/**
- * 生成达人邀约话术：用「商品信息」做参考。提示词固定在本函数内，
- * 渲染层只能通过 goodsText / instruction / maxLen 三个受限参数影响它。
- */
-export async function generateInviteScript(opts: { goodsText: string; maxLen: number; instruction?: string }): Promise<{ script: string; model: string; sourceChars: number }> {
-  const maxLen = Math.min(Math.max(Math.round(opts.maxLen) || 150, 20), 300)
-  const goods = String(opts.goodsText || '').replace(/\s+/g, ' ').trim().slice(0, 2000)
-  if (!goods) throw new AiError('AI_EMPTY_SOURCE', '没有读到可用于生成话术的商品信息')
-  const system = [
-    '你是电商招商运营，负责给抖音精选联盟的达人写邀约私信。',
-    `请只输出邀约话术正文，不超过 ${maxLen} 个汉字，不要引号、不要换行、不要任何解释或标题。`,
-    '话术要求：一句称呼开头；说明店铺与主营品类；给出具体合作理由（可参考商品卖点/价格带/佣金）；明确能给达人的权益；结尾给一个低门槛的行动指引。',
-    '不要编造商品信息里没有的数字或承诺。'
-  ].join('\n')
-  const user = [
-    opts.instruction ? `补充要求：${String(opts.instruction).slice(0, 300)}` : '',
-    '以下是平台上为该批达人推荐的带货商品信息（可能含标题、价格、佣金等）：',
-    goods
-  ].filter(Boolean).join('\n')
-
-  /**
-   * 输出预算与超时：**给推理型模型留出"思考 + 正文"的余量**。
-   *
-   * 实测（2026-10-03 真机，用户店铺的网关配置）：
-   *   · `maxLen * 4`（200 字 → 800 token）：思考 1249 字，正文空，finish_reason=length；
-   *   · 1200 token（当时的硬上限）：思考 1860 字，正文仍空；
-   *   · 该模型是推理型，预算越大思考越长 —— 所以预算要给足，并且**失败时再翻倍重试一次**，
-   *     而不是一次用尽就判死刑（旧实现在这里恒定失败，邀约任务第 1 轮就停）。
-   * 超时同理：思考阶段本身就慢，30s 的默认超时对这条链路太紧，这里放宽到至少 120s
-   * （步骤侧 aiGenerate 的 timeoutMs 是 120s，与它对齐）。
-   */
-  const baseTokens = Math.min(6000, Math.max(3000, maxLen * 16))
-  const callOpts = { system, user, timeoutMs: Math.max(getAiConfig().timeoutMs, 120_000) }
-  let r: AiChatResult
-  try {
-    r = await chatComplete({ ...callOpts, maxTokens: baseTokens })
-  } catch (e) {
-    if (e instanceof AiError && e.code === 'AI_EMPTY_OUTPUT') {
-      // 预算被思考吃光（finish_reason=length + content 空）：加倍预算再试一次。
-      // 仍然拿不到正文时把原因如实抛给上层（错误信息里带 finish_reason 与思考长度）。
-      logMain('warn', `[ai] 邀约话术首次空输出（预算 ${baseTokens}），加倍预算重试一次`)
-      r = await chatComplete({ ...callOpts, maxTokens: Math.min(LEGACY_CHAT_MAX_OUTPUT_TOKENS, baseTokens * 2) })
-    } else {
-      throw e
-    }
-  }
-  const script = cleanScript(r.text, maxLen)
-  if (!script) throw new AiError('AI_EMPTY_OUTPUT', '模型输出清洗后为空')
-  return { script, model: r.model, sourceChars: goods.length }
 }

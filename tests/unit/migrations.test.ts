@@ -255,15 +255,13 @@ describe('数据库迁移', () => {
     const profileColumns = (db.prepare('PRAGMA table_info(agent_model_profiles)').all() as Array<{ name: string }>).map(c => c.name)
     expect(profileColumns.filter(c => c === 'pricing_json')).toHaveLength(1)
 
-    // v33：达人邀约 v2 的显式任务类型 + 批次/逐人记录表
+    // v40：达人邀约功能彻底移除 —— 功能列与专属表都不该再出现在最终库结构里
     const taskColumns = (db.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>).map(c => c.name)
-    expect(taskColumns).toEqual(expect.arrayContaining(['kind', 'source', 'campaign_id']))
-    const inviteTables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('invite_campaigns','invite_records','creator_profiles','invite_scripts','invite_product_sets','invite_events')").all() as Array<{ name: string }>).map(r => r.name)
-    expect(inviteTables.sort()).toEqual(['creator_profiles', 'invite_campaigns', 'invite_events', 'invite_product_sets', 'invite_records', 'invite_scripts'])
-    // v36：定时邀约需要排期时间与批次层原因（与引擎停止码分开）
-    const campaignColumns = (db.prepare('PRAGMA table_info(invite_campaigns)').all() as Array<{ name: string }>).map(c => c.name)
-    expect(campaignColumns.filter(c => c === 'scheduled_at')).toHaveLength(1)
-    expect(campaignColumns.filter(c => c === 'status_reason')).toHaveLength(1)
+    expect(taskColumns).not.toContain('kind')
+    expect(taskColumns).not.toContain('source')
+    expect(taskColumns).not.toContain('campaign_id')
+    const inviteTables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('invite_campaigns','invite_records','creator_profiles','invite_scripts','invite_product_sets','invite_events','invite_history')").all() as Array<{ name: string }>).map(r => r.name)
+    expect(inviteTables).toEqual([])
     db.close()
   })
 
@@ -293,6 +291,52 @@ describe('数据库迁移', () => {
       { nickname: '力哥', creator_key: 'n:力哥', identity_level: 'nickname', status: 'sent', status_source: 'local' },
       { nickname: '九零后老母亲', creator_key: 'u:finder_9', identity_level: 'username', status: 'sent', status_source: 'local' }
     ]))
+    db.close()
+  })
+
+  realDbIt('v40 删除达人邀约的任务/运行/结果与专属表，普通任务原样保留（真实 SQLite）', () => {
+    const db = openMemoryDb()
+    db.exec(`
+      CREATE TABLE tasks (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, store_scope TEXT, status TEXT NOT NULL,
+        schedule_json TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+        last_fired_at INTEGER, kind TEXT NOT NULL DEFAULT 'custom',
+        source TEXT NOT NULL DEFAULT 'manual', campaign_id TEXT
+      );
+      CREATE TABLE task_steps (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, step_index INTEGER NOT NULL, type TEXT NOT NULL, input_json TEXT NOT NULL, timeout_ms INTEGER NOT NULL, retry_limit INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE task_runs (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, store_id TEXT NOT NULL, status TEXT NOT NULL, current_step INTEGER, started_at INTEGER, finished_at INTEGER, error_code TEXT, error_message TEXT, status_reason TEXT);
+      CREATE TABLE task_step_results (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_index INTEGER NOT NULL, kind TEXT NOT NULL, payload_json TEXT, artifact_path TEXT, artifact_sha256 TEXT, created_at INTEGER NOT NULL);
+      CREATE TABLE invite_history (id TEXT PRIMARY KEY, store_id TEXT NOT NULL, platform TEXT NOT NULL, nickname TEXT NOT NULL, invited_at INTEGER NOT NULL);
+      INSERT INTO tasks (id, name, status, created_at, updated_at, kind) VALUES
+        ('invite_task', '达人邀约 · 抖店', 'active', 1, 1, 'creator_invite'),
+        ('normal_task', '普通采集任务', 'active', 2, 2, 'custom');
+      INSERT INTO task_steps (id, task_id, step_index, type, input_json, timeout_ms) VALUES
+        ('invite_step', 'invite_task', 0, 'navigate', '{}', 1000),
+        ('normal_step', 'normal_task', 0, 'navigate', '{}', 1000);
+      INSERT INTO task_runs (id, task_id, store_id, status) VALUES
+        ('invite_run', 'invite_task', 's1', 'succeeded'),
+        ('normal_run', 'normal_task', 's1', 'succeeded');
+      INSERT INTO task_step_results (id, run_id, step_index, kind, created_at) VALUES
+        ('invite_result', 'invite_run', 0, 'executed', 1),
+        ('normal_result', 'normal_run', 0, 'executed', 1);
+    `)
+    apply(db, 40)
+
+    expect(db.prepare("SELECT id FROM tasks WHERE id='invite_task'").get()).toBeUndefined()
+    expect(db.prepare("SELECT id FROM task_steps WHERE task_id='invite_task'").get()).toBeUndefined()
+    expect(db.prepare("SELECT id FROM task_runs WHERE task_id='invite_task'").get()).toBeUndefined()
+    expect(db.prepare("SELECT id FROM task_step_results WHERE id='invite_result'").get()).toBeUndefined()
+    // 普通任务与它的步骤/运行/结果一条都不能少
+    expect(db.prepare("SELECT id FROM tasks WHERE id='normal_task'").get()).toEqual({ id: 'normal_task' })
+    expect(db.prepare("SELECT id FROM task_steps WHERE task_id='normal_task'").get()).toEqual({ id: 'normal_step' })
+    expect(db.prepare("SELECT id FROM task_runs WHERE task_id='normal_task'").get()).toEqual({ id: 'normal_run' })
+    expect(db.prepare("SELECT id FROM task_step_results WHERE id='normal_result'").get()).toEqual({ id: 'normal_result' })
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'invite_%'").all()
+    expect(tables).toEqual([])
+    const columns = (db.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>).map(c => c.name)
+    expect(columns).not.toContain('kind')
+    expect(columns).not.toContain('source')
+    expect(columns).not.toContain('campaign_id')
     db.close()
   })
 

@@ -1,10 +1,10 @@
 /**
  * 通用后台页：由主进程隐藏窗口承载的业务页面（不占用户标签页）。
  *
- * 为什么需要这一层（2026-10-19 达人邀约「后端运行」落地后抽出的通用能力）：
- *   · 以前后台页面的实现写在 window-browser-core 里，并且直接叫 `inviteWorkerTabs`——
- *     浏览器核心知道了具体业务，新模块要用只能复制；
- *   · 现在按 `purpose` 复用：同一店铺可以同时有多个用途的后台页（邀约、后续的发布/采集），
+ * 为什么需要这一层（后端会话维护等后台能力落地后抽出的通用能力）：
+ *   · 以前后台页面的实现写在 window-browser-core 里，浏览器核心被具体业务污染，
+ *     新模块要用只能复制；
+ *   · 现在按 `purpose` 复用：同一店铺可以同时有多个用途的后台页（会话保活、后续的发布/采集），
  *     各自独立创建、独立释放，浏览器核心只负责标签页与会话。
  *
  * 行为不变量（与改造前逐字一致）：
@@ -34,7 +34,7 @@ import type { Tab } from './window-state'
 import { logMain } from '../services/logger'
 
 export interface BackgroundPageOptions {
-  /** 用途：同一店铺可同时存在不同用途的后台页（如 `creator-invite`）。 */
+  /** 用途：同一店铺可同时存在不同用途的后台页（如 `session-storage`）。 */
   purpose: string
   width?: number
   height?: number

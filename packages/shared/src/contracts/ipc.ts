@@ -24,7 +24,6 @@ import type {
   browserCaptureSchema,
   browserClearDataSchema,
   browserDisplaySchema,
-  browserInviteSquareSchema,
   browserNavigateSchema,
   browserOpenSchema,
   browserOpenWindowSchema,
@@ -143,40 +142,6 @@ export const IPC_CHANNELS = {
   BROWSER_TAB_SET_PINNED: 'browser:tab:setPinned',
   BROWSER_TAB_LIST: 'browser:tab:list',
   BROWSER_NAVIGATE: 'browser:navigate',
-  /**
-   * 在店铺当前标签页的指定视口坐标注入**受信任**鼠标点击（2026-10-21 抖店邀约真机实测新增）。
-   *
-   * 为什么必须有：达人广场的「在线沟通」按钮带 isTrusted 校验（合成 dispatchEvent 被平台忽略），
-   * 而 CDP 直连 guest 的 Input 注入绕不过 webview 的 embedder 输入路由（mousemove 可达、
-   * mouseDown 被丢）——只有主进程 `WebContents.sendInputEvent` 走原生输入管线能真正点中
-   *（微信分支 realClick 点筛选项已验证同款路径有效）。
-   */
-  BROWSER_INVITE_CLICK_AT: 'browser:inviteClickAt',
-  BROWSER_PREPARE_INVITE_SQUARE: 'browser:prepareInviteSquare',
-  /**
-   * 邀约台账：近 N 天已邀过的达人昵称（默认 7 天）。
-   * 面板「开始邀约」时取它 → 交给任务，点「详情」时跳过这些行（7 天内不重复邀约）。
-   */
-  INVITE_RECENT_HISTORY: 'invite:recentHistory',
-  /** 达人邀约 v2：批次与逐人记录（渲染层只读/启动，执行仍在 TaskRunner） */
-  INVITE_CAMPAIGN_START: 'invite:campaign:start',
-  INVITE_CAMPAIGN_LIST: 'invite:campaign:list',
-  INVITE_CAMPAIGN_DETAIL: 'invite:campaign:detail',
-  /** 取消排期（只对 status=scheduled 生效） */
-  INVITE_CAMPAIGN_CANCEL: 'invite:campaign:cancel',
-  INVITE_RECORDS_LIST: 'invite:records:list',
-  INVITE_RECORDS_SUMMARY: 'invite:records:summary',
-  INVITE_RECORDS_UPDATE_STATUS: 'invite:records:updateStatus',
-  INVITE_QUOTA_GET: 'invite:quota:get',
-  INVITE_CREATORS_LIST: 'invite:creators:list',
-  INVITE_CREATORS_UPDATE: 'invite:creators:update',
-  INVITE_CREATORS_BLACKLIST: 'invite:creators:blacklist',
-  INVITE_SCRIPTS_LIST: 'invite:scripts:list',
-  INVITE_SCRIPTS_SAVE: 'invite:scripts:save',
-  INVITE_SCRIPTS_DELETE: 'invite:scripts:delete',
-  INVITE_PRODUCT_SETS_LIST: 'invite:productSets:list',
-  INVITE_PRODUCT_SETS_SAVE: 'invite:productSets:save',
-  INVITE_PRODUCT_SETS_DELETE: 'invite:productSets:delete',
   BROWSER_TAB_CONTROL: 'browser:tab:control',   // 前进/后退/重载（地址栏）
   BROWSER_CLEAR_DATA: 'browser:clearData',
   BROWSER_CAPTURE: 'browser:capture',
@@ -260,7 +225,7 @@ export const IPC_CHANNELS = {
 
   // 概览 - §6.6
   OVERVIEW_STATS: 'overview:stats',
-  // 数据中心：汇总所有店铺的数据（店铺分布 / 指标快照 / 邀约与任务运行）
+  // 数据中心：汇总所有店铺的数据（店铺分布 / 指标快照与任务运行）
   OVERVIEW_DATACENTER: 'overview:datacenter',
   // 数据分析：经营指标聚合（自动采集优先、任务快照兜底，带周期与来源）
   OVERVIEW_ANALYTICS: 'overview:analytics',
@@ -532,7 +497,7 @@ export const EVENT_CHANNELS = {
  *   · 本层不 import electron（shared 是主/渲共用纯规则层）：`createIpcInvoker` 只做类型收窄，
  *     真正的 `ipcRenderer.invoke` 由 preload 注入。
  *
- * 已覆盖 12 个域：store · browser(+tab) · invite · task · snapshot · security ·
+ * 已覆盖 11 个域：store · browser(+tab) · task · snapshot · security ·
  * session · settings · customerService · salesMetrics · extensions · maintenance。
  * 仍是扩展位（preload 继续走原来的 `ipcRenderer.invoke(...)`，行为不变，可按同一规则逐域接入）：
  * ai / proxy / bookmark / download / profile / overview / audit / diagnostics /
@@ -652,9 +617,6 @@ export interface IpcContract {
   'browser:tab:list': { req: z.input<typeof browserStoreIdSchema>; res: { tabs: IpcBrowserTabSummary[] } }
   'browser:tab:control': { req: z.input<typeof browserTabControlSchema>; res: { success: true } }
   'browser:navigate': { req: z.input<typeof browserNavigateSchema>; res: { success: true } }
-  /** 邀约专用受信任点击（坐标为店铺当前标签页的视口坐标） */
-  'browser:inviteClickAt': { req: { storeId: string; x: number; y: number }; res: { success: true; clicked: { x: number; y: number } } }
-  'browser:prepareInviteSquare': { req: z.input<typeof browserInviteSquareSchema>; res: IpcUnresolved }
   'browser:clearData': { req: z.input<typeof browserClearDataSchema>; res: { success: true } }
   'browser:capture': {
     req: z.input<typeof browserCaptureSchema>
@@ -669,37 +631,6 @@ export interface IpcContract {
   }
   'browser:memoryDiagnostics': { req: void; res: IpcUnresolved }
   'browser:readStoreName': { req: z.input<typeof browserReadStoreNameSchema>; res: IpcUnresolved }
-
-  // ------------------------------ 达人邀约 v2 ------------------------------
-  /** 邀约台账：近 N 天已邀过的达人昵称（默认 7 天） */
-  'invite:recentHistory': { req: { storeId: string; days?: number; limit?: number }; res: IpcUnresolved }
-  /** 批次启动：入参形状在主进程侧（InviteCampaignStartInput 不在 shared），只约定是 JSON 对象 */
-  'invite:campaign:start': { req: Record<string, unknown>; res: IpcUnresolved }
-  'invite:campaign:list': { req: { storeId?: string; limit?: number }; res: IpcUnresolved }
-  'invite:campaign:detail': { req: { campaignId: string }; res: IpcUnresolved }
-  'invite:campaign:cancel': { req: { campaignId: string }; res: IpcUnresolved }
-  'invite:records:list': {
-    req: { storeId?: string; campaignId?: string; status?: string; limit?: number; offset?: number }
-    res: IpcUnresolved
-  }
-  'invite:records:summary': { req: { storeId?: string }; res: IpcUnresolved }
-  'invite:records:updateStatus': {
-    req: { id: string; storeId: string; status: string; reason?: string }
-    res: { updated: true }
-  }
-  'invite:quota:get': { req: { storeId: string }; res: IpcUnresolved }
-  'invite:creators:list': {
-    req: { storeId?: string; platform?: string; query?: string; blacklisted?: boolean; limit?: number }
-    res: IpcUnresolved
-  }
-  'invite:creators:update': { req: Record<string, unknown>; res: IpcUnresolved }
-  'invite:creators:blacklist': { req: { storeId: string; platform: string }; res: { nicknames: string[] } }
-  'invite:scripts:list': { req: { storeId?: string; platform?: string }; res: IpcUnresolved }
-  'invite:scripts:save': { req: Record<string, unknown>; res: IpcUnresolved }
-  'invite:scripts:delete': { req: { id: string; storeId: string }; res: IpcUnresolved }
-  'invite:productSets:list': { req: { storeId?: string; platform?: string }; res: IpcUnresolved }
-  'invite:productSets:save': { req: Record<string, unknown>; res: IpcUnresolved }
-  'invite:productSets:delete': { req: { id: string; storeId: string }; res: IpcUnresolved }
 
   // ------------------------------ 任务引擎 §6.4 §6.6 ------------------------------
   'task:create': { req: TaskCreateInput; res: TaskView }

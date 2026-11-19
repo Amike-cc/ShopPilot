@@ -274,7 +274,6 @@
         data-test="dashboard-browser-host"
       >
         <DashboardBrowserSurface
-          ref="browserSurfaceRef"
           :active="browserHostActive"
           @open-settings="openSettingsTab"
         />
@@ -651,38 +650,18 @@ const invoiceTodoRows = ref<Array<{ storeId: string; storeName: string; count: n
 let noticeTimer: number | undefined
 
 
-/** 顶栏通知中心只聚合仍有用户页面的达人邀约状态与客服未读。 */
+/** 顶栏通知中心聚合客服未读（以及后续可扩展的真实状态）。 */
 const notificationOpen = ref(false)
-/** 运行状态以 runLive 的实时值为准（latestRun 可能停在列表加载那一刻）。 */
-const notificationTasks = computed(() => ws.tasks
-  .filter(task => task?.kind === 'creator_invite' || String(task?.name || '').trim().startsWith('达人邀约 ·'))
-  .map(task => {
-    const run = task?.latestRun
-    const live = run?.id ? ws.runLive?.[run.id]?.status : null
-    return live && run ? { ...task, latestRun: { ...run, status: live } } : task
-  }))
 const notifications = computed<WorkbenchNotificationItem[]>(() => buildWorkbenchNotifications({
-  tasks: notificationTasks.value as any,
+  tasks: [],
   customerUnread: customerUnreadTotal.value
 }))
 const notificationCount = computed(() => notifications.value.length)
-const browserSurfaceRef = ref<{ openInvitePanel: (storeId?: string | null) => Promise<void> } | null>(null)
-/**
- * 通知点击：客服走抽屉，达人邀约**不再有独立页**——切到店铺工作台并打开右侧邀约面板。
- * 面板没挂载时兜底只切店铺，至少让用户看到目标店铺。
- */
+/** 通知点击：客服走抽屉。 */
 async function runNotification(item: WorkbenchNotificationItem) {
   notificationOpen.value = false
   if (item.target === 'customer-service') {
     emit('open-customer-service')
-    return
-  }
-  navigateTo('browser')
-  await nextTick()
-  if (browserSurfaceRef.value) {
-    await browserSurfaceRef.value.openInvitePanel(item.storeId || null)
-  } else if (item.storeId) {
-    try { await ws.showStore(item.storeId) } catch { /* 店铺可能已删除 */ }
   }
 }
 const otherStoreOptions = computed(() => ws.stores.filter(store => store.id !== storeContext.store?.id))

@@ -5,43 +5,11 @@
  */
 
 import { logMain } from '../services/logger'
-import { classifyInviteBlockNotice, matchSessionStall } from '@shared/invite-notices'
 import { getTabWebContents, getStoreTabs } from '../browser/window-manager'
 import { cancelSig, getCurrent, pauseSig } from './task-runner-registry'
 import type { RunHandle } from './task-runner-registry'
 
-/**
- * 页面上是否**明说**"这一位已经邀过（7 天内不可再邀）"。
- *
- * 返回命中的那句提示文案（用于错误信息），没有则返回 null。
- * 只认平台自己的措辞（已邀约/已邀请/7天内不可再次发送…），不做任何推断：
- * 判错方向会让"该跳过的人"变成"整单失败"，也可能把"页面还没渲染"误判成"已邀约"而漏邀。
- */
-export async function readAlreadyInvitedEvidence(wc: Electron.WebContents): Promise<string | null> {
-  const found = await wc.executeJavaScript(`(() => {
-    const all = []; const walk = r => { for (const e of r.querySelectorAll('*')) { all.push(e); if (e.shadowRoot) walk(e.shadowRoot) } }; walk(document)
-    const own = e => [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim()
-    const pat = /你已经邀请过该达人|已邀请过该达人|7\\s*天内不可再次发送|已邀约|已经邀约/;
-    for (const e of all) {
-      const t = own(e);
-      if (t && pat.test(t) && t.length <= 120) return t;
-    }
-    // 兜底：整段文本里出现（文案可能被拆进子 span）
-    const body = String(document.body ? document.body.innerText : '');
-    const m = body.match(pat);
-    return m ? m[0] : null;
-  })()`).catch(() => null)
-  return typeof found === 'string' && found.trim() ? found.trim().slice(0, 120) : null
-}
-
-/**
- * 读页面上**当前正在显示的**提示（toast / 弹窗 / 悬浮说明）——"为什么点不动"的答案通常在这里。
- *
- * 为什么要它：真机两次（10:31/10:34）点「邀请带货」4 次都没跳转，日志里只有一句
- * `TASK_TIMEOUT: 点击「邀请带货」4 次后地址仍未变为…`，**平台到底说了什么一个字都没有**，
- * 只能靠猜（已邀约？额度用完？操作过于频繁？）。这里把平台的措辞如实读出来，
- * 分类与错误信息都以它为准（见 classifyInviteBlockNotice）。
- */
+/** 读页面上**当前正在显示的**提示（toast / 弹窗 / 悬浮说明）——"为什么点不动"的答案通常在这里。 */
 export async function readBlockingNotice(wc: Electron.WebContents): Promise<string | null> {
   const found = await wc.executeJavaScript(`(() => {
     const all = []; const walk = r => { for (const e of r.querySelectorAll('*')) { all.push(e); if (e.shadowRoot) walk(e.shadowRoot) } }; walk(document)
@@ -62,10 +30,23 @@ export async function readBlockingNotice(wc: Electron.WebContents): Promise<stri
 }
 
 /**
- * 把平台提示分类成**可处置**的错误码。
- * 规则本体在 `@shared/invite-notices`（纯函数、可单测），这里只做 re-export，避免两处漂移。
+ * "登录态没拿到"的正文判据。
+ *
+ * 实测状态：页面地址完全正确、标题也对，但正文只有一句「正在获取用户信息，请稍后…」，
+ * 筛选区永远不渲染。这种时候任何"等文案/等元素"都只会超时报 TASK_TIMEOUT，
+ * 而用户唯一能做的事就是重新登录。判据只认平台自己的措辞，不做推断（判错会把"页面慢"
+ * 说成"登录失效"）。
  */
-export { classifyInviteBlockNotice }
+const SESSION_STALL_RE = /正在获取用户信息|请先登录|请登录后|扫码登录|登录已过期|登录状态失效|无权限访问|暂无权限/
+function matchSessionStall(bodyText: string | null | undefined): string | null {
+  const text = String(bodyText || '').replace(/\s+/g, ' ').trim()
+  if (!text) return null
+  const m = text.match(SESSION_STALL_RE)
+  if (m) return m[0]
+  // 极短的正文且带"获取/登录/权限"字样：典型的"壳页面"（没有业务内容）
+  if (text.length <= 40 && /获取|登录|权限/.test(text)) return text.slice(0, 40)
+  return null
+}
 
 /**
  * "登录态没拿到"的判据（用在超时分支里）。
@@ -428,45 +409,28 @@ export async function assertCheckedAfterClick(
 export async function findTextTarget(
   wc: Electron.WebContents, run: RunHandle, needle: string, deep: boolean, timeoutMs: number, label: string,
   within?: { selector?: string; text?: string; climb?: number },
-  pick?: { roundIdx?: number; visited?: string[]; dedupNs?: string },
+  pick?: { roundIdx?: number },
   /** 视图未挂载时是否允许降级为 JS 点击（见下方视口退化分支）。默认 false = 如实报 VIEW_DETACHED */
   allowJsWhenDetached = false,
   /**
    * "目标不存在，但页面上出现了这段替代文案"时的判据（见 StepInput 的 absentText）。
    * 命中时**立刻**返回 reason:'ABSENT'——不要等到超时：这两件事的处置完全相反
-   * （页面没渲染出来 → 等一下/重试同一位；这位对象天生不可用 → 立刻换下一位）。
+   * （页面没渲染出来 → 等一下重试；对象天生不可用 → 立刻换下一个）。
    */
   absentTexts?: string[],
   exact = false,
   /**
    * 已勾选就跳过（不点）。用途：平台会**记住上次填写**的复选组/级联项——
-   * 批量邀请第 2 轮起抽屉里是带记忆的状态，照旧点一遍会把上一轮的勾选**取消掉**
+   * 第二轮起控件里是带记忆的状态，照旧点一遍会把上一轮的勾选**取消掉**
    * （实测抖店抽屉：核心优势/权益/主营都会保留，重复点击等于反选）。
    */
   skipIfChecked = false,
   /**
-   * 跳过"行文本里含这些文案"的候选（2026-10-04 加）。
-   *
-   * 用途：用户要求"7 天内邀过的达人不再重复邀约"。平台的硬拦截在**详情页**（按钮禁用），
-   * 那要先花一次详情页访问；广场列表行又没有"已邀约"标记（真机实测：列表无标记、
-   * 详情链接是 javascript:void(0)、拿不到 finderUsername），所以只能拿我们自己台账里的
-   * 昵称清单，在这里**点「详情」之前**把那些行剔掉。
-   * 全被剔掉时按 ALL_VISITED 处理 → 上层报 missingCode → 翻页继续找。
-   */
-  skipTexts?: string[],
-  /** 命中后把"这一行的达人昵称"一并回传（用于写入邀约台账） */
-  recordRowText = false,
-  /**
    * 落点被非交互图片盖住时，临时把该图片设为 pointer-events:none 再点（4 秒后恢复）。
    * 见 StepInput.ignoreImageOverlay；只处理 IMG，不碰按钮/链接/对话框里的图片。
    */
-  ignoreImageOverlay = false,
-  /**
-   * skipTexts 匹配：默认 contains（旧行为）；exact-nickname 只比较提取出的昵称，
-   * 避免抖店行文本里"小美"命中"小美美"这类误杀（2026-11-02）。
-   */
-  skipTextsMatch: 'contains' | 'exact-nickname' = 'contains'
-): Promise<{ ok: boolean; reason?: string; x?: number; y?: number; clickedText?: string; candidates?: number; coveredBy?: string; rowKey?: string; picked?: string; viaBlocker?: string; transport?: 'trusted-mouse' | 'js-fallback'; absentText?: string; disabledReason?: string; skipped?: 'checked'; rowNickname?: string; skippedInvited?: number; ignoredOverlay?: boolean }> {
+  ignoreImageOverlay = false
+): Promise<{ ok: boolean; reason?: string; x?: number; y?: number; clickedText?: string; candidates?: number; coveredBy?: string; rowKey?: string; picked?: string; viaBlocker?: string; transport?: 'trusted-mouse' | 'js-fallback'; absentText?: string; disabledReason?: string; skipped?: 'checked'; ignoredOverlay?: boolean }> {
   return withTimeout(() => wc.executeJavaScript(`(() => {
     ${deep ? ENUM_DEEP_FN : ''}
     ${VISIBLE_JS}
@@ -477,12 +441,7 @@ export async function findTextTarget(
     const within = ${JSON.stringify(within || null)};
     const absentTexts = ${JSON.stringify(absentTexts || [])};
     const roundIdx = ${pick && pick.roundIdx != null ? JSON.stringify(pick.roundIdx) : 'null'};
-    const visited = new Set(${JSON.stringify((pick && pick.visited) || [])});
-    const dedupNs = ${JSON.stringify((pick && pick.dedupNs) || '')};
-    const skipTexts = ${JSON.stringify(skipTexts || [])};
-    const recordRowText = ${recordRowText ? 'true' : 'false'};
     const ignoreImageOverlay = ${ignoreImageOverlay ? 'true' : 'false'};
-    const skipTextsMatch = ${JSON.stringify(skipTextsMatch)};
     const scope = ${deep ? '__enumDeep()' : 'document.querySelectorAll("*")'};
     const roots = within ? __scopeRoots(within, ${deep ? 'true' : 'false'}) : null;
     if (within && !roots) return { ok: false, reason: 'SCOPE_NOT_FOUND' };
@@ -525,19 +484,16 @@ export async function findTextTarget(
     }
     cands.sort((a, b) => (a.len - b.len) || (__clickableScore(a.el) - __clickableScore(b.el)));
     // 按"列表条目"（行容器文本）去重后取目标：
-    //  - nth:'round'     → 第 roundIdx 条（0 起；条数不够 = 没有下一个候选）
-    //  - nth:'unvisited' → 第一条本次运行还没点过的（微信广场每次加载都洗牌，靠"第几条"不能保证换人）；
-    //                      本页全点过 = 该页取不出，调用方按 missingCode 报错后翻页重试
+    //  - nth:'round' → 第 roundIdx 条（0 起；条数不够 = 没有下一个候选）
     let hit = cands[0].el;
     let picked = 'best';
     let rowKey = null;
-    let skippedInvited = 0;
-    if (roundIdx != null || dedupNs) {
+    if (roundIdx != null) {
       const rowOf = (el) => el.closest('tr, li, [data-row-key], [class*="card"], [class*="dorami"]') || el.parentElement || el;
       /**
        * 固定列镜像行（只有操作单元格）按 rowIndex 找回主表行。
-       * 抖店表格横向滚动时平台会复制一份 fixed-right 行；如果不归一，keyOf 会给同一达人
-       * 两个不同的键（镜像行只有"在线沟通"文字），去重与 visitedRows 都可能漏掉，导致重复点击。
+       * 表格横向滚动时平台会复制一份 fixed-right 行；如果不归一，keyOf 会给同一行
+       * 两个不同的键（镜像行只有操作单元格的文字），导致"第 N 条"数错。
        */
       const mainRowOf = (row) => {
         if (!row || row.tagName !== 'TR' || row.querySelectorAll('td').length > 2) return row;
@@ -562,82 +518,17 @@ export async function findTextTarget(
       }
       // 表格横向滚动时平台会复制一份"固定列镜像"，镜像里那个链接的**自身容器只有链接文字**
       // （实测微信广场：滚动区是 <tr>，镜像那份的容器文本就是"详情"两个字）。
-      // 它不是一条独立候选——真行永远带着达人信息。不过滤掉的话会被当成"第 6 条"，
-      // 于是同一页里对第一位达人重复邀约（实测踩过）。
+      // 它不是一条独立候选——真行永远带着业务信息。不过滤掉的话会被当成"第 N 条"。
       if (entries.length > 1) {
         const rich = entries.filter(e => e.key !== needle);
         if (rich.length) entries.length = 0, entries.push(...rich);
       }
-      /**
-       * 这一行的达人昵称。
-       *
-       * 旧实现取"行内第一个 .truncate"，在抖店会踩到**状态徽标**：行里第一个 truncate 是
-       * 「可在线沟通」，于是台账把徽标当成达人名（2026-11-01 真机：记录昵称=可在线沟通）。
-       * 这个假昵称还会进入 7 天 skipTexts，下一轮把整片行都误跳过。
-       *
-       * 现在：① 固定列镜像行（只有操作单元格）按 rowIndex 找回主表行；
-       *      ② 取首列的第一行文本；③ 显式排除常见状态词；④ 最后才退回 .truncate/行首段。
-       */
-      const nicknameOf = (el) => {
-        const clean = (v) => String(v || '').replace(/\\s+/g, ' ').trim();
-        const bad = /^(可在线沟通|在线沟通|继续沟通|已沟通|加入达人库|详情|黑马达人|潜力合作|优选合作|有联系方式)$/;
-        const row = mainRowOf(rowOf(el));
-        if (!row) return '';
-        const cell = row.tagName === 'TR' ? row.querySelector('td') : null;
-        // 首列里的 .truncate 通常就是昵称；不要再取"行内第一个 .truncate"（那可能是状态徽标）。
-        const cellNode = cell && cell.querySelector ? cell.querySelector('.truncate') : null;
-        if (cellNode) {
-          const t = clean(cellNode.innerText);
-          if (t.length >= 2 && !bad.test(t)) return t.slice(0, 120);
-        }
-        const cellText = cell ? String(cell.innerText || '') : String((cellNode && cellNode.innerText) || row.innerText || '');
-        const lines = cellText.split('\\n').map(clean).filter(Boolean);
-        const name = lines.find(line => line.length >= 2 && !bad.test(line));
-        if (name) return name.slice(0, 120);
-        const rowNode = row.querySelector ? row.querySelector('.truncate') : null;
-        if (rowNode) { const t = clean(rowNode.innerText); if (t && !bad.test(t)) return t.slice(0, 120); }
-        const text = clean(row.innerText);
-        return (text.split(' ').find(part => part && !bad.test(part)) || text.split(' ')[0] || '').slice(0, 120);
-      };
-
-      /**
-       * 剔掉"近 7 天已邀过"的行（skipTexts = 本地台账里的昵称清单）。
-       * contains（默认）看整行文本；exact-nickname 只比较提取出的昵称，避免短昵称误杀。
-       * 全被剔掉 → 与"本页都点过"同义（这一页没有可邀的人了）→ 交给上层翻页。
-       */
-      let usable = entries;
-      if (skipTexts.length) {
-        const normalizeNick = (v) => String(v || '').replace(/\\s+/g, ' ').trim();
-        usable = entries.filter(e => {
-          const hitSkip = skipTexts.some(t => {
-            if (!t) return false;
-            if (skipTextsMatch !== 'exact-nickname') return e.key.includes(t);
-            const own = normalizeNick(nicknameOf(e.el));
-            return !!own && own === normalizeNick(t);
-          });
-          if (hitSkip) skippedInvited++;
-          return !hitSkip;
-        });
-        if (!usable.length) return { ok: false, reason: 'ALL_VISITED', skippedInvited, candidates: cands.length };
-      }
       if (roundIdx != null) {
-        if (roundIdx >= usable.length) return { ok: false, reason: 'NOT_FOUND' };
-        hit = usable[roundIdx].el;
-        rowKey = dedupNs + ':' + usable[roundIdx].key;
+        if (roundIdx >= entries.length) return { ok: false, reason: 'NOT_FOUND' };
+        hit = entries[roundIdx].el;
+        rowKey = entries[roundIdx].key;
         picked = 'round' + roundIdx;
-      } else {
-        const avail = usable.filter(e => !visited.has(dedupNs + ':' + e.key));
-        // 有候选但全都处理过 → 与"一个候选都没有（列表还没渲染/真没了）"区分开：
-        // 前者可以立刻判定该翻页，后者必须继续等（否则冷加载时会被误判成"本页取尽"而跳页）
-        if (!avail.length) return { ok: false, reason: usable.length ? 'ALL_VISITED' : 'NOT_FOUND', skippedInvited, candidates: cands.length };
-        hit = avail[0].el;
-        rowKey = dedupNs + ':' + avail[0].key;
-        picked = 'unvisited';
       }
-      if (recordRowText) var rowNickname = nicknameOf(hit);
-    } else if (recordRowText) {
-      // 没走"按行取"的路径（单点，如翻页按钮）：也回传一下所在行文本，调用方自行判断
-      var rowNickname = '';
     }
     // 已勾选就跳过：平台的"记住上次填写"会让重复点击变成**反选**，见 findTextTarget 的 skipIfChecked 说明。
     if (${skipIfChecked ? 'true' : 'false'}) {
@@ -647,8 +538,7 @@ export async function findTextTarget(
         return {
           ok: true, skipped: 'checked',
           clickedText: String(hit.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 40),
-          candidates: cands.length, picked, rowKey,
-          rowNickname: (typeof rowNickname === 'string' ? rowNickname : undefined)
+          candidates: cands.length, picked, rowKey
         };
       }
     }
@@ -676,7 +566,7 @@ export async function findTextTarget(
       } catch { /* 读不到原因不影响主流程 */ }
       // 带上 rowKey：调用方（loop 的 advance 规则）需要把"这一位不可操作"记进已访问，
       // 否则重开本轮还会选到同一行，原地打转到上限。抖店列表里就有禁用态「在线沟通」。
-      return { ok: false, reason: 'DISABLED', disabledReason: why, rowKey, rowNickname: (typeof rowNickname === 'string' ? rowNickname : undefined) };
+      return { ok: false, reason: 'DISABLED', disabledReason: why, rowKey };
     }
     // 视口退化的兜底：页面文档视口塌成近 0 时（DOM <webview> 尚未注册 guest、被从文档里
     // 移除、或平台自己把内容区折叠），元素还在、也还有尺寸，但坐标全在视口外，
@@ -701,7 +591,6 @@ export async function findTextTarget(
         ok: true, x: 0, y: 0, transport: 'js-fallback',
         clickedText: String(hit.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 40),
         candidates: cands.length, picked, rowKey,
-        rowNickname: (typeof rowNickname === 'string' ? rowNickname : undefined),
         viaBlocker: 'JS降级(' + chain.join('>') + ')'
       };
     }
@@ -731,7 +620,7 @@ export async function findTextTarget(
     };
     const firstSample = sampleHit();
     if (firstSample) {
-      return { ok: true, x: firstSample.x, y: firstSample.y, clickedText: String(hit.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 40), candidates: cands.length, picked, rowKey, skippedInvited, rowNickname: (typeof rowNickname === 'string' ? rowNickname : undefined) };
+      return { ok: true, x: firstSample.x, y: firstSample.y, clickedText: String(hit.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 40), candidates: cands.length, picked, rowKey };
     }
     let blocker = deepAt(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
     /**
@@ -763,7 +652,7 @@ export async function findTextTarget(
         } catch (e) { /* 样式写入失败就按原样报遮挡 */ }
         const secondSample = sampleHit();
         if (secondSample) {
-          return { ok: true, x: secondSample.x, y: secondSample.y, clickedText: String(hit.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 40), candidates: cands.length, picked, rowKey, skippedInvited, rowNickname: (typeof rowNickname === 'string' ? rowNickname : undefined), ignoredOverlay: true };
+          return { ok: true, x: secondSample.x, y: secondSample.y, clickedText: String(hit.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 40), candidates: cands.length, picked, rowKey, ignoredOverlay: true };
         }
         // 图片指针事件已关掉，剩余的遮挡者才是真正的原因（重新读一次）。
         blocker = deepAt(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
@@ -778,7 +667,7 @@ export async function findTextTarget(
         const tag = anc.tagName;
         const interactive = tag === 'A' || tag === 'BUTTON' || tag === 'LABEL' || anc.getAttribute('role') === 'button';
         if (interactive && rowOf(anc) === rowOf(hit)) {
-          return { ok: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), clickedText: String(hit.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 40), candidates: cands.length, viaBlocker: tag, picked, rowKey, rowNickname: (typeof rowNickname === 'string' ? rowNickname : undefined) };
+          return { ok: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), clickedText: String(hit.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 40), candidates: cands.length, viaBlocker: tag, picked, rowKey };
         }
       }
       // 固定列副本：表格比视口宽时平台把右侧「操作」列复制成 position:fixed 的镜像
@@ -791,7 +680,7 @@ export async function findTextTarget(
         const tag = same.tagName;
         const interactive = tag === 'A' || tag === 'BUTTON' || tag === 'LABEL' || same.getAttribute('role') === 'button';
         if (interactive && ownOf(same) === ownOf(hit)) {
-          return { ok: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), clickedText: String(same.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 40), candidates: cands.length, viaBlocker: tag + '(同文本副本)', picked, rowKey, rowNickname: (typeof rowNickname === 'string' ? rowNickname : undefined) };
+          return { ok: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), clickedText: String(same.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 40), candidates: cands.length, viaBlocker: tag + '(同文本副本)', picked, rowKey };
         }
       }
     }

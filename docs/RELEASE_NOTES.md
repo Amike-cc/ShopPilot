@@ -1,3 +1,27 @@
+# ShopPilot 0.9.48 变更说明（彻底移除达人邀约）
+
+> **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。
+
+## 本次更新
+
+- **达人邀约功能已完整移除**，不再有入口、后台任务或数据残留：
+  - **界面**：店铺浏览器右栏只保留「收藏 / 下载 / 环境」；设置中心「平台入口」只维护平台首页地址；通知中心只聚合客服未读；工作台不再为邀约任务生成通知或深链。
+  - **主进程**：删除邀约 IPC、批次/记录/额度/话术库/商品集/达人库服务与调度器；preload 不再暴露 `window.shopilot.invite`、`browser.prepareInviteSquare`、`browser.inviteClickAt`、`browser.recentInviteHistory`。
+  - **任务引擎**：移除 `aiGenerate` / `mirrorTabUrl` 两类邀约专用步骤及 `skipTexts` / `recordRowText` / `markSendAttempt` / `recordNames` / `allVisitedCode` / `totalCap` / `recordStatus` 等邀约专用参数；通用步骤（导航/读取/点击/写入/循环/确认门禁等）继续保留。
+  - **智能体**：移除 `runInvite` 工具、动作、风险与技能步骤登记；涉及邀约的意图分支与提示词一并删除。
+  - **数据库迁移 v40**：删除邀约任务及其步骤/运行/结果、删除 `invite_*` 与 `creator_profiles` 表，并移除 `tasks.kind/source/campaign_id` 列；**普通任务、采集任务与自定义任务不受影响**。
+- **文档与验收**：删除邀约专属文档/探针归档与失效验收断言，新增 `tools/acceptance/invite-removal-cdp-verify.js` 作为「入口已消失、普通任务仍可用、迁移干净」的回归网。
+
+## 验证
+
+- `pnpm.cmd typecheck` 通过；
+- `pnpm.cmd test`（vitest run）全部通过（含新增 v40 数据清理用例）；
+- `pnpm.cmd lint` 0 errors（仅存量 warnings）；
+- `pnpm.cmd build` 通过；
+- 真机验收 `node tools/acceptance/invite-removal-cdp-verify.js` **10/10**：独立 userData 启动真实应用，确认右栏无「达人邀约」、DOM 无 invite 节点、设置无达人广场地址、preload 无 invite API、数据库迁移到 v40 且普通任务仍可创建/保留。
+
+---
+
 # ShopPilot 0.9.47 变更说明（对话生图极致优化）
 
 > **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。

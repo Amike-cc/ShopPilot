@@ -47,13 +47,6 @@ import { buildInvoiceCollectSteps } from '@shared/invoice-steps'
 import { invoiceProfileFor, isPendingSection } from '@shared/constants/invoice'
 import { buildBusinessCollectSteps } from '@shared/business-steps'
 import { businessProfileFor } from '@shared/constants/business'
-import { INVITE_SUPPORTED_PLATFORMS, inviteProfileFor } from '@shared/constants/invite'
-import { inviteConfigKey, legacyInviteConfigKey } from '@shared/invite-config'
-import { INVITE_SQUARE_URLS_SETTING } from '@shared/constants/ai'
-import { buildInviteTaskPayload, inviteTaskIssues, normalizeInviteTaskConfig, parseInviteProductIds } from '@shared/invite-task'
-import { startInviteCampaign } from './invite-campaign-service'
-import { INVITE_REPEAT_WINDOW_DAYS, recentInvitedNicknames } from './invite-history'
-import { listBlacklistedNicknames } from './invite-creators'
 import { buildEntityCollectSteps } from '@shared/entity-steps'
 import { entityProfileFor } from '@shared/constants/entity'
 import { listBookmarks, createBookmark, deleteBookmark } from '../browser/bookmark-manager'
@@ -186,7 +179,7 @@ function agentTurnSystemPrompt(hasPage: boolean, contextWindowTokens = 32768): s
     '插件（Plugin）：用 createPlugin 把多个技能打包并命名；用 listPlugins 查看。技能/插件可在“设置 → Agent 设置 → 技能与插件”导出/导入 JSON 分享包。',
     '用户要“查看技能/工具”时用 listSkills / listTools；“运行技能 X”时从 skills 上下文找到 id 用 runSkill。',
     '当前架构只保留 root-ceo：不创建子 Agent，不启用 HR 岗位，不按 Agent 单独绑定模型；模型 Profile 是主 Agent 的全局配置。只读操作和采集任务会立即执行并把结果告诉你；标签页可新建、导航、后退、前进、刷新和固定，创建任务、关闭标签页、关闭/删除店铺、恢复/彻底删除、删除任务、运行任务和恢复备份会先展示给用户确认。',
-    '全局设置（AI 配置与 Key、平台首页/达人广场地址、应用锁与密码、代理、会话导出、软件更新）不在你的能力范围内；用户要求时就说明需要到「设置」里手动完成。',
+    '全局设置（AI 配置与 Key、平台首页地址、应用锁与密码、代理、会话导出、软件更新）不在你的能力范围内；用户要求时就说明需要到「设置」里手动完成。',
     '不确定、闲聊或只需要回答时，actions 用空数组。绝不能声称已执行、点击或读取过任何页面内容。'
   ].join('\n')
 }
@@ -198,7 +191,7 @@ const AGENT_PAGE_TASK_RE = /(读取|点击|填写|截图|页面|网页|表格|�
  * 软件功能词：命中时优先交给智能体回合（对话 + 白名单软件操作），
  * 避免“读取任务详情/采集发票”这类软件指令被误当成页面任务去观察页面。
  */
-const AGENT_SOFTWARE_FEATURE_RE = /(发票|经营数据|主体信息|营业执照|备份|回收站|子agent|子智能体|员工|团队|岗位|job|任务|记忆|面板|店铺列表|下载|书签|达人|邀约|退款|优惠券|营销|客服|标签页|新标签|tab|导航|浏览器|刷新|后退|前进)/i
+const AGENT_SOFTWARE_FEATURE_RE = /(发票|经营数据|主体信息|营业执照|备份|回收站|子agent|子智能体|员工|团队|岗位|job|任务|记忆|面板|店铺列表|下载|书签|退款|优惠券|营销|客服|标签页|新标签|tab|导航|浏览器|刷新|后退|前进)/i
 
 function looksLikePageTask(goal: string): boolean {
   if (AGENT_SOFTWARE_FEATURE_RE.test(goal)) return false
@@ -276,7 +269,6 @@ const SOFTWARE_ACTION_LABELS: Record<AgentSoftwareAction['type'], string> = {
   deleteTask: '删除任务', runTask: '运行任务', cancelTaskRun: '取消任务运行', pauseTaskRun: '暂停任务运行', resumeTaskRun: '恢复任务运行',
   listDownloads: '查看下载列表', listBookmarks: '查看书签', createBookmark: '新建书签', deleteBookmark: '删除书签',
   listTools: '查看工具', listSkills: '查看技能', createSkill: '制作技能', runSkill: '运行技能', updateSkill: '更新技能', deleteSkill: '删除技能', createPlugin: '制作插件', listPlugins: '查看插件',
-  runInvite: '发送达人邀约',
   collectInvoices: '采集发票', collectBusiness: '采集经营数据', collectEntity: '采集主体信息',
   businessMetricsCollect: '采集经营指标', businessMetricsCompare: '比较经营指标', commerceHealth: '检查经营健康', invoiceCollect: '采集发票记录', invoiceExport: '导出发票', entityCollect: '采集经营主体', entityApply: '回填经营主体',
   contentDraft: '生成内容草稿', contentReview: '审核内容草稿', contentPublish: '发布内容', campaignPlan: '制定投放计划', couponPlan: '制定优惠券计划', adPlan: '制定广告计划', adConfirm: '确认广告投放', customerInbox: '查看客服收件箱', customerDraftReply: '生成客服草稿', customerSendReply: '发送客服回复',
@@ -310,7 +302,6 @@ function describeSoftwareAction(action: AgentSoftwareAction): string {
   if (action.type === 'runSkill') return `${label}（${action.skillId || action.skillName || ''}）`
   if (action.type === 'deleteSkill') return `${label}（${action.skillId}）`
   if (action.type === 'updateSkill') return `${label}（${action.skillId}${action.status ? ` → ${action.status}` : ''}）`
-  if (action.type === 'runInvite') return `${label}${action.storeId ? `（${action.storeId}）` : ''}`
   if (action.type === 'searchMemory') return `${label}「${action.query}」`
   if (action.type === 'writeMemory') return `${label}「${action.title}」`
   if (action.type === 'createBackup') return `${label}${action.label ? `「${action.label}」` : ''}`
@@ -595,26 +586,6 @@ export function deleteAgentPluginByUser(raw: unknown): { id: string; name: strin
     console.error('[agent] deleteAgentPluginByUser failed:', error)
     softwareError('AGENT_PLUGIN_DELETE_FAILED', `删除插件失败：${String(error?.message || error).slice(0, 160)}`)
   }
-}
-
-/** 邀约配置：读本店铺的存档，回退到旧版按平台存档（与面板迁移口径一致）。 */
-function readInviteConfigSnapshot(storeId: string, platform: string): unknown {
-  const db = getDatabase()
-  const row = db.prepare('SELECT value_json FROM app_settings WHERE key=?').get(inviteConfigKey(storeId)) as any
-  if (row?.value_json) return parseJsonSafe(row.value_json, null)
-  const legacy = db.prepare('SELECT value_json FROM app_settings WHERE key=?').get(legacyInviteConfigKey(platform)) as any
-  return legacy?.value_json ? parseJsonSafe(legacy.value_json, null) : null
-}
-
-/** 达人广场地址：设置里的平台覆盖 → 平台档案内置默认（与面板 squareUrlFor 同口径）。 */
-function inviteSquareUrlFor(platform: string): string {
-  try {
-    const row = getDatabase().prepare('SELECT value_json FROM app_settings WHERE key=?').get(INVITE_SQUARE_URLS_SETTING) as any
-    const map = row?.value_json ? parseJsonSafe<Record<string, string>>(row.value_json, {}) : {}
-    const configured = String(map?.[platform] || '').trim()
-    if (configured) return configured
-  } catch { /* fall through to the profile default */ }
-  return String(inviteProfileFor(platform)?.pageUrl || '')
 }
 
 /** 更新技能：改名/描述/启用停用（设置面板与对话里的 updateSkill 共用）。 */
@@ -1076,7 +1047,7 @@ export async function followUpAgentJob(raw: unknown): Promise<
   if (!lines.length) softwareError('AGENT_JOB_NOT_FOUND', '没有可续办的 Job 结果')
   const instruction = [
     '这是你之前派发任务的执行结果回报（jobResults），不是新的用户请求。',
-    '先判断用户目标是否达成：达成 → 用 reply 给结论和关键数字；未达成 → 看结果里的失败原因，给出下一步：能用工具就直接给 actions（例如换采集方式、先打开目标店铺、改派其它店铺、查看已采集数据）；需要用户配合（扫码登录、补配置、补邀约信息）就说清要做什么，不要假装已经解决。',
+    '先判断用户目标是否达成：达成 → 用 reply 给结论和关键数字；未达成 → 看结果里的失败原因，给出下一步：能用工具就直接给 actions（例如换采集方式、先打开目标店铺、改派其它店铺、查看已采集数据）；需要用户配合（扫码登录、补配置、补必要信息）就说清要做什么，不要假装已经解决。',
     '不要重复已经完成的动作；失败原因里说明是环境问题的，换一个可行路径或如实说明阻塞。',
     hasFailure ? '注意：本次有任务未成功，优先给出可执行的补救步骤。' : ''
   ].filter(Boolean).join('\n')
@@ -1323,7 +1294,6 @@ export function buildAgentSoftwarePlan(goal: string, context: AgentSoftwareConte
   const asksToolInventory = /(?:查看|列出|有哪些|显示)(?:所有|全部|当前)?(?:工具|能力)/.test(text)
   const asksPluginInventory = /(?:查看|列出|有哪些|显示)(?:所有|全部|当前)?(?:插件)/.test(text)
   const runSkillIntent = /(运行|执行|跑).{0,3}技能/.test(text)
-  const inviteIntent = /(达人邀约|发送邀约|发.{0,4}邀约|邀约.{0,4}达人)/.test(text)
   // 技能/插件的管理意图（制作/打包/改名/删除）交给智能体回合，不能被“查看 Job/店铺”等
   // 清单快捷路由劫持（真机实测：复合指令“制作技能：…看最近 Job”被当成查看 Job 列表）。
   const skillManagementIntent = /(技能|插件)/.test(text) && /(制作|创建|新建|添加|打包|做成|弄成|更新|修改|删除|删掉|重命名)/.test(text)
@@ -1377,9 +1347,6 @@ export function buildAgentSoftwarePlan(goal: string, context: AgentSoftwareConte
       steps = [planStep({ type: 'pinTab', storeId: tabMatch.store.id, tabId: tabMatch.tab.id, pinned: false }, `取消固定标签页「${tabMatch.tab.title}」`)]
     } else if (/(固定|置顶)/.test(text) && tabMatch) {
       steps = [planStep({ type: 'pinTab', storeId: tabMatch.store.id, tabId: tabMatch.tab.id, pinned: true }, `固定标签页「${tabMatch.tab.title}」`)]
-    } else if (inviteIntent) {
-      const store = resolveStoreMention(goal, context) || (context.displayedStoreId ? context.stores.find(item => item.id === context.displayedStoreId) || null : null)
-      if (store) steps = [planStep({ type: 'runInvite', storeId: store.id }, `给店铺「${store.name}」发送达人邀约`, 'write')]
     } else if (/关闭|退出|关掉/.test(text)) {
       const store = resolveStoreMention(goal, context)
       if (store) steps = [planStep({ type: 'closeStore', storeId: store.id }, `关闭店铺「${store.name}」的浏览器`, 'write', true)]
@@ -1472,7 +1439,6 @@ function validateSoftwareAction(action: AgentSoftwareAction): void {
     const storeIds = (action as { storeIds: string[] }).storeIds
     for (const storeId of storeIds) if (!getStore(storeId)) softwareError('AGENT_STORE_NOT_AUTHORIZED', '目标店铺不存在或已移入回收站')
   }
-  if (action.type === 'runInvite' && action.storeId) softwareStore(action.storeId)
   if (action.type === 'restoreBackup' && !BackupManager.getBackup(action.backupId)) {
     softwareError('AGENT_BACKUP_NOT_FOUND', '目标备份不存在')
   }
@@ -2018,49 +1984,6 @@ export async function executeAgentSoftwarePlan(raw: unknown): Promise<{ plan: Ag
         messages.push(plugins.length
           ? `共有 ${plugins.length} 个插件：${plugins.map(plugin => `${plugin.name}（${plugin.skillIds.length} 个技能）`).join('、')}`
           : '还没有插件，可以用 createPlugin 把技能打包')
-        break
-      }
-      case 'runInvite': {
-        const storeId = step.action.storeId || getDisplayedStoreId()
-        if (!storeId) softwareError('AGENT_STORE_NOT_OPEN', '请先打开要邀约的店铺，或指出店铺名称')
-        const store = softwareStore(storeId)
-        const profile = inviteProfileFor(store.platform)
-        if (!profile) softwareError('AGENT_INVITE_UNSUPPORTED', `店铺「${store.name}」的平台（${store.platform}）尚未实测达人邀约；当前支持：${INVITE_SUPPORTED_PLATFORMS.join('、')}`)
-        const config = normalizeInviteTaskConfig(profile.flow, readInviteConfigSnapshot(store.id, profile.platform))
-        if (typeof step.action.count === 'number') config.count = step.action.count
-        const issues = inviteTaskIssues({ profile, config })
-        if (issues.length) softwareError('AGENT_INVITE_CONFIG_INCOMPLETE', `「${store.name}」的邀约配置不完整：${issues.join('、')}；请在“达人邀约”面板补全后重试`)
-        /**
-         * 与面板同一口径（2026-10-25）：7 天台账 + 黑名单在**主进程现查**。
-         * 智能体读的是配置快照，快照里没有这两个名单——不补就会绕过"7 天不重复邀约"。
-         */
-        const skipNames = new Set<string>(recentInvitedNicknames(store.id, INVITE_REPEAT_WINDOW_DAYS))
-        for (const nickname of listBlacklistedNicknames(store.id, profile.platform)) skipNames.add(nickname)
-        config.recentlyInvited = [...skipNames].slice(0, 500)
-        const payload = buildInviteTaskPayload({ profile, storeId: store.id, squareUrl: inviteSquareUrlFor(profile.platform), config })
-        if (!payload) softwareError('AGENT_INVITE_CONFIG_INCOMPLETE', `「${store.name}」的邀约配置不完整`)
-        /**
-         * 必须走批次入口（startInviteCampaign）：那里才有日额度、同店互斥、批次账本。
-         * 旧实现走 delegateAgentTask 直建任务，等于绕过全部护栏，且记录不归属批次。
-         */
-        const targetCount = profile.flow === 'batch-list'
-          ? (profile.contactOnly === true
-              ? Math.max(1, Number(config.count) || 1)
-              : Math.max(1, Math.min(500, Number(config.totalCap) || 200)))
-          : Math.max(1, Number(config.maxInvites) || 10)
-        const started = startInviteCampaign({
-          task: payload,
-          campaign: {
-            storeId: store.id,
-            targetCount,
-            filters: { ...config } as unknown as Record<string, unknown>,
-            scriptText: String(config.script || ''),
-            productIds: parseInviteProductIds(config.productIds),
-            createdBy: 'agent'
-          }
-        })
-        if (!started.ok) softwareError('AGENT_INVITE_START_FAILED', `「${store.name}」启动邀约失败：${started.message}`)
-        messages.push(`已启动达人邀约批次「${payload.name}」（${started.waitingForStore ? '等待店铺页面就绪后自动开始' : '后台运行中'}）；额度用尽或候选不足会自动停止，进度见店铺浏览器右侧「达人邀约」面板`)
         break
       }
       case 'openPanel':

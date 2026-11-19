@@ -65,7 +65,7 @@ function parseJson<T>(value: unknown, fallback: T): T {
  *
  * 嵌套层级：**16 层**（原为 6 层，会把 `loop → steps → input` 这类真实任务载荷
  * 在第 6 层替换成字符串，导致引擎校验报 "Expected object, received string"——
- * 真机实测：达人邀约经 Agent 派单必失败，面板直建却正常）。超限时**如实报错**，
+ * 真机实测：经 Agent 派发的嵌套任务必失败，手工直建却正常）。超限时**如实报错**，
  * 不做静默替换（静默替换会把结构字段变成字符串，是最难查的一类损坏）。
  */
 function sanitizeJobValue(value: unknown, depth = 0): unknown {
@@ -610,7 +610,7 @@ function emitUsageUpdated(agentId: string, profileId: string | null, status: str
 /** 聊天/回合的日预算硬阻断：与 Job 链路同一口径（tokens 预算按当日该 Agent 用量合计）。 */
 /**
  * 当日用量快照与记账都已收敛到 services/model-governance.ts（审计 P1）：
- * legacy AI 栈（测试连接/邀约话术）与 Agent 链路现在写同一张表、用同一套口径。
+ * legacy AI 栈（测试连接/通用文本生成）与 Agent 链路现在写同一张表、用同一套口径。
  */
 function dailyUsageSnapshot(agentId: string): BudgetUsageSnapshot {
   return governanceDailyUsageSnapshot(agentId)

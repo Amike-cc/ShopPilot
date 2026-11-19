@@ -34,7 +34,7 @@
 └───────────┬───────────────────┘                       │ 远程平台页面（拼多多/抖店/…）      │
 ┌───────────▼───────────────────────────────────────────┴───────────────────────────────────┐
 │ 渲染层：单屏工作台 App.vue（Vue 3 + Pinia；无 vue-router、无组件库）                        │
-│  workbench / tasks / products / invite / customer-service / agent / stores               │
+│  workbench / tasks / products / customer-service / agent / stores               │
 └───────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -79,7 +79,7 @@
 - 只经 `contextBridge.exposeInMainWorld('shopilot', api)` 暴露白名单方法，**25 个命名空间**：
   `store / browser / bookmark / download / profile / overview / settings / audit / diagnostics /
   maintenance / extensions / proxy / session / products / salesMetrics / security / backup /
-  invite / task / agent / snapshot / customerService / windowChrome / update / ai`。
+  task / agent / snapshot / customerService / windowChrome / update / ai`。
 - 通道字符串与请求/响应形状来自 `@shared/contracts/ipc`（类型化 `invoke`，见 §4）。
 
 ### 3.3 渲染层（`apps/desktop/src/renderer`）
@@ -87,7 +87,7 @@
 - 入口 `src/main.ts`：`createApp(App)` + Pinia，**不做路由跳转**。
 - `src/app/App.vue`：应用壳（三栏布局、应用锁覆盖层、标题栏 overlay 同步）。
 - `src/features/`：`workbench`（仪表盘/店铺/数据/设置/任务/图像工作室等页面）、
-  `tasks`（自定义任务编辑器）、`products`、`invite`、`customer-service`、`agent`（抽屉/浮球/消息）、
+  `tasks`（自定义任务编辑器）、`products`、`customer-service`、`agent`（抽屉/浮球/消息）、
   `stores`（`store-group.ts` 分组纯逻辑）。
 - CSP（`src/renderer/index.html`）：`default-src 'self'`，`script-src 'self'`，
   `img-src 'self' data: blob: shopilot-media:`，`object-src 'none'`，`base-uri 'self'`。
@@ -163,7 +163,7 @@
   `agent_memory_fts`），FTS5 另有 5 张影子表，故 `sqlite_master` 实际 68 行。
   分组概览：店铺/浏览器（`stores`、`tabs`、`browser_profiles`、`bookmarks`、`downloads`、`store_snapshots`）、
   网络（`proxies`、`proxy_checks`、`store_proxies`）、任务（`tasks`、`task_steps`、`task_runs`、`task_step_results`）、
-  商品（`products`、`product_*`）、订单/售后、销售数据、发票/涉税、达人邀约（`invite_*`、`creator_profiles`）、
+  商品（`products`、`product_*`）、订单/售后、销售数据、发票/涉税、
   客服（`customer_message_checks`）、Agent（`agent_*`）、平台治理（`app_settings`、`audit_logs`、`backups`）。
 - 备份：Online Backup API + 校验 + 失败回滚；会话导出包为 scrypt + AES-256-GCM。
 
@@ -188,7 +188,6 @@
 │   ├── ui/                # UI/窗口/几何探针与截图（Playwright 只在这里用）
 │   ├── maintenance/       # make-icon.js、postinstall-native.mjs 等维护脚本
 │   └── research/          # 页面锚点/结构探针（只读研究用）
-├── wx-invite-test/        # 平台真机探针与静态实测留档
 ├── docs/                  # 规范、状态、验收与审查文档（本文件为架构基准）
 ├── assets/design/         # 设计稿与设计期捕获脚本
 ├── build/                 # electron-builder 构建资源（icon.ico 等）

@@ -686,12 +686,11 @@ async function main() {
     JSON.stringify({ before: viewExpanded.innerWidth, after: viewCollapsed.innerWidth }))
   check('收起状态写入设置 ui.rightPanelCollapsed=true', pCollapsed.setting === true, String(pCollapsed.setting))
 
-  // 2026-10「AI 任务中心移除」后，窄轨里对应的是「达人邀约」；断言当前结构与文案。
-  await cdp.evaluate(`document.querySelector('[data-test="rail-invite"]').click(); return true;`)
+  await cdp.evaluate(`document.querySelector('[data-test="rail-bookmarks"]').click(); return true;`)
   await sleep(1000)
   const pRailTasks = await panelRect()
-  check('点窄轨图标 → 展开并切到该面板（达人邀约）',
-    pRailTasks.panel === 320 && pRailTasks.rail === false && pRailTasks.active === '达人邀约', JSON.stringify(pRailTasks))
+  check('点窄轨图标 → 展开并切到该面板（收藏）',
+    pRailTasks.panel === 320 && pRailTasks.rail === false && pRailTasks.active === '收藏', JSON.stringify(pRailTasks))
 
   await cdp.evaluate(`
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'B', ctrlKey: true, shiftKey: true, bubbles: true }));
@@ -1045,17 +1044,12 @@ async function main() {
     document.querySelector('[data-test="settings-tab-entry"]').click();
     await new Promise(r => setTimeout(r, 350));
     const ent = document.querySelector('[data-test="settings-entry"]');
-    const sqRows = [...document.querySelectorAll('[data-test="square-url-row"]')];
     out.entry = {
       pane: !!ent,
       platformGroup: !!document.querySelector('[data-test="settings-entry-platform"]'),
-      squareGroup: !!document.querySelector('[data-test="settings-entry-square"]'),
       homeRows: document.querySelectorAll('[data-test="platform-home-row"]').length,
       aiUnmounted: !document.querySelector('[data-test="settings-ai"]'),
       aboutUnmounted: !document.querySelector('[data-test="settings-about"]'),
-      rows: sqRows.length,
-      names: sqRows.map(r => r.querySelector('.plat-name').textContent.trim()),
-      placeholder: sqRows[0] ? sqRows[0].querySelector('input').placeholder : null,
       hasSave: !!document.querySelector('[data-test="settings-save"]'),
       overflowX: ent ? ent.scrollWidth > ent.clientWidth + 2 : null
     };
@@ -1098,13 +1092,10 @@ async function main() {
   `)
   check('设置弹窗核心页签名称正确（平台入口 / AI 配置 / 安全 / 浏览器扩展 / 数据与维护 / 关于软件）',
     settingsTabs.tabs.join(',') === '平台入口,AI 配置,安全,浏览器扩展,数据与维护,关于软件', JSON.stringify(settingsTabs.tabs))
-  check('「平台入口」页签：平台首页与达人广场两组同屏、占位符=内置实测地址、无横向溢出',
+  check('「平台入口」页签：四个平台首页、无横向溢出',
     settingsTabs.entry?.pane === true && settingsTabs.entry.platformGroup === true &&
-    settingsTabs.entry.squareGroup === true && settingsTabs.entry.homeRows === 4 &&
+    settingsTabs.entry.homeRows === 4 &&
     settingsTabs.entry.aiUnmounted === true && settingsTabs.entry.aboutUnmounted === true &&
-    settingsTabs.entry.rows === 3 &&
-    settingsTabs.entry.names.join(',') === '抖店,微信小店,快手小店' &&
-    settingsTabs.entry.placeholder === 'https://buyin.jinritemai.com/dashboard/servicehall/daren-square' &&
     settingsTabs.entry.hasSave === true && settingsTabs.entry.overflowX === false,
     JSON.stringify(settingsTabs.entry))
   check('「AI 配置」是独立页签：默认端点/模型回填、Key 为密码框且不显示明文、无横向溢出',
@@ -1119,203 +1110,6 @@ async function main() {
     settingsTabs.afterKey?.domLeak === false && settingsTabs.afterKey?.clearBtn === true &&
     settingsTabs.keyCleared === true,
     JSON.stringify(settingsTabs.afterKey))
-
-  // 达人广场地址覆盖 → 邀约面板据此生成任务（navigate 用覆盖地址，waitForPage 的 urlIncludes 同步派生末段）
-  const squareSetup = await cdp.evaluate(`
-    const target = ${JSON.stringify(panelSiteUrl.replace(/\/$/, '') + '/daren-square')};
-    document.querySelector('[data-test="settings-open-btn"]').click();
-    await new Promise(r => setTimeout(r, 600));
-    document.querySelector('[data-test="settings-tab-entry"]').click();
-    await new Promise(r => setTimeout(r, 300));
-    const inp = document.querySelector('[data-test="square-url-抖店"]');
-    if (!inp) return { error: '没有抖店的达人广场地址输入框' };
-    inp.value = target;
-    inp.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise(r => setTimeout(r, 150));
-    document.querySelector('[data-test="settings-save"]').click();
-    await new Promise(r => setTimeout(r, 900));
-    const saved = (await window.shopilot.settings.get('invite.squareUrls')).data?.value || {};
-    // 保存不再自动关闭（0.4.66）：显式关闭（草稿已保存）后再继续建店/开浏览器步骤
-    document.querySelector('[data-test="settings-dialog"] .btn-ghost').click();
-    await new Promise(r => setTimeout(r, 500));
-    const closed = !document.querySelector('[data-test="settings-dialog"]');
-    // 建一个抖店店铺（指向本地站点）并打开。注意：IPC 直接建出的店铺不会出现在渲染层侧栏，
-    // 必须重载一次页面才会进列表（仓库既有结论，见下方"平台入口"用例）——所以先返回，重载后再走 UI。
-    const created = await window.shopilot.store.create({ name: '邀约面板测试店', platform: '抖店', adminUrl: ${JSON.stringify(panelSiteUrl)} });
-    const sid = created.data.id;
-    await window.shopilot.browser.open(sid);
-    await new Promise(r => setTimeout(r, 1500));
-    return { target, saved, closed, sid };
-  `)
-  // 重载用"延后 30ms"的写法：直接在求值里 location.reload() 会和 CDP 响应赛跑，
-  // 页面先卸载就会丢响应，Promise 永不 settle → 验收脚本静默挂死（实测踩到，日志停在一行不动）
-  await cdp.evaluate(`setTimeout(() => location.reload(), 30); return true;`)
-  await sleep(3800)
-  const squareOverride = await cdp.evaluate(`
-    const target = ${JSON.stringify(panelSiteUrl.replace(/\/$/, '') + '/daren-square')};
-    const sid = ${JSON.stringify(squareSetup.sid)};
-    // 左栏可能还是收起态（窄轨里没有店铺卡）：先展开再找卡片 → 显示该店铺 → 切到「任务 → 达人邀约」
-    if (document.querySelector('.sidebar-rail')) {
-      const ex = document.querySelector('[data-test="sidebar-expand"]');
-      if (ex) ex.click();
-      await new Promise(r => setTimeout(r, 700));
-    }
-    let displayed = false;
-    let cardFound = false;
-    for (let i = 0; i < 6 && !displayed; i++) {
-      const card = [...document.querySelectorAll('.store-card')].find(c => c.textContent.includes('邀约面板测试店'));
-      if (card) { cardFound = true; card.querySelector('.store-action').click(); await new Promise(r => setTimeout(r, 2400)); }
-      const shown = document.querySelector('.store-card.displayed');
-      displayed = !!shown && shown.textContent.includes('邀约面板测试店');
-    }
-    const expand = document.querySelector('[data-test="panel-expand"]');
-    if (expand) { expand.click(); await new Promise(r => setTimeout(r, 600)); }
-    // 右栏页签：达人邀约是顶层页签（任务页签与其二级页签已于 2026-10 移除）
-    const ptab = [...document.querySelectorAll('.ptab')].find(b => b.textContent.trim() === '达人邀约');
-    if (ptab) ptab.click();
-    await new Promise(r => setTimeout(r, 700));
-    const panelEl = document.querySelector('[data-test="invite-panel"]');
-    const scriptBox = document.querySelector('[data-test="invite-script"]');
-    const startBtn = document.querySelector('[data-test="invite-start"]');
-    const aiRadio = document.querySelector('[data-test="invite-script-mode-ai"]');
-    const out = {
-      target, saved: ${JSON.stringify(squareSetup.saved)}, closed: ${JSON.stringify(squareSetup.closed)},
-      displayed, cardFound,
-      panel: !!panelEl, hasAiRadio: !!aiRadio,
-      scriptBox: !!scriptBox,
-      structuredPhone: !!document.querySelector('[data-test="invite-batch-phone"]'),
-      structuredWechat: !!document.querySelector('[data-test="invite-batch-wechat"]'),
-      structuredMainCategory: !!document.querySelector('[data-test="invite-main-category"]'),
-      structuredStrengths: document.querySelectorAll('[data-test^="invite-strength-"]').length,
-      panelHead: panelEl ? panelEl.textContent.replace(/\\s+/g, ' ').trim().slice(0, 40) : null
-    };
-    if (aiRadio && scriptBox && startBtn) {
-      // AI 开关：未配置 Key 时选「AI 生成」→ 话术框只读 + 开始按钮禁用 + 明确提示
-      aiRadio.click();
-      await new Promise(r => setTimeout(r, 300));
-      out.aiGate = {
-        readonly: scriptBox.readOnly,
-        startDisabled: startBtn.disabled,
-        hint: panelEl.textContent.includes('AI 未配置')
-      };
-      document.querySelector('[data-test="invite-script-mode-manual"]').click();
-      await new Promise(r => setTimeout(r, 250));
-
-      // 手填话术 → 开始邀约：只验证生成的任务步骤（不真的发邀约，随后取消）
-      scriptBox.value = '厂家直供，诚邀合作带货';
-      scriptBox.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise(r => setTimeout(r, 400));
-      // levels/count 等来自异步 watch，等一下按钮真的可用再点（否则点了也没反应，会误判成"没生成任务"）
-      for (let w = 0; w < 20 && startBtn.disabled; w++) await new Promise(r => setTimeout(r, 150));
-      out.readyBeforeClick = !startBtn.disabled;
-      out.scriptLen = scriptBox.value.length;
-      out.manualChecked = document.querySelector('[data-test="invite-script-mode-manual"]').checked;
-      out.levels = document.querySelectorAll('[data-test="invite-panel"] .inv-chip.on').length;
-      if (!startBtn.disabled) {
-        startBtn.click();
-        await new Promise(r => setTimeout(r, 1500));
-      }
-      const list = await window.shopilot.task.list();
-      const newest = list.ok && list.data.length ? list.data[0] : null;
-    const steps = newest ? newest.steps : [];
-    // 批量邀约步骤现在按“每批”放在 loop 内；验收关注的是实际生成的
-    // navigate/wait/gate 顺序，而不是把实现细节误当成顶层步骤。
-    const allSteps = [];
-    const flatten = list => (list || []).forEach(s => {
-      allSteps.push(s);
-      if (Array.isArray(s?.input?.steps)) flatten(s.input.steps);
-    });
-    flatten(steps);
-    const navStep = allSteps.find(s => s.type === 'navigate');
-    const pageStep = allSteps.find(s => s.type === 'waitForPage');
-    const gateStep = allSteps.find(s => s.type === 'waitForUserConfirmation');
-      out.taskCount = list.ok ? list.data.length : -1;
-      out.toasts = [...document.querySelectorAll('.toast')].map(t => t.textContent.trim()).slice(-3);
-      if (newest && newest.latestRun) await window.shopilot.task.cancel(newest.latestRun.id);
-      await new Promise(r => setTimeout(r, 800));
-      out.taskName = newest ? newest.name : null;
-      out.navUrl = navStep?.input?.url || null;
-      out.urlIncludes = pageStep?.input?.urlIncludes || null;
-      out.hasAiStep = allSteps.some(s => s.type === 'aiGenerate');
-      out.hasSetInput = allSteps.some(s => s.type === 'setInput');
-      out.gateType = gateStep?.type || null;
-    }
-    // 0.4.45+ 抖店改版抽屉没有话术框，也不再插入人工确认门禁。
-    // 仍从面板填写当前流程的必填项，验证覆盖地址确实能驱动任务创建。
-    if (!scriptBox && startBtn) {
-      const setSelect = async (sel, value) => {
-        const el = document.querySelector(sel);
-        if (!el) return false;
-        el.value = value;
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        await new Promise(r => setTimeout(r, 250));
-        return true;
-      };
-      const setInput = (sel, value) => {
-        const el = document.querySelector(sel);
-        if (!el) return false;
-        el.value = value;
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        return true;
-      };
-      await setSelect('[data-test="invite-category"]', '个护家清');
-      const sub = document.querySelector('[data-test="invite-subcategory"] option:not([value=""])');
-      if (sub) await setSelect('[data-test="invite-subcategory"]', sub.value);
-      const third = document.querySelector('[data-test="invite-category3"] option:not([value=""])');
-      if (third) await setSelect('[data-test="invite-category3"]', third.value);
-      const level = document.querySelector('[data-test^="invite-level-"]');
-      if (level && !level.checked) level.click();
-      setInput('[data-test="invite-batch-phone"]', '15057937334');
-      setInput('[data-test="invite-batch-wechat"]', 'm1_verify_wx');
-      await new Promise(r => setTimeout(r, 700));
-      out.readyBeforeClick = !startBtn.disabled;
-      if (!startBtn.disabled) {
-        startBtn.click();
-        await new Promise(r => setTimeout(r, 1500));
-        const list2 = await window.shopilot.task.list();
-        const newest2 = list2.ok && list2.data.length ? list2.data[0] : null;
-        const all2 = [];
-        const flatten2 = list => (list || []).forEach(s => { all2.push(s); if (Array.isArray(s?.input?.steps)) flatten2(s.input.steps); });
-        flatten2(newest2?.steps || []);
-        const nav2 = all2.find(s => s.type === 'navigate');
-        const page2 = all2.find(s => s.type === 'waitForPage');
-        out.taskCount = list2.ok ? list2.data.length : -1;
-        out.navUrl = nav2?.input?.url || null;
-        out.urlIncludes = page2?.input?.urlIncludes || null;
-        out.hasSetInput = all2.some(s => s.type === 'setInput');
-        out.hasAiStep = all2.some(s => s.type === 'aiGenerate');
-        out.gateType = all2.find(s => s.type === 'waitForUserConfirmation')?.type || null;
-        if (newest2?.latestRun) await window.shopilot.task.cancel(newest2.latestRun.id);
-      }
-    }
-    await window.shopilot.browser.close(sid);
-    await window.shopilot.store.deletePermanent(sid);
-    await window.shopilot.store.purge(sid);
-    return out;
-  `)
-  check('达人广场地址可覆盖并持久化（写入 app_settings.invite.squareUrls）',
-    squareOverride.closed === true && squareOverride.saved?.['抖店'] === squareOverride.target,
-    JSON.stringify({ saved: squareOverride.saved, closed: squareOverride.closed, error: squareOverride.error }))
-  check('覆盖后的达人广场地址驱动邀约任务：navigate=覆盖地址、urlIncludes 同步派生为末段路径',
-    squareOverride.panel === true && squareOverride.navUrl === squareOverride.target &&
-    squareOverride.urlIncludes === 'daren-square' && squareOverride.readyBeforeClick === true &&
-    squareOverride.hasSetInput === true && squareOverride.hasAiStep === false &&
-    (squareOverride.scriptBox ? squareOverride.gateType === 'waitForUserConfirmation' : squareOverride.gateType === null),
-    JSON.stringify({ nav: squareOverride.navUrl, inc: squareOverride.urlIncludes, gate: squareOverride.gateType, panel: squareOverride.panel, displayed: squareOverride.displayed, cardFound: squareOverride.cardFound, ready: squareOverride.readyBeforeClick, scriptLen: squareOverride.scriptLen, manual: squareOverride.manualChecked, levels: squareOverride.levels, taskCount: squareOverride.taskCount, toasts: squareOverride.toasts, head: squareOverride.panelHead }))
-  check('邀约面板配置与启动门禁符合当前平台档案',
-    squareOverride.scriptBox
-      ? squareOverride.aiGate?.readonly === true && squareOverride.aiGate?.startDisabled === true && squareOverride.aiGate?.hint === true
-      : squareOverride.hasAiRadio === false && squareOverride.structuredPhone && squareOverride.structuredWechat &&
-        squareOverride.structuredMainCategory && squareOverride.structuredStrengths === 13,
-    JSON.stringify(squareOverride.aiGate))
-
-  // 恢复达人广场默认地址（避免影响后续用例）
-  const squareRestore = await cdp.evaluate(`
-    await window.shopilot.settings.set('invite.squareUrls', {});
-    return (await window.shopilot.settings.get('invite.squareUrls')).data?.value || {};
-  `)
-  check('达人广场覆盖可恢复默认（清空覆盖表）', Object.keys(squareRestore).length === 0, JSON.stringify(squareRestore))
-
 
   // 清理本段测试数据
   if (homeTest.storeId) {

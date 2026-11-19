@@ -490,7 +490,7 @@ export function applyEntityToStores(storeIds?: readonly string[]) {
 /**
  * overview:datacenter - 数据中心：汇总**所有店铺**的数据（只读）。
  * 数据来源都是本机既有表：stores / store_snapshots（任务 readText·readTable 的指标快照）/
- * task_runs（任务与邀约运行）。不做任何估算或补数：没有数据就如实返回空数组，由界面显示空状态。
+ * task_runs（任务运行）。不做任何估算或补数：没有数据就如实返回空数组，由界面显示空状态。
  */
 export function overviewDatacenterSummary() {
   const db = getDatabase()
@@ -558,18 +558,6 @@ export function overviewDatacenterSummary() {
     }
   }
 
-  // 邀约运行：用迁移 v33 的显式 kind（名称前缀只做展示，改名/智能体建任务不再影响统计）
-  const inviteWhere = "t.kind = 'creator_invite'"
-  const inviteByStatus = db.prepare(`
-    SELECT r.status, COUNT(*) c FROM task_runs r JOIN tasks t ON t.id = r.task_id
-    WHERE ${inviteWhere} GROUP BY r.status
-  `).all() as any[]
-  const inviteRecent = db.prepare(`
-    SELECT s.name AS storeName, t.name AS taskName, r.status, r.error_code, r.status_reason, r.started_at, r.finished_at
-    FROM task_runs r JOIN tasks t ON t.id = r.task_id LEFT JOIN stores s ON s.id = r.store_id
-    WHERE ${inviteWhere} ORDER BY r.rowid DESC LIMIT 10
-  `).all() as any[]
-
   // 任务运行（近 7 天）状态分布 + 最近失败
   const runsByStatus = db.prepare(
     'SELECT status, COUNT(*) c FROM task_runs WHERE started_at > ? GROUP BY status'
@@ -585,7 +573,6 @@ export function overviewDatacenterSummary() {
     totals,
     byPlatform,
     snapshots,
-    invite: { byStatus: inviteByStatus, recent: inviteRecent },
     runs: { byStatus: runsByStatus, recentIssues }
   }
 }

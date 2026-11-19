@@ -65,7 +65,7 @@ describe('A-M0 Agent contract', () => {
     expect(isMoneyActionText({ goal: '给供应商打款' })).toBe(true)
     expect(isMoneyActionText({ goal: '发票采集 · 抖店' })).toBe(false)
     expect(isMoneyActionText({ goal: '读取订单列表' })).toBe(false)
-    expect(isMoneyActionText({ goal: '发送邀约给达人' })).toBe(false)
+    expect(isMoneyActionText({ goal: '发送私信给客户' })).toBe(false)
     expect(isMoneyActionText({ goal: '删除本地测试店铺' })).toBe(false)
     expect(softwareActionNeedsApproval('deleteStorePermanent')).toBe(true)
     expect(softwareActionNeedsApproval('archiveStore')).toBe(false)

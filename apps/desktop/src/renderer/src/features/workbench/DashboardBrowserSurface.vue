@@ -177,7 +177,7 @@
           <div class="browser-panel-heading"><strong>收藏</strong><button type="button" @click="ws.refreshBookmarks()"><AppIcon name="refresh" :size="12" />刷新</button></div>
           <div v-if="entryRoutes.length" class="env-sec" data-test="entry-routes">
             <div class="env-h"><PlatformIcon :name="displayedPlatformName" :size="14" /><span class="entry-routes-title">{{ displayedPlatformName }} · 平台入口</span></div>
-            <button v-for="route in entryRoutes" :key="route.id" type="button" class="browser-panel-row entry-route" data-test="entry-route" @click="ws.navigate(route.url)"><span class="browser-panel-row-copy"><strong class="row-main">{{ route.title }}</strong><small>{{ shortUrl(route.url) }}</small></span><span class="browser-panel-row-action"><AppIcon name="chevron-right" :size="14" /></span></button>
+            <button v-for="route in entryRoutes" :key="route.url" type="button" class="browser-panel-row entry-route" data-test="entry-route" @click="ws.navigate(route.url)"><span class="browser-panel-row-copy"><strong class="row-main">{{ route.title }}</strong><small>{{ shortUrl(route.url) }}</small></span><span class="browser-panel-row-action"><AppIcon name="chevron-right" :size="14" /></span></button>
             <div class="env-note">平台入口由内置适配器提供，页面改版可能调整地址；失效可直接在下方自建收藏。</div>
           </div>
           <div v-if="!ws.bookmarks.length" class="browser-panel-empty"><img class="browser-state-art" :src="bookmarksArt" alt="暂无收藏" /><span>暂无收藏</span></div>
@@ -288,16 +288,6 @@
             <button type="button" class="mini-btn" data-test="diag-open-settings" @click="emit('open-settings', 'maintenance')">打开数据与维护 →</button>
           </div>
         </div>
-
-        <div v-else class="dashboard-browser-panel-body invite-panel-body">
-          <div class="browser-panel-heading"><strong>达人邀约</strong><button type="button" @click="inviteController.refreshInvite()"><AppIcon name="refresh" :size="12" />刷新</button></div>
-          <!--
-            配置 + 实时日志是独立组件：同一份视图也用在「应用商城 → 达人邀约」独立页。
-            达人邀约在后端隐藏窗口运行，这里只是配置入口，不再承担"打开店铺浏览器"的前置条件。
-          -->
-          <InvitePanelView v-if="ws.displayedStoreId" :controller="inviteController" @started="onInviteStarted" />
-          <div v-else class="browser-panel-empty invite-live-empty">先选择一家店铺，再配置并启动达人邀约。</div>
-        </div>
       </aside>
 
       <aside v-else class="dashboard-browser-panel right-panel collapsed panel-rail" data-test="right-panel" data-dashboard-test="dashboard-browser-panel" aria-label="已收起的店铺工作台侧栏">
@@ -386,8 +376,6 @@ import { platformHomeUrl } from '@shared/constants/platforms'
 import { DEFAULT_ZOOM_FACTOR, canControlDownload, clampZoomFactor, downloadStateLabel, formatFindProgress, formatZoomPercent, stepZoomFactor } from '@shared/browser-tools'
 import { useBrowserTabs } from './use-browser-tabs'
 
-import { useCreatorInvite } from './use-creator-invite'
-import InvitePanelView from '../invite/InvitePanelView.vue'
 import { useStoreWebviews, type OpenWebviewEntry, type ViewDiagnostic } from './use-store-webviews'
 import { resolveBrowserAddress } from './browser-address'
 import { mergeWebviewOrder } from './webview-order'
@@ -525,14 +513,13 @@ const homeUrl = computed(() => store.value
   // 优先级：用户在设置中心按平台覆盖 → 平台档案声明的具体首页（如抖店 trade/dashboard）→ 店铺后台地址
   ? platformHomeUrls.value[store.value.platform] || platformHomeUrl(store.value.platform) || store.value.adminUrl || ''
   : '')
-type PanelKey = 'bookmarks' | 'downloads' | 'env' | 'invite'
-const panel = ref<PanelKey>('invite')
+type PanelKey = 'bookmarks' | 'downloads' | 'env'
+const panel = ref<PanelKey>('bookmarks')
 const panelOpen = ref(true)
 const panelItems: Array<{ key: PanelKey; label: string; icon: string }> = [
   { key: 'bookmarks', label: '收藏', icon: 'star' },
   { key: 'downloads', label: '下载', icon: 'download' },
-  { key: 'env', label: '环境', icon: 'network' },
-  { key: 'invite', label: '达人邀约', icon: 'message' }
+  { key: 'env', label: '环境', icon: 'network' }
 ]
 const sessionState = ref({ kind: 'loading', label: '读取中', detail: '正在读取店铺会话状态' })
 interface ProxyLite { id: string; type: string; host: string; port: number; label: string | null; status: string; hasCredential: boolean; lastLatencyMs: number | null }
@@ -1036,22 +1023,15 @@ function handleWebviewFailure(item: OpenWebviewEntry, event: any): void {
 }
 
 
-// ---------- 达人邀约（状态/IPC 读写/校验/任务进度映射见 use-creator-invite.ts）----------
-// 配置与日志的模板已抽到 features/invite/InvitePanelView.vue（独立页复用同一份视图）。
-// 本组件只保留「平台入口」这条侧栏通用数据，以及店铺切换时的配置重载。
-const inviteController = useCreatorInvite({ store })
-const {
-  entryRoutes,
-  displayedPlatformName,
-  refreshSquareUrls,
-  loadInviteCategoryTrees,
-  refreshEntryRoutes,
-  loadInviteConfig
-} = inviteController
-
-/** 开始邀约成功后的界面反馈：日志区已由 composable 刷新，这里只同步一次任务数据。 */
-function onInviteStarted(): void {
-  void ws.refreshTasks()
+// 侧栏「平台入口」：由内置适配器按店铺平台提供
+const entryRoutes = ref<Array<{ title: string; url: string }>>([])
+const displayedPlatformName = computed(() => store.value?.platform || '')
+async function refreshEntryRoutes() {
+  const storeId = ws.displayedStoreId
+  if (!storeId) { entryRoutes.value = []; return }
+  const result = await window.shopilot.bookmark.entryRoutes(storeId)
+  if (ws.displayedStoreId !== storeId) return
+  entryRoutes.value = result.ok ? (result.data.routes || []) : []
 }
 function submitUrl() {
   const resolved = resolveBrowserAddress(urlDraft.value)
@@ -1075,7 +1055,6 @@ function selectPanel(next: PanelKey) {
   if (next === 'bookmarks') void refreshEntryRoutes()
   if (next === 'downloads') void ws.refreshDownloads()
   if (next === 'env') void refreshEnvironment()
-  if (next === 'invite') void ws.refreshTasks()
 }
 
 function togglePanel() {
@@ -1092,17 +1071,6 @@ async function setPanelOpen(next: boolean) {
 }
 function openPanel(next: PanelKey) { panel.value = next; void setPanelOpen(true); selectPanel(next) }
 
-/**
- * 打开右侧「达人邀约」面板（应用商城已不再提供独立页，通知/外部入口统一走这里）。
- * 指定店铺时先切到那家店；切换失败也要把面板打开，不静默什么都不做。
- */
-async function openInvitePanel(storeId?: string | null): Promise<void> {
-  if (storeId && ws.displayedStoreId !== storeId) {
-    try { await ws.showStore(storeId) } catch { /* 店铺可能已删除：仍然切面板，由面板如实报错 */ }
-  }
-  openPanel('invite')
-}
-defineExpose({ openInvitePanel })
 function onBrowserKeydown(event: KeyboardEvent) {
   inputDiagnostic('keydown', describeKeyboardEvent(event))
   if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'b') { event.preventDefault(); togglePanel(); return }
@@ -1540,17 +1508,15 @@ watch(() => ws.activeTab?.url, value => {
 }, { immediate: true })
 watch(() => confirmations.value.length, count => { if (count > 0) panelOpen.value = true })
 // 宿主不再随切页销毁（页面状态要留住），因此"回到浏览器页时重读设置"必须显式做：
-// 平台首页地址、达人广场地址、类目树都可能刚在设置中心被改过，靠旧的"重新挂载"刷新已经不成立。
+// 平台首页地址可能刚在设置中心被改过，靠旧的"重新挂载"刷新已经不成立。
 watch(() => props.active, active => {
   if (!active) return
   void refreshPlatformHomeUrls()
-  void refreshSquareUrls()
-  void loadInviteCategoryTrees()
   void refreshEntryRoutes()
   if (panel.value === 'env') void refreshEnvironment()
 })
 watch(() => ws.proxyEpoch, () => { if (panel.value === 'env') void refreshEnvironment() })
-watch(() => ws.displayedStoreId, () => { verifyItems.value = []; void loadInviteConfig(); if (panel.value === 'env') void refreshEnvironment(); if (panel.value === 'bookmarks') void refreshEntryRoutes() })
+watch(() => ws.displayedStoreId, () => { verifyItems.value = []; if (panel.value === 'env') void refreshEnvironment(); if (panel.value === 'bookmarks') void refreshEntryRoutes() })
 watch(() => panel.value, value => { if (value === 'env') void refreshEnvironment() })
 onMounted(async () => {
   const saved = await window.shopilot.settings.get('ui.rightPanelCollapsed')
@@ -1568,10 +1534,7 @@ onMounted(async () => {
   void ws.refreshTasks()
   void ws.refreshSecurity()
   void refreshPlatformHomeUrls()
-  void refreshSquareUrls()
-  void loadInviteCategoryTrees()
   void refreshEntryRoutes()
-  void loadInviteConfig()
 })
 
 onBeforeUnmount(() => {
@@ -1825,13 +1788,8 @@ onBeforeUnmount(() => {
 .verify-item { display: flex; align-items: center; gap: 7px; padding: 6px 0; }.verify-status-icon { width: 17px; height: 17px; flex: 0 0 17px; object-fit: contain; }.cf-btns { display: flex; flex-wrap: wrap; gap: 6px; }.cf-btns.wrap { gap: 6px; }.cf-btns .mini-btn { margin-top: 0; }.ck-search { width: 100%; min-height: 28px; margin-top: 7px; padding: 0 7px; font-size: 9px; }.cookie-count { margin: 5px 0; }.ck-item { padding: 5px 0; }.ck-flag { margin-left: 4px; padding: 1px 3px; border: 1px solid var(--dash-border); border-radius: 4px; color: var(--dash-text-muted); font-size: 8px; }.danger-btn { border-color: rgba(217,45,32,.35); color: #d92d20; }
 .browser-panel-link { width: 100%; margin-top: 12px; padding: 8px 0; border: 0; border-radius: 6px; background: rgba(124, 92, 255, .1); color: #5b3df5; font-size: 10px; cursor: pointer; }
 .browser-panel-link:hover, .browser-panel-link:focus-visible { background: rgba(124, 92, 255, .18); color: #4326d9; outline: none; }
-.invite-panel { min-width: 0; }.invite-config-sec { padding-bottom: 12px; }.invite-config-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 7px 0 9px; }.invite-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 8px; }.invite-field { display: flex; min-width: 0; flex-direction: column; gap: 4px; color: var(--dash-text-muted); font-size: 10px; }.invite-field input,.invite-field select,.invite-field textarea { min-width: 0; height: 29px; padding: 0 7px; border: 1px solid var(--dash-border); border-radius: 6px; background: #ffffff; color: var(--dash-text-soft); font-size: 10px; }.invite-field textarea { height: auto; min-height: 44px; padding: 6px 7px; line-height: 1.5; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }.invite-field input:focus,.invite-field select:focus,.invite-field textarea:focus { border-color: rgba(145,113,255,.78); outline: none; box-shadow: 0 0 0 2px rgba(145,113,255,.14); }.invite-choice-group { margin-top: 9px; color: var(--dash-text-muted); font-size: 10px; }
-.invite-script-group textarea { width: 100%; box-sizing: border-box; min-height: 64px; margin-top: 6px; padding: 6px 7px; border: 1px solid var(--dash-border); border-radius: 6px; background: #ffffff; color: var(--dash-text-soft); font: inherit; font-size: 10px; line-height: 1.5; resize: vertical; }
-.invite-script-group textarea:focus { border-color: rgba(145,113,255,.78); outline: none; box-shadow: 0 0 0 2px rgba(145,113,255,.14); }
-.invite-script-group textarea[readonly] { background: #f7f8fa; color: var(--dash-text-muted); }
-.invite-script-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-.invite-script-row select { min-width: 0; flex: 1; height: 26px; padding: 0 6px; border: 1px solid var(--dash-border); border-radius: 6px; background: #ffffff; color: var(--dash-text-soft); font: inherit; font-size: 9.5px; }
-.invite-ai-hint { margin-top: 5px; color: #b54708; }.invite-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }.inv-chip { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 6px; border: 1px solid rgba(111,137,177,.22); border-radius: 999px; background: #f7f9fd; color: var(--dash-text-muted); cursor: pointer; font-size: 9px; }.inv-chip input { position: absolute; opacity: 0; pointer-events: none; }.inv-chip.on { border-color: rgba(135,102,246,.72); background: rgba(111,77,225,.18); color: #4c1d95; }.invite-missing { margin: 8px 0 0; padding: 7px 8px 7px 21px; border: 1px solid rgba(242,165,87,.2); border-radius: 7px; background: rgba(245,158,11,.12); color: #92400e; font-size: 9px; line-height: 1.5; }.invite-start-row { display: flex; align-items: center; gap: 8px; margin-top: 9px; }.entry-routes-title { margin-left: 6px; }.entry-route { min-height: 42px; padding-left: 4px; }.invite-live-sec { padding: 3px 2px 12px; border-bottom: 0; }.invite-live-empty { min-height: 150px; padding: 12px; line-height: 1.6; }.invite-live-stuck { padding: 8px 9px; border: 1px solid rgba(242,165,87,.24); border-radius: 7px; background: rgba(245,158,11,.12); color: #92400e; font-size: 10px; line-height: 1.45; }.step-row { display: flex; align-items: flex-start; gap: 7px; padding: 7px 0 0 3px; }.s-ico { width: 17px; flex: 0 0 17px; text-align: center; font-size: 11px; }.tc-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }.invite-message { padding: 5px 0 2px; line-height: 1.5; white-space: normal; }.log-box { max-height: 210px; margin-top: 8px; padding: 7px 8px; overflow-y: auto; border: 1px solid var(--dash-border); border-radius: 7px; background: #f7f9fd; }.log-line { color: #4a5568; font-family: Consolas, monospace; font-size: 9px; line-height: 1.6; overflow-wrap: anywhere; }.invite-unavailable { padding: 10px 2px; border-bottom: 0; }.invite-unavailable .mini-btn { margin-top: 8px; }
+.entry-routes-title { margin-left: 6px; } .entry-route { min-height: 42px; padding-left: 4px; }
+
 @keyframes dashboard-browser-spin { to { transform: rotate(360deg); } }
 @media (max-width: 820px) {
   .dashboard-browser-surface { padding: 12px 14px 16px; }
@@ -1862,25 +1820,7 @@ onBeforeUnmount(() => {
   .dashboard-tabs-batch { position: absolute; right: 8px; top: 8px; z-index: 3; }
   .dashboard-browser-panel-tabs button { font-size: 9px; }
 }
-/* ===== 达人邀约侧栏（2026-10-25 起唯一入口）：紧凑步骤导航 + 单步显示 + 日志折叠 =====
-   应用商城的独立邀约页已下线，样式只保留侧栏这一处。 */
-.invite-panel-body .invite-panel-steps { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; margin-top: 8px; }
-.invite-panel-body .invite-panel-step { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 5px 4px; border: 1px solid var(--dash-border); border-radius: 7px; background: var(--dash-surface); color: var(--dash-text-muted); font-size: 10px; font-weight: 600; cursor: pointer; transition: background .12s, color .12s, border-color .12s; }
-.invite-panel-body .invite-panel-step b { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 50%; background: var(--dash-border); color: var(--dash-text); font-size: 9px; }
-.invite-panel-body .invite-panel-step:hover { border-color: var(--dash-text-muted); }
-.invite-panel-body .invite-panel-step.on { background: rgba(59,130,246,.12); border-color: rgba(59,130,246,.5); color: #1d4ed8; }
-.invite-panel-body .invite-panel-step.on b { background: #3b82f6; color: #fff; }
-.invite-panel-body .invite-panel-step:focus-visible { outline: 2px solid rgba(59,130,246,.55); outline-offset: 1px; }
-.invite-panel-body .invite-panel-next { margin-top: 10px; display: flex; justify-content: flex-end; }
-.invite-panel-body .invite-live-toggle { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; background: transparent; padding: 0; text-align: left; cursor: pointer; font: inherit; color: inherit; }
-.invite-panel-body .invite-live-toggle:focus-visible { outline: 2px solid rgba(59,130,246,.55); outline-offset: 2px; border-radius: 4px; }
-.invite-panel-body .invite-live-caret { margin-left: auto; font-size: 9px; color: var(--dash-text-muted); }
-.invite-panel-body .invite-live-sec.collapsed { padding-bottom: 6px; }
-/* 邀约记录视图（2026-10-21 用户要求：不显示步骤，显示每位达人的处理结果） */
-.invite-panel-body .invite-live-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0 4px; font-size: 10px; color: var(--dash-text-soft); }
-.invite-panel-body .log-line.log-ok { color: #027a48; }
-.invite-panel-body .log-line.log-skip { color: #b54708; }
-.invite-panel-body .log-line.log-fail { color: #b42318; }
+
 
 /* ============================================================================
    2026-11 统一风收敛（追加覆盖，不动任何类名与锚点）

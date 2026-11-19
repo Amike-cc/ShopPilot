@@ -81,7 +81,7 @@ function clearIdleCloseTimer(storeId: string): void {
  * 用户切到别的店铺后，把刚才那家关干净（2026-10-16 用户要求：离开就关、回来是干净的）。
  *
  * 两条边界：
- *   ① **不打断正在用它的东西**：采集/邀约任务、采集专用页、下载、独立窗口都会在
+ *   ① **不打断正在用它的东西**：采集任务、采集专用页、下载、独立窗口都会在
  *      storeLifecycleBlockReasons 里留下理由——有理由就先不关，每 5 秒回看一眼，
  *      等它自己空下来再关（最多等 10 分钟，超时交给既有 reap 机制，绝不强杀任务）。
  *   ② 用户又切回来了（displayedStoreId 变回它）→ 立刻放弃关闭，别把用户正在看的页面关掉。
@@ -338,7 +338,7 @@ function tabSnapshot(tab: Tab, keepAliveIds: Set<string>) {
     guestAttached: !!tab.webContents && !tab.webContents.isDestroyed() && tab.guestAttached === true,
     // 采集专用标签页：渲染层据此"挂隐藏 webview 但不进标签栏、不当作活动页"
     internal: tab.internal === true,
-    // 后台工作页（达人邀约）：主进程隐藏窗口承载，渲染层连隐藏 webview 都不该挂
+    // 后台工作页（会话维护等）：主进程隐藏窗口承载，渲染层连隐藏 webview 都不该挂
     worker: tab.worker === true
   }
 }
@@ -417,7 +417,7 @@ export function openStoreBrowser(storeId: string, opts: { display?: boolean; sou
   if (opts.source === 'renderer') pageLeases.claimByUser(storeId)
   // display:false = 只把店铺"打开"（建 session/标签、放行排队任务），**不把它显示出来**。
   // ⚠ 只给"不需要用户看着"的调用方用：渲染层会把它的 webview 留着但隐藏（DOM overlay 只
-  // 影响可见性，不再摘除页面），需要真实点击的自动化（采集任务/邀约）应当显示店铺，
+  // 影响可见性，不再摘除页面），需要真实点击的自动化（采集任务等）应当显示店铺，
   // 否则用户看不到点击落在哪，页面被平台因"不可见"而停摆时也无从判断。
   if (opts.display === false) {
     scheduleStoreReap(storeId)
@@ -764,7 +764,7 @@ export async function registerWebview(
   const tab = state?.tabs.get(tabId)
   if (!state || !tab) throw new Error('Tab not found')
   // 后台工作页的页面在隐藏 BrowserWindow 里，渲染层一旦挂 webview 就会把 guest 抢走，
-  // 正在跑的邀约立刻失去页面。这里直接拒绝，而不是让两边打架。
+  // 正在跑的后台任务立刻失去页面。这里直接拒绝，而不是让两边打架。
   if (tab.worker === true) throw new Error('IPC_FORBIDDEN: 后台工作页不接受渲染层挂载')
   if (!Number.isInteger(webContentsId) || webContentsId <= 0) throw new Error('INVALID_ARGUMENT: webContentsId 无效')
 
@@ -1099,7 +1099,7 @@ export function activateTab(storeId: string, tabId: string): void {
   if (!state) throw new Error('Browser not open for this store')
   const tab = state.tabs.get(tabId)
   if (!tab) throw new Error('Tab not found')
-  // 内部页（采集专用页 / 邀约后台页）不是用户的标签页，不能被激活成"当前页"：
+  // 内部页（采集专用页 / 后台工作页）不是用户的标签页，不能被激活成"当前页"：
   // 否则标签栏会高亮一个看不见的页，截图/地址栏也会指错对象。
   if (tab.internal === true) {
     storeLifecycle.used(storeId, 'background')
@@ -1224,7 +1224,7 @@ export function closeTabs(storeId: string, input: CloseTabsInput): CloseTabsResu
   if (!state) return { closed: 0, skippedPinned: 0, remaining: 0, nothingToClose: true }
 
   // 先取快照（先拷贝再逐个关：closeTab 会改 state.tabs，遍历 Map 时删元素不可靠）。
-  // worker 页（邀约后台页）永远不进关闭候选：它对渲染层不可见，「关闭全部/关闭其他」
+  // worker 页（后台工作页）永远不进关闭候选：它对渲染层不可见，「关闭全部/关闭其他」
   // 的语义是"用户的标签页"，绝不能把正在跑的后台任务顺手杀掉。
   const plan = planTabClose(Array.from(state.tabs.values()).filter(tab => tab.worker !== true), input)
   const includePinned = input.includePinned === true
@@ -1320,8 +1320,8 @@ export function navigateTab(storeId: string, tabId: string, url: string): void {
   if (!state) throw new Error('Browser not open for this store')
   const tab = state.tabs.get(tabId)
   if (!tab) throw new Error('Tab not found')
-  // worker 页（邀约后台页）的导航由后台页模块自己管理；渲染层不允许把隐藏页导走——
-  // 否则一次渲染层状态错乱就能把正在跑的邀约劫持到任意 URL（2026-10-21 审查 P1-6）。
+  // worker 页（后台工作页）的导航由后台页模块自己管理；渲染层不允许把隐藏页导走——
+  // 否则一次渲染层状态错乱就能把正在跑的后台任务劫持到任意 URL（2026-10-21 审查 P1-6）。
   if (tab.worker === true) throw new Error('后台运行页由系统管理，不允许导航')
 
   const safeUrl = assertNavigableUrl(url)

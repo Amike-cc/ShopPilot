@@ -8,7 +8,7 @@ import { shouldUseInternalRunTab, USER_FACING_STEP_TYPES } from '../../packages/
  * 采集一开始就把用户正在看的页面切走。修法是改用**采集专用页**
  * （`createTab(..., { activate:false, internal:true })`，渲染层隐藏挂载）。
  *
- * 但隐藏页有前提：**用户全程不需要看那一页**。含确认/镜像核对的任务必须可见，
+ * 但隐藏页有前提：**用户全程不需要看那一页**。含确认门禁的任务必须可见，
  * 否则用户要对着一个看不见的页面点确认。这条边界就是本文件锁的东西。
  */
 describe('任务运行标签页形态：什么时候允许隐藏跑', () => {
@@ -26,11 +26,10 @@ describe('任务运行标签页形态：什么时候允许隐藏跑', () => {
 
   it('含「用户要看着页面」的步骤 → **必须**用可见标签页', () => {
     expect(shouldUseInternalRunTab([{ type: 'navigate' }, { type: 'waitForUserConfirmation' }])).toBe(false)
-    expect(shouldUseInternalRunTab([{ type: 'mirrorTabUrl' }, { type: 'clickByText' }])).toBe(false)
   })
 
-  it('两种"用户要看"的步骤都在白名单里（改这里必须同时改规则，不许只改一边）', () => {
-    expect([...USER_FACING_STEP_TYPES].sort()).toEqual(['mirrorTabUrl', 'waitForUserConfirmation'])
+  it('"用户要看"的步骤都在白名单里（改这里必须同时改规则，不许只改一边）', () => {
+    expect([...USER_FACING_STEP_TYPES].sort()).toEqual(['waitForUserConfirmation'])
   })
 
   it('脏数据不炸：缺 type / type 非字符串 / 空数组', () => {

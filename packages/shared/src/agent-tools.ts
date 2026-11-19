@@ -81,7 +81,6 @@ export const AGENT_TOOL_CATALOG: readonly AgentToolSpec[] = [
   { type: 'deleteSkill', label: '删除技能', description: '删除技能', example: '{"type":"deleteSkill","skillId":"skill_..."}' },
   { type: 'createPlugin', label: '制作插件', description: '把多个技能打包成插件', example: '{"type":"createPlugin","name":"店铺日报","description":"...","skillIds":["skill_..."]}' },
   { type: 'listPlugins', label: '查看插件', description: '列出插件及其技能', example: '{"type":"listPlugins"}' },
-  { type: 'runInvite', label: '发送达人邀约', description: '按店铺已保存的邀约配置由主 Agent 默认直接构造任务并运行（提交类，额度用尽自动停止）', example: '{"type":"runInvite","storeId":"...","count":5}' },
   { type: 'getJobDetail', label: '查看 Job 详情', description: '读取某个 Job 的状态、执行者、步骤结果和是否需要人工确认', example: '{"type":"getJobDetail","jobId":"job_..."}' },
   { type: 'jobFeedback', label: '提交 Job 反馈', description: '给 Job 结果打分并可写纠正意见（可进入记忆学习，仍需人工审核）', example: '{"type":"jobFeedback","jobId":"job_...","rating":5,"correction":"下次按店铺分组汇总"}' },
   { type: 'reviewJobResult', label: '审阅 Job 结果', description: '通过或驳回某条 Job 结果的审阅（需要用户确认）', example: '{"type":"reviewJobResult","resultId":"res_...","approved":true}' },
@@ -91,8 +90,8 @@ export const AGENT_TOOL_CATALOG: readonly AgentToolSpec[] = [
   { type: 'updatePlugin', label: '修改插件', description: '改插件名称、说明或成员技能（插件只是技能分组；需要用户确认）', example: '{"type":"updatePlugin","name":"店铺日报","skillNames":["每日巡检"]}' },
   { type: 'deletePlugin', label: '删除插件', description: '删除插件但保留成员技能（需要用户确认）', example: '{"type":"deletePlugin","name":"店铺日报"}' },
   { type: 'updateTask', label: '修改任务', description: '改任务名称、店铺范围、步骤或计划；有运行中记录时不能改步骤（需要用户确认）', example: '{"type":"updateTask","taskId":"task_...","name":"库存巡检（改）"}' },
-  { type: 'overviewStats', label: '查看概览统计', description: '读取首页概览统计（店铺/任务/邀约等本机计数）', example: '{"type":"overviewStats"}' },
-  { type: 'overviewDatacenter', label: '查看数据中心', description: '读取所有店铺的分布、指标快照与任务/邀约运行汇总', example: '{"type":"overviewDatacenter"}' },
+  { type: 'overviewStats', label: '查看概览统计', description: '读取首页概览统计（店铺/任务等本机计数）', example: '{"type":"overviewStats"}' },
+  { type: 'overviewDatacenter', label: '查看数据中心', description: '读取所有店铺的分布、指标快照与任务运行汇总', example: '{"type":"overviewDatacenter"}' },
   { type: 'overviewInvoiceCenter', label: '查看发票中心', description: '读取待开票清单（来自发票页快照，没有采集就如实为空）', example: '{"type":"overviewInvoiceCenter"}' },
   { type: 'applyEntity', label: '回填店铺主体', description: '把已采到的营业执照主体写进店铺记录：空则填、一致不动、不一致不覆盖（需要用户确认）', example: '{"type":"applyEntity"}' },
   { type: 'qualityMetrics', label: '查看质量指标', description: '读取 Job、记忆、技能的本地质量指标', example: '{"type":"qualityMetrics"}' },
@@ -109,7 +108,6 @@ export const AGENT_TOOL_CATALOG: readonly AgentToolSpec[] = [
 export const AGENT_SKILL_FORBIDDEN_STEPS: readonly string[] = [
   'createSkill', 'runSkill', 'updateSkill', 'deleteSkill',
   'createPlugin', 'listPlugins', 'listSkills', 'listTools',
-  'runInvite',
   'resumeJob', 'jobFeedback',
   'memoryRebuild', 'memorySnapshot'
 ]

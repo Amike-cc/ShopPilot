@@ -1,6 +1,6 @@
 {
   "name": "shopilot",
-  "version": "0.9.47",
+  "version": "0.9.48",
   "description": "ShopPilot - 电商店铺浏览器工作台",
   "private": true,
   "packageManager": "pnpm@10.34.7",
@@ -38,10 +38,7 @@
     "test:watch": "vitest",
     "test:custom-local": "node tools/acceptance/custom-task-local-verify.js",
     "test:maintenance-local": "node tools/acceptance/maintenance-cache-local-verify.js",
-    "test:invite-douyin-local": "node tools/acceptance/douyin-invite-local-verify.js",
     "test:customer-service-switch": "node tools/acceptance/customer-service-switch-local-verify.js",
-    "test:invite-live-log": "node tools/acceptance/invite-live-log-verify.js",
-    "test:invite-v2-smoke": "node tools/acceptance/creator-invite-smoke.js",
     "test:custom-realclick": "node tools/acceptance/custom-task-real-click-verify.js",
     "test:browser-tools": "node tools/acceptance/browser-tools-cdp-verify.js",
     "test:webview-attach": "node tools/acceptance/webview-attach-local-verify.js",

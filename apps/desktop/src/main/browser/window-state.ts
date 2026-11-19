@@ -56,7 +56,7 @@ export interface Tab {
    */
   internal?: boolean
   /**
-   * 后台工作页（达人邀约专用）：由主进程自己的**隐藏 BrowserWindow** 承载，
+   * 后台工作页（会话维护等）：由主进程自己的**隐藏 BrowserWindow** 承载，
    * 不依赖渲染层挂 `<webview>`、不进标签栏、不抢活动位，也不会让主界面切到店铺浏览器。
    *
    * 与 internal（采集专用页）的区别：internal 仍要渲染层挂隐藏 webview 才有页面；

@@ -5,8 +5,7 @@
 
 import { canRetryStepInPlace, shouldUseInternalRunTab } from '@shared/agent-step-effects'
 import { logMain } from '../services/logger'
-import { createTab, getTabWebContents, getStoreTabs, activateTab, getActiveTabId, waitForTabWebContents, setStoreTaskActivity, acquireCollectionTab, acquireBackgroundPage } from '../browser/window-manager'
-import { getTaskKindDefinition } from './task-kinds'
+import { createTab, getTabWebContents, getStoreTabs, activateTab, getActiveTabId, waitForTabWebContents, setStoreTaskActivity, acquireCollectionTab } from '../browser/window-manager'
 import { waitForStoreSessionReady } from '../browser/session-manager'
 import * as TaskStore from './task-store'
 import { isInternalRunTab } from './task-step-dom'
@@ -68,8 +67,8 @@ export async function execute(run: RunHandle): Promise<void> {
     else transition(run, 'running', '从失败步骤恢复，跳过已完成步骤')
 
     // 任务运行标签页：**按店铺复用**（此前每个 run 新建一个、从不回收——实测一天下来
-    // 堆了 10 个渲染进程、约 1.5GB 内存）。复用不影响步骤正确性：抖店流程第 1 步就是
-    // navigate、微信流程第 1 步是 mirrorTabUrl，都会把页面重新加载到目标地址。
+    // 堆了 10 个渲染进程、约 1.5GB 内存）。复用不影响步骤正确性：需要导航的流程
+    // 第一步就是 navigate，会把页面重新加载到目标地址。
     const firstStep = run.steps[run.startFrom]
     const requestedTabId = firstStep?.type === 'useTab' && typeof firstStep.input?.tabId === 'string'
       ? String(firstStep.input.tabId)
@@ -91,18 +90,6 @@ export async function execute(run: RunHandle): Promise<void> {
     if (requestedTabId) {
       // Agent 计划显式绑定生成计划时的标签页；不新建 about:blank 再切换，避免误读其他页面。
       run.tabId = requestedTabId
-    } else if (getTaskKindDefinition(run.taskKind)?.surface === 'background') {
-      /**
-       * 后台执行面（达人邀约等）：页面由主进程隐藏 BrowserWindow 承载，
-       * 登记成 internal+worker 标签页——不进标签栏、不抢活动位、不触发工作台切页，
-       * 用户没打开这家店也能跑。
-       *
-       * 与采集专用页（acquireCollectionTab）的区别：后者仍依赖渲染层挂隐藏 `<webview>`，
-       * 用户停在欢迎页/没开这家店时没有页面可用；后台执行面不能有这种前置条件。
-       */
-      run.tabId = tabExists(run.tabId)
-        ? run.tabId!
-        : acquireBackgroundPage(run.storeId, { purpose: run.taskKind }).tabId
     } else if (internalRun) {
       /**
        * **采集专用页**（2026-10-15 用户要求「采集数据的时候不要影响浏览器使用」）。
@@ -233,8 +220,7 @@ export async function execute(run: RunHandle): Promise<void> {
      * 运行终态文案：业务类型可把「停止码 / 完成轮数」带进 statusReason，
      * 通知中心/批次页不用再翻 task_step_results 才能说清"为什么停"。
      */
-    const successReason = getTaskKindDefinition(run.taskKind)?.successReason?.(run) || '全部步骤完成'
-    transition(run, 'succeeded', successReason)
+    transition(run, 'succeeded', '全部步骤完成')
   } catch (e: any) {
     try {
       logMain('error', `[task] 引擎异常 run=${run.runId} task=${run.taskId} store=${run.storeId}：${String(e?.stack || e?.message || e).slice(0, 500)}`)

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { classifyTaskError, KNOWN_ERROR_CODES } from '../../apps/desktop/src/main/tasks/error-classifier'
 
@@ -19,8 +19,8 @@ vi.mock('electron', async () => {
  *
  * 背景：`TASK_QUOTA_EXCEEDED` 同时承担了三种含义——
  *   ① 页面明示额度不足；② 额度文案**读不到数字**；③ 「确认发送」按钮**因任何原因**禁用。
- * 而它是邀约 loop 的 `stopOn` 之一，命中即"按预期成功收尾"。于是②③会变成
- * **任务报成功、一位邀约都没发出去**，用户毫不知情。
+ * 而它是 loop 的 `stopOn` 常见成员，命中即"按预期成功收尾"。于是②③会变成
+ * **任务报成功、一步都没执行**，用户毫不知情。
  *
  * 修法：②③改用独立码（`TASK_QUOTA_UNREADABLE` / `TASK_TARGET_DISABLED_UNCERTAIN`），
  * 并且这两个码**绝不能**进任何 stopOn——否则等于没改。本文件把这条边界焊死。
@@ -54,22 +54,12 @@ describe('额度/禁用语义边界', () => {
     }
   })
 
-  it('两个新码不得出现在任何步骤档案的 stopOn 里（进了就等于静默假成功）', () => {
-    const dir = resolve('packages/shared/src')
-    const files = readdirSync(dir).filter(f => f.endsWith('.ts'))
-    const stopOnLines: string[] = []
-    for (const f of files) {
-      const src = readFileSync(resolve(dir, f), 'utf8')
-      for (const line of src.split(/\r?\n/)) {
-        if (/stopOn\s*:/.test(line)) stopOnLines.push(`${f}: ${line.trim()}`)
-      }
-    }
-    // 至少要扫到已知的两处（防止"文件改名/结构变了导致这条测试空转"）
-    expect(stopOnLines.length).toBeGreaterThan(0)
-    for (const line of stopOnLines) {
-      for (const code of NEW_CODES_NOT_IN_STOP_ON) {
-        expect(line, `stopOn 里出现了「读失败/归因不明」类错误码 → 会静默报成功：${line}`).not.toContain(code)
-      }
+  it('两个新码不得成为引擎默认的"按预期收工"码（默认 stopOn 为空）', () => {
+    // 引擎不内置任何 stopOn：收工码必须由任务作者显式声明；默认空数组意味着
+    // 「额度读不到/归因不明」永远不会被当成成功收尾。
+    expect(ENGINE_SRC).toMatch(/const stopOn: string\[\] = Array\.isArray\(input\.stopOn\) \? input\.stopOn\.map\(String\) : \[\]/)
+    for (const code of NEW_CODES_NOT_IN_STOP_ON) {
+      expect(ENGINE_SRC).not.toContain(`stopOn: ['${code}'`)
     }
   })
 
@@ -82,30 +72,13 @@ describe('额度/禁用语义边界', () => {
     expect(runner).toMatch(/quotaDisabledIncludes/)
   })
 
-  it('requireEnabled 的额度判定必须由**档案显式声明**，且抖店确有声明（否则日常额度用尽会报失败）', async () => {
-    const { inviteProfileFor, isBatchProfile } = await import('@shared/constants/invite')
-    const douyin = inviteProfileFor('抖店')!
-    // 抖店/快手都是 batch-list 档案：收窄一次才能读到批量流专属的额度声明字段。
-    if (!isBatchProfile(douyin)) throw new Error('抖店应为 batch-list 档案')
-    // 抖店实测：额度用尽 = 「确认发送」禁用且读不到浮层说明 → 只能靠档案级声明
-    expect(douyin.quotaDisabledMeansExhausted).toBe(true)
-    // 快手走 requireQuota（页面明示数字），不该也不需要这条声明
-    const kuaishou = inviteProfileFor('快手小店')!
-    if (!isBatchProfile(kuaishou)) throw new Error('快手小店应为 batch-list 档案')
-    expect(kuaishou.quotaDisabledMeansExhausted).toBeUndefined()
-
-    // 构建出的步骤：抖店 2026-10-21 起改「逐人沟通」，没有"确认发送"按钮，
-    // 因此**不生成 requireEnabled**——宁可不判断额度，也不套用错误的语义。
-    // 档案上的 quotaDisabledMeansExhausted 保留给旧的抽屉流（若回滚），这里只钉住"不被误用"。
-    const { buildInviteTaskPayload, normalizeInviteTaskConfig } = await import('@shared/invite-task')
-    const config = normalizeInviteTaskConfig('batch-list', {
-      category: '美妆', levels: ['LV0'], count: 2, script: '你好', scriptMode: 'manual',
-      batchContact: '张三', batchPhone: '13800138000', batchWechat: 'wx'
-    })
-    const payload = buildInviteTaskPayload({ profile: douyin, storeId: 'store_a', squareUrl: douyin.pageUrl, config })
-    expect(payload).not.toBeNull()
-    expect(JSON.stringify(payload!.steps)).not.toContain('requireEnabled')
-    expect(JSON.stringify(payload!.steps)).toContain('在线沟通')
+  it('requireEnabled 的额度判定必须由步骤显式声明（不靠猜）', () => {
+    const schema = readFileSync(resolve('apps/desktop/src/main/tasks/task-step-schemas.ts'), 'utf8')
+    expect(schema).toContain('quotaDisabledIncludes')
+    expect(schema).toContain('disabledMeansQuota')
+    // 显式声明才按额度收工；否则报 UNCERTAIN，让用户看到失败而不是假成功
+    expect(ENGINE_SRC).toContain('const meansQuota =')
+    expect(ENGINE_SRC).toContain('TASK_TARGET_DISABLED_UNCERTAIN')
   })
 
   it('"额度读不到"与"额度不足"是两个不同的码（前者不在 stopOn 语义内）', () => {

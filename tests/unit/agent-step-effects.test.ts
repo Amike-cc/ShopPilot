@@ -16,13 +16,13 @@ import { NON_RESUMABLE_TYPES } from '../../apps/desktop/src/main/tasks/task-step
  *
  * 背景：这条边界原先有三份不一致的实现——`deriveJobRisk` 只按文案正则、
  * 引擎的 `NON_RESUMABLE_TYPES` 有 13 项、规划器只有 click/clickByText 两项。
- * 结果是 `"type":"clickByText"` / `setInput` / `typeText` / `aiGenerate` 等步骤
+ * 结果是 `"type":"clickByText"` / `setInput` / `typeText` 等步骤
  * 被判成 `read`：可派给只读执行者，且不置 `side_effect_started` → 允许"安全恢复"
  * 从第 0 步重放 → 重复点击/重复写入。
  */
 
 const CLICK_LIKE = ['click', 'clickByText', 'clickAll', 'clickIfPresent']
-const WRITE_LIKE = ['setInput', 'typeText', 'ensureRows', 'ensureRowsById', 'fillDraft', 'aiGenerate']
+const WRITE_LIKE = ['setInput', 'typeText', 'ensureRows', 'ensureRowsById', 'fillDraft']
 
 describe('agent-step-effects：单一事实来源', () => {
   it('引擎的 NON_RESUMABLE_TYPES 就是 shared 的这个集合（集合同一性，不是"内容恰好一样"）', () => {
@@ -86,6 +86,6 @@ describe('deriveJobRisk：步骤类型是权威信号', () => {
   it('提交/资金类文案继续判 submit（优先级最高）', () => {
     expect(deriveJobRisk({ goal: '发布商品', inputSummary: {}, browserTask: null })).toBe('submit')
     expect(deriveJobRisk({ goal: '目标C', inputSummary: {}, browserTask: browserTask([{ type: 'clickByText' }]), idempotencyKey: '提交订单' } as any)).toBe('write')
-    expect(deriveJobRisk({ goal: '发送邀约私信', inputSummary: {}, browserTask: browserTask([{ type: 'readText' }]) })).toBe('submit')
+    expect(deriveJobRisk({ goal: '发送私信', inputSummary: {}, browserTask: browserTask([{ type: 'readText' }]) })).toBe('submit')
   })
 })

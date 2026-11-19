@@ -153,26 +153,11 @@ async function main() {
       return 1;
     `)
 
-    // 3) 右栏 → 任务 → 达人邀约页签
-    await cdp.evaluate(`
-      const t = [...document.querySelectorAll('.ptab')].find(b => b.textContent.trim() === '任务');
-      if (t) t.click();
-      await new Promise(r=>setTimeout(r,800));
-      const inv = document.querySelector('[data-test="task-tab-invite"]');
-      if (inv) inv.click();
-      await new Promise(r=>setTimeout(r,500));
-      return 1;
-    `)
-    const inviteM = await measure()
-    await cdp.shot(path.join(ARTIFACT_DIR, 'ui-task-invite.png'))
-    console.log('达人邀约占位:', JSON.stringify(inviteM))
-
     console.log('\n判定:')
     console.log('  设置弹窗无横向溢出:', configM.modal && configM.modal.overflowX === false && aiM.modal && aiM.modal.overflowX === false && aboutM.modal && aboutM.modal.overflowX === false)
     console.log('  AI 三卡片页无横向滚动:', aiM.docOverflowX === false && aiM.modal?.overflowX === false)
-    console.log('  右栏无横向溢出:', inviteM.rightPanel && inviteM.rightPanel.overflowX === false)
-    console.log('  页面无横向滚动:', configM.docOverflowX === false && inviteM.docOverflowX === false)
-    console.log('\n截图: artifacts/ui/ui-settings-config.png / artifacts/ui/ui-settings-ai.png / artifacts/ui/ui-settings-about.png / artifacts/ui/ui-task-invite.png')
+    console.log('  页面无横向滚动:', configM.docOverflowX === false)
+    console.log('\n截图: artifacts/ui/ui-settings-config.png / artifacts/ui/ui-settings-ai.png / artifacts/ui/ui-settings-about.png')
     cdp.close()
   } catch (e) {
     console.log('UI_SETTINGS_ERROR ' + e.message)

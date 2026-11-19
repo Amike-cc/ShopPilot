@@ -28,7 +28,6 @@ const read = (p: string) => readFileSync(resolve(p), 'utf8')
 const TASK_PAGE = read('apps/desktop/src/renderer/src/features/workbench/UnifiedTaskPage.vue')
 const DASHBOARD = read('apps/desktop/src/renderer/src/features/workbench/DashboardView.vue')
 const SURFACE = read('apps/desktop/src/renderer/src/features/workbench/DashboardBrowserSurface.vue')
-const INVITE_VIEW = read('apps/desktop/src/renderer/src/features/invite/InvitePanelView.vue')
 const DATA_PAGE = [
   'apps/desktop/src/renderer/src/features/workbench/UnifiedDataPage.vue',
   'apps/desktop/src/renderer/src/features/workbench/use-invoice-detail.ts',
@@ -99,18 +98,18 @@ describe('后台采集不计入任务的各个口径', () => {
     expect(TASK_PAGE).toMatch(/visibleTasks = computed\(\(\) => ws\.tasks/)
   })
 
-  it('概览只展示发票待办，通知红点只来自达人邀约与客服', () => {
+  it('概览只展示发票待办，通知只来自客服未读', () => {
     expect(DASHBOARD).toContain('pendingInvoices = computed')
     expect(DASHBOARD).toContain("navigateTo('invoices')")
-    expect(DASHBOARD).toMatch(/notificationTasks = computed\([\s\S]{0,400}?creator_invite/)
+    expect(DASHBOARD).not.toContain('creator_invite')
+    expect(DASHBOARD).toMatch(/buildWorkbenchNotifications\(\{\s*tasks: \[\],\s*customerUnread/)
   })
 
-  it('浏览器右栏不再暴露通用任务列表，达人邀约面板仍保留', () => {
+  it('浏览器右栏不再暴露通用任务列表或达人邀约面板', () => {
     expect(SURFACE).not.toContain('taskRows = computed')
     expect(SURFACE).not.toContain('task-tab-tasks')
     expect(SURFACE).not.toContain('task-new')
-    expect(SURFACE).toContain('InvitePanelView')
-    expect(INVITE_VIEW).toContain('data-test="invite-panel"')
+    expect(SURFACE).not.toContain('InvitePanelView')
   })
 
   it('主进程的任务总数用它排除，且前缀不再有第二处硬编码', () => {

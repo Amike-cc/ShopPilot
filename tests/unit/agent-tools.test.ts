@@ -65,7 +65,6 @@ describe('Agent tool catalog', () => {
     expect(skillStepEligible('closeTab')).toBe(false)
     expect(skillStepEligible('deleteStorePermanent')).toBe(false)
     expect(skillStepEligible('closeStore')).toBe(false)
-    expect(skillStepEligible('runInvite')).toBe(false)
     expect(skillStepEligible('createSkill')).toBe(false)
     expect(skillStepEligible('createPlugin')).toBe(false)
   })
@@ -89,7 +88,7 @@ describe('Agent tool catalog', () => {
       }
     }
     const types = tools.map(tool => tool.type)
-    for (const forbidden of ['createSkill', 'runSkill', 'createPlugin', 'listTools', 'createTask', 'closeTab', 'closeStore', 'runInvite', 'deleteSkill', 'updateSkill']) {
+    for (const forbidden of ['createSkill', 'runSkill', 'createPlugin', 'listTools', 'createTask', 'closeTab', 'closeStore', 'deleteSkill', 'updateSkill']) {
       expect(types).not.toContain(forbidden)
     }
   })
@@ -117,12 +116,12 @@ describe('Agent tool catalog', () => {
   })
 
   /**
-   * 2026-09-26 用户定调：达人邀约与技能启用/停用撤出确认名单（由用户在对话里发起即视为确认）。
+   * 2026-09-26 用户定调：技能启用/停用撤出确认名单（由用户在对话里发起即视为确认）。
    * 但**风险等级不能跟着降级** —— 以前两者都从确认集合推 risk，撤一个就等于把它降成 read
-   * （只读执行者能接、`side_effect_started` 不置位、允许"安全恢复"重放重复发送）。
+   * （只读执行者能接、`side_effect_started` 不置位、允许"安全恢复"重放重复变更）。
    */
   it('撤出确认名单的动作仍是副作用动作：risk 与确认分开判定', () => {
-    for (const type of ['runInvite', 'updateSkill']) {
+    for (const type of ['updateSkill']) {
       expect(AGENT_CONFIRM_REQUIRED_ACTIONS.has(type), `${type} 不应再要求确认`).toBe(false)
       expect(softwareActionHasSideEffect(type), `${type} 仍必须算副作用（risk=write）`).toBe(true)
     }
@@ -136,7 +135,6 @@ describe('Agent tool catalog', () => {
       expect(AGENT_CONFIRM_REQUIRED_ACTIONS.has(type), `${type} 不该要求确认`).toBe(false)
     }
     // 技能步骤禁入清单独立于确认名单：撤出确认不会让它们变成合法技能步骤
-    expect(skillStepEligible('runInvite')).toBe(false)
     expect(skillStepEligible('updateSkill')).toBe(false)
   })
 

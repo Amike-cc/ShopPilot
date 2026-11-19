@@ -17,14 +17,12 @@ import {
 import { initDatabase, closeDatabase, getDatabase, getDatabasePath } from './db/database'
 import { registerStoreHandlers } from './ipc/store-handlers'
 import { registerBrowserHandlers } from './ipc/browser-handlers'
-import { registerInviteHandlers } from './ipc/invite-handlers'
 import { registerBookmarkAndDownloadHandlers } from './ipc/bookmark-download-handlers'
 import { registerProfileAndMiscHandlers } from './ipc/profile-misc-handlers'
 import { registerProxyAndBackupHandlers } from './ipc/proxy-backup-handlers'
 import { registerPlatformHandlers } from './ipc/platform-handlers'
 import { registerSalesMetricsHandlers } from './ipc/sales-metrics-handlers'
 import { stopSalesMetricsScheduler } from './sales-metrics/sales-metrics-scheduler'
-import { stopInviteScheduler } from './services/invite-scheduler'
 import { registerTaskHandlers } from './ipc/task-handlers'
 import { registerSessionAndSecurityHandlers } from './ipc/session-security-handlers'
 import { registerMaintenanceHandlers } from './ipc/maintenance-handlers'
@@ -582,7 +580,6 @@ async function initialize(): Promise<void> {
     console.log('Registering IPC handlers...')
     registerStoreHandlers()
     registerBrowserHandlers()
-    registerInviteHandlers()
     registerBookmarkAndDownloadHandlers()
     registerProfileAndMiscHandlers()
     registerProxyAndBackupHandlers()
@@ -724,7 +721,7 @@ async function handleStartupFailure(error: any): Promise<void> {
 /**
  * Windows 上的「原生窗口遮挡检测」会让 Chromium 认为窗口不可见 → **不产出帧**。
  * 自动化跑任务时用户往往把应用切到后台/最小化，于是：
- *   · `webContents.capturePage()` 直接挂住（真机实测 2026-10-03 11:08 连发：第 1 轮邀约已真实
+ *   · `webContents.capturePage()` 直接挂住（真机实测 2026-10-03 11:08 连发：第 1 轮操作已真实
  *     发出，末尾的留档截图挂到 20s 超时，把整单判成失败）；
  *   · 页面里的可见性判据/渲染时序也会变得不稳（间歇性"元素在但不可见"）。
  * 关掉这个特性后，后台窗口照常渲染。必须在 app ready **之前**设置才生效。
@@ -835,9 +832,6 @@ app.on('before-quit', () => {
   try { stopSalesMetricsScheduler() } catch (e: any) {
     try { logMain('warn', '退出前停止经营采集调度失败: ' + String(e?.message || e)) } catch { /* ignore */ }
   }
-  // 定时邀约的 15s 节拍：节拍内部自带 try/catch 不会留脏状态，但退出时明确停掉，
-  // 不给"退出路径上还在查库"留任何窗口（2026-10-21 审查 P2：stop 一直无人调用）。
-  try { stopInviteScheduler() } catch { /* ignore */ }
   try { customerMessageMonitor.stop() } catch { /* ignore */ }
   try {
     const active = TaskRunner.listLiveRuns()

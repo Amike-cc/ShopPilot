@@ -50,15 +50,6 @@ export const browserTabReorderSchema = z.object({
 export const browserNavigateSchema = z.object({ storeId, tabId, url }).strict()
 /** 读店铺名：tabId 可省，默认取该店铺当前活动标签页 */
 export const browserReadStoreNameSchema = z.object({ storeId, tabId: tabId.optional() }).strict()
-export const browserInviteSquareSchema = z.object({
-  storeId,
-  url,
-  finderType: z.string().trim().max(120).optional(),
-  categories: z.array(z.string().trim().min(1).max(120)).max(100).optional(),
-  salesTiers: z.array(z.string().trim().min(1).max(120)).max(100).optional(),
-  otherFilters: z.array(z.string().trim().min(1).max(120)).max(100).optional(),
-  loadCategoryTree: z.boolean().optional()
-}).strict()
 export const browserClearDataSchema = z.object({
   storeId,
   types: z.array(z.enum(['cookies', 'cache', 'localStorage', 'downloads'])).min(1).max(4)

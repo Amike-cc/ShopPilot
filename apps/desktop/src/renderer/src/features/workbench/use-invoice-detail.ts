@@ -62,11 +62,7 @@ const snapshotRows = computed<any[]>(() => dataCenter.value?.snapshots || [])
 const SNAPSHOT_METRIC_LABELS: Record<string, string> = {
   ...Object.fromEntries(BIZ_METRICS.map(metric => [metric.key, metric.label])),
   'entity.name': '主体名称',
-  'entity.no': '统一社会信用代码',
-  'invite.quota': '邀约额度',
-  'invite.row': '邀约记录',
-  'invite.script': '邀约话术',
-  'invite.selectedCount': '已选达人'
+  'entity.no': '统一社会信用代码'
 }
 function snapshotLabel(metric: unknown): string {
   const key = String(metric || '')
@@ -74,7 +70,6 @@ function snapshotLabel(metric: unknown): string {
   if (key.startsWith('detail.')) return '竞品详情快照'
   if (key.startsWith('invoice.')) return '发票快照'
   if (key.startsWith('tax.')) return '涉税快照'
-  if (key.startsWith('invite.')) return '邀约快照'
   if (key.startsWith('product.')) return '商品快照'
   return key
 }

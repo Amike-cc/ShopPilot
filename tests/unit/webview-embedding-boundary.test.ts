@@ -69,8 +69,8 @@ describe('主窗口 DOM <webview> 嵌入边界', () => {
     expect(BROWSER_HANDLERS).toContain('BROWSER_REGISTER_WEBVIEW')
     expect(BROWSER_HANDLERS).toContain('event.sender !== host.webContents')
     expect(BROWSER_HANDLERS).toContain('BROWSER_NOT_READY')
-    // 页面未注册不能报成"已关闭"：两者的处置完全相反
-    expect(BROWSER_HANDLERS).toContain('waitForTabWebContents')
+    // 页面未注册不能报成"已关闭"：登记流程返回 BROWSER_NOT_READY（由 WindowManager 判定）
+    expect(BROWSER_HANDLERS).toContain('WindowManager.registerWebview')
   })
 
   it('registerWebview 校验 session 身份与重复占用，并回报首个待导航地址', () => {

@@ -44,13 +44,7 @@ export const TASK_STEP_TYPES = [
   // 只接受 Escape，不开放任意键，避免变成"通用键盘入口"。
   'pressKey',
   'setInput',
-  // 调用主进程大模型按"读取到的商品信息"生成文本并写入目标（达人邀约话术）；
-  // 属于副作用步骤：需 AI 已配置，未配置时如实报 AI_NOT_CONFIGURED，不静默跳过
-  'aiGenerate',
-  // ---------- 微信小店（assist-form 流程）专用，见 shared/constants/invite.ts ----------
-  // 在店铺其他标签页里找 URL 含 urlIncludes 的页面（人工进到的邀约表单页），
-  // 把运行标签页导航过去并激活——列表 DOM 拿不到 finderUsername，选人必须人工完成
-  'mirrorTabUrl',
+  // ---------- 微信小店（assist-form 流程） ----------
   // 受信任键鼠输入（点击聚焦 → Ctrl+A → Delete → insertText）：微信表单不吃合成 input 事件
   'typeText',
   // 轮询等待「可见元素的自有文本」包含 text（ShadowRoot 穿透可选）；
@@ -96,19 +90,6 @@ export const TASK_STEP_TYPES = [
 
 export type TaskStepType = (typeof TASK_STEP_TYPES)[number]
 
-/**
- * 任务类型（显式列，2026-10-19 达人邀约 v2）。
- *
- * 此前面板/概览用 `name LIKE '达人邀约 ·%'` 判断类型——名称是展示字段，用户改名、
- * 智能体建任务都会让统计失效。迁移 v33 已按旧前缀回填一次，此后写入必须显式带 kind。
- */
-export const TASK_KINDS = ['custom', 'creator_invite'] as const
-export type TaskKind = (typeof TASK_KINDS)[number]
-
-/** 任务来源：人工/面板/智能体/批次。只用于展示与筛选，不参与执行。 */
-export const TASK_SOURCES = ['manual', 'panel', 'agent', 'campaign'] as const
-export type TaskSource = (typeof TASK_SOURCES)[number]
-
 /** 步骤结构化结果类型 - §5.10 */
 export const STEP_RESULT_KINDS = ['text', 'table', 'screenshot'] as const
 export type StepResultKind = (typeof STEP_RESULT_KINDS)[number]
@@ -135,11 +116,6 @@ export interface TaskCreateInput {
     retryLimit?: number
   }>
   schedule?: { everyMs: number } | null
-  /** 不传时由名称前缀推断（兼容旧调用方；新代码应显式传） */
-  kind?: TaskKind
-  source?: TaskSource
-  /** 达人邀约批次 ID（仅 kind=creator_invite 有意义） */
-  campaignId?: string | null
 }
 
 export interface TaskView {
@@ -151,9 +127,6 @@ export interface TaskView {
   lastFiredAt: number | null
   createdAt: number
   updatedAt: number
-  kind: TaskKind
-  source: TaskSource
-  campaignId: string | null
   steps: TaskStepDef[]
   latestRun: TaskRunView | null
 }

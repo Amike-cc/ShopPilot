@@ -128,7 +128,7 @@ export async function getMemoryDiagnostics(): Promise<{
   views: ViewProbe[]
   /** 后台采集借用的页面：谁还开着、是借用中还是用户接手 */
   pageLeases: ReturnType<StorePageLeases['snapshot']>
-  /** 后台工作页（邀约等）：用途、存活时长；为空说明已释放 */
+  /** 后台工作页（会话维护等）：用途、存活时长；为空说明已释放 */
   backgroundPages: ReturnType<typeof getBackgroundPageSnapshots>
   /** 仍在下载的店铺，仅用于诊断和回收门禁，不包含文件信息。 */
   activeDownloads: string[]

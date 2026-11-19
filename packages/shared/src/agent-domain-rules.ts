@@ -28,14 +28,14 @@ export function payloadHash(value: unknown): string {
 export function deriveJobRisk(input: Pick<AgentJobCreate, 'goal' | 'inputSummary' | 'browserTask'>): 'read' | 'write' | 'submit' {
   const raw = stableJson({ goal: input.goal, inputSummary: input.inputSummary, browserTask: input.browserTask }).toLowerCase()
   if (/(publish|send|submit|payment|pay|delete|remove|order|checkout|账号|收款|付款|下单|发布|发送|删除)/i.test(raw)) return 'submit'
-  // 步骤类型是权威信号：文案正则匹配不到 `"type":"clickByText"` / setInput / typeText / aiGenerate /
+  // 步骤类型是权威信号：文案正则匹配不到 `"type":"clickByText"` / setInput / typeText /
   // ensureRows* / useTab / loop / clickAll / clickIfPresent（`\bclick\b` 要求词边界），
   // 只靠文案会把这类浏览器 Job 判成 read —— 既可能派给只读执行者，又会被"安全恢复"重放。
   // 名单来自 shared/agent-step-effects.ts（单一事实来源）。
   if (hasSideEffectSteps(input.browserTask)) return 'write'
   // Navigation is a read-only context change; click/fill/select and explicit
   // mutation verbs are the side-effect boundary.
-  if (/\b(click|write|fill|select|invite|update|create)\b/i.test(raw)) return 'write'
+  if (/\b(click|write|fill|select|update|create)\b/i.test(raw)) return 'write'
   return 'read'
 }
 
@@ -57,7 +57,7 @@ export const MONEY_ACTION_RE = /(付款|支付|下单|提交订单|确认订单|
  */
 const READ_ONLY_STEP_TYPES: ReadonlySet<string> = new Set([
   'navigate', 'waitForPage', 'waitForSelector', 'readText', 'readTable', 'screenshot',
-  'hover', 'pressKey', 'mirrorTabUrl', 'waitForText', 'requireQuota', 'requireEnabled',
+  'hover', 'pressKey', 'waitForText', 'requireQuota', 'requireEnabled',
   'requireTextAbsent', 'readLabelValue', 'waitMs', 'waitForGone', 'useTab'
 ])
 
@@ -120,7 +120,7 @@ export function softwareActionNeedsApproval(type: string): boolean {
 }
 
 /**
- * 会真实改动持久状态的软件动作（店铺/任务/技能/插件/组织/备份/邀约…）。
+ * 会真实改动持久状态的软件动作（店铺/任务/技能/插件/组织/备份…）。
  *
  * **与"是否需要人工确认"是两件事**，这里必须分开：
  *   · 风险等级（risk=write）与 `side_effect_started`、只读执行者过滤、可恢复重放判定都看**副作用**；
@@ -134,8 +134,6 @@ export const AGENT_SIDE_EFFECT_SOFTWARE_ACTIONS: ReadonlySet<string> = new Set([
   'createStore', 'updateStore', 'archiveStore', 'restoreStore', 'deleteStorePermanent',
   'restoreBackup',
   'createBookmark', 'deleteBookmark',
-  // 达人邀约会把私信真的发出去（提交类），风险等级必须是 write
-  'runInvite',
   'entityApply', 'contentDraft', 'contentPublish',
   'campaignPlan', 'couponPlan', 'adPlan', 'adConfirm', 'customerDraftReply', 'customerSendReply',
   'createSkill', 'updateSkill', 'deleteSkill', 'createPlugin', 'updatePlugin', 'deletePlugin',
@@ -151,9 +149,8 @@ export function softwareActionHasSideEffect(type: string): boolean {
  * 需要用户先确认的软件动作。
  *
  * 口径（2026-09-26 用户定调）：**"由用户自己在对话里发起"的动作不再要求二次确认**——
- * 达人邀约（`runInvite`，额度用尽自动停止，明细进实时日志）与技能启用/停用（`updateSkill`，
- * 可逆的本地定义变更）已撤出本名单；它们仍在 `AGENT_SIDE_EFFECT_SOFTWARE_ACTIONS` 里，
- * 因此风险等级、只读执行者过滤与不可重放判定都不受影响。
+ * 技能启用/停用（`updateSkill`，可逆的本地定义变更）已撤出本名单；它仍在
+ * `AGENT_SIDE_EFFECT_SOFTWARE_ACTIONS` 里，因此风险等级、只读执行者过滤与不可重放判定都不受影响。
  *
  * 其余仍需确认的是：创建/关闭/删除店铺与标签页、任务创建/删除/运行、备份恢复、
  * 组织与模型绑定、插件与任务定义变更，以及 Job 闭环里的批准/驳回/取消。

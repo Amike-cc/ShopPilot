@@ -6,8 +6,6 @@ const read = (path: string) => readFileSync(resolve(path), 'utf8')
 const DASHBOARD = read('apps/desktop/src/renderer/src/features/workbench/DashboardView.vue')
 const APPS = read('apps/desktop/src/renderer/src/features/workbench/UnifiedAppsPage.vue')
 const SURFACE = read('apps/desktop/src/renderer/src/features/workbench/DashboardBrowserSurface.vue')
-const INVITE_VIEW = read('apps/desktop/src/renderer/src/features/invite/InvitePanelView.vue')
-const INVITE_HOOK = read('apps/desktop/src/renderer/src/features/invite/composables/use-invite-run.ts')
 
 describe('AI 任务中心用户界面移除', () => {
   it('主工作台不再提供任务中心导航、独立页面或命令面板入口', () => {
@@ -23,13 +21,11 @@ describe('AI 任务中心用户界面移除', () => {
     expect(APPS).not.toContain('tasksAppIcon')
   })
 
-  it('店铺右侧面板只保留达人邀约入口，内部任务引擎仍可用于邀约', () => {
-    expect(SURFACE).toContain('label: \'达人邀约\'')
-    expect(SURFACE).toContain('InvitePanelView')
-    expect(INVITE_VIEW).toContain('data-test="invite-panel"')
+  it('店铺右侧面板不再提供达人邀约入口，也不再有任务列表', () => {
+    expect(SURFACE).not.toContain('达人邀约')
+    expect(SURFACE).not.toContain('InvitePanelView')
     expect(SURFACE).not.toContain('任务列表')
     expect(SURFACE).not.toContain('打开完整任务中心')
     expect(SURFACE).not.toContain('待开发能力')
-    expect(INVITE_HOOK).toContain('window.shopilot.invite.startCampaign')
   })
 })

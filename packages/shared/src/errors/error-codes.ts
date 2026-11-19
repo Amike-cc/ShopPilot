@@ -79,11 +79,6 @@ export const ERROR_CODES = {
     message: '页面结构已变化',
     retryable: false
   },
-  TASK_INVITE_PAGE_NOT_OPEN: {
-    code: 'TASK_INVITE_PAGE_NOT_OPEN',
-    message: '邀约表单页未打开（请先在店铺浏览器进到达人的邀约页）',
-    retryable: false
-  },
   TASK_INPUT_NOT_APPLIED: {
     code: 'TASK_INPUT_NOT_APPLIED',
     message: '受信任输入写入未生效',
@@ -91,12 +86,7 @@ export const ERROR_CODES = {
   },
   TASK_QUOTA_EXCEEDED: {
     code: 'TASK_QUOTA_EXCEEDED',
-    message: '可邀约额度不足或平台限制该操作',
-    retryable: false
-  },
-  TASK_SELECTION_SHORTFALL: {
-    code: 'TASK_SELECTION_SHORTFALL',
-    message: '可勾选的达人数量不足（少于本次要求），已在发送前中止',
+    message: '可用额度不足或平台限制该操作',
     retryable: false
   },
   BROWSER_CLOSED: {
@@ -117,11 +107,6 @@ export const ERROR_CODES = {
   TASK_BAD_STATE: {
     code: 'TASK_BAD_STATE',
     message: '当前任务状态不允许该操作',
-    retryable: false
-  },
-  INVITE_QUOTA_EXCEEDED: {
-    code: 'INVITE_QUOTA_EXCEEDED',
-    message: '今日邀约额度不足',
     retryable: false
   },
   NAVIGATION_BLOCKED: {
@@ -237,16 +222,6 @@ export const ERROR_CODES = {
   AGENT_PACK_INVALID: {
     code: 'AGENT_PACK_INVALID',
     message: '技能/插件包格式不合法或包含不允许的动作',
-    retryable: false
-  },
-  AGENT_INVITE_UNSUPPORTED: {
-    code: 'AGENT_INVITE_UNSUPPORTED',
-    message: '该平台尚未实测达人邀约',
-    retryable: false
-  },
-  AGENT_INVITE_CONFIG_INCOMPLETE: {
-    code: 'AGENT_INVITE_CONFIG_INCOMPLETE',
-    message: '达人邀约配置不完整，请先在“达人邀约”面板补全',
     retryable: false
   },
   AGENT_ORDERS_UNSUPPORTED: {

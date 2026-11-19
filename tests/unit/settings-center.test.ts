@@ -8,7 +8,7 @@ import { resolve } from 'node:path'
  * 为什么用源码级断言：这里钉的是**结构与纪律**（保存行为、草稿守护、迁移完整性、跳转白名单），
  * 运行时很难在小单测里直接触发（需要完整 Electron 渲染环境）；真实行为由
  * tools/acceptance/settings-cdp-verify.js（应用锁全链路 / 采集开关 / 备份恢复）与
- * m1-cdp-verify.js（平台入口两组同屏 / 邀约地址覆盖）覆盖，这里保证两侧口径一致。
+ * m1-cdp-verify.js（平台入口）覆盖，这里保证两侧口径一致。
  */
 const read = (p: string) => readFileSync(resolve(p), 'utf8')
 
@@ -29,7 +29,6 @@ describe('设置中心页签结构', () => {
     expect(PAGE).not.toContain('data-test="settings-square"')
     expect(PAGE).toContain('data-test="settings-entry"')
     expect(PAGE).toContain('data-test="settings-entry-platform"')
-    expect(PAGE).toContain('data-test="settings-entry-square"')
   })
 
   it('页签读取失败有常显角标（不用点进去才发现）', () => {
@@ -42,12 +41,11 @@ describe('设置中心页签结构', () => {
   })
 })
 
-describe('平台入口（合并保存）', () => {
-  it('一个保存按钮写两组覆盖值，且第二组失败时如实报告部分成功', () => {
+describe('平台入口（保存）', () => {
+  it('一个保存按钮写入平台首页覆盖值', () => {
     expect(PAGE).toMatch(/async function saveEntry/)
     expect(PAGE).toContain("settings.set('platform.homeUrls', homeNext)")
-    expect(PAGE).toContain('settings.set(INVITE_SQUARE_URLS_SETTING, squareNext)')
-    expect(PAGE).toContain('平台首页地址已保存，但达人广场地址保存失败')
+    expect(PAGE).not.toContain('INVITE_SQUARE_URLS_SETTING')
   })
 
   it('保存后停留在设置中心（不再保存即关闭），关闭只发生在带守护的 requestClose', () => {
@@ -63,12 +61,10 @@ describe('平台入口（合并保存）', () => {
     expect(PAGE).toMatch(/function requestClose[\s\S]{0,120}confirmDiscardDrafts/)
     // 保存成功后立即刷新基线（否则刚保存完还被判"有未保存修改"）
     expect(PAGE).toMatch(/homeBaseline\.value = homeNext/)
-    expect(PAGE).toMatch(/squareBaseline\.value = squareNext/)
   })
 
   it('留空=恢复默认的口径不变（写库时只保留非空值）', () => {
     expect(PAGE).toMatch(/if \(value\) homeNext\[platform\.name\] = value/)
-    expect(PAGE).toMatch(/if \(value\) squareNext\[profile\.platform\] = value/)
   })
 })
 
@@ -78,7 +74,6 @@ describe('设置中心细节打磨（未保存反馈 / 提示淡出 / 控件）'
     expect(PAGE).toContain('data-test="settings-entry-discard"')
     expect(PAGE).toMatch(/:disabled="[^"]*entrySaving[^"]*!entryDirty"/)
     expect(PAGE).toMatch(/function discardEntry[\s\S]{0,400}homeBaseline\.value\[platform\.name\] \|\| ''/)
-    expect(PAGE).toMatch(/function discardEntry[\s\S]{0,500}squareBaseline\.value\[profile\.platform\] \|\| ''/)
   })
 
   it('保存成功提示限时淡出、有未保存修改时自动隐藏、卸载时清计时器', () => {

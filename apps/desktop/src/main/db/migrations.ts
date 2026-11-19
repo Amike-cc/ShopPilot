@@ -2002,6 +2002,54 @@ export const migrations: Migration[] = [
     down: (db) => {
       db.exec('DROP TABLE IF EXISTS asset_library_items')
     }
+  },
+  {
+    /**
+     * 彻底移除「达人邀约」功能（2026-11-19）。
+     *
+     * 顺序：先删该功能的运行数据（step_results → runs → steps → tasks），再删专属表，
+     * 最后删 tasks 上的功能列（kind/source/campaign_id）与索引。
+     * 其它任务原样保留——不能因为删一个功能把用户的自定义任务/采集任务一起带走。
+     */
+    version: 40,
+    name: 'remove_creator_invite',
+    up: (db) => {
+      const hasTasks = !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tasks'").get()
+      const taskColumns = new Set(
+        hasTasks
+          ? (db.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>).map(row => row.name)
+          : []
+      )
+      if (hasTasks) {
+        const inviteWhere = taskColumns.has('kind')
+          ? "kind = 'creator_invite' OR name LIKE '达人邀约 ·%'"
+          : "name LIKE '达人邀约 ·%'"
+        const rows = db.prepare(`SELECT id FROM tasks WHERE ${inviteWhere}`).all() as Array<{ id: string }>
+        const ids = rows.map(row => row.id)
+        if (ids.length) {
+          const placeholders = ids.map(() => '?').join(',')
+          db.prepare(`DELETE FROM task_step_results WHERE run_id IN (SELECT id FROM task_runs WHERE task_id IN (${placeholders}))`).run(...ids)
+          db.prepare(`DELETE FROM task_runs WHERE task_id IN (${placeholders})`).run(...ids)
+          db.prepare(`DELETE FROM task_steps WHERE task_id IN (${placeholders})`).run(...ids)
+          db.prepare(`DELETE FROM tasks WHERE id IN (${placeholders})`).run(...ids)
+        }
+      }
+      for (const table of [
+        'invite_events', 'invite_records', 'invite_campaigns', 'invite_history',
+        'invite_scripts', 'invite_product_sets', 'creator_profiles'
+      ]) {
+        db.exec(`DROP TABLE IF EXISTS ${table}`)
+      }
+      db.exec('DROP INDEX IF EXISTS idx_tasks_kind')
+      if (hasTasks) {
+        for (const column of ['campaign_id', 'source', 'kind']) {
+          if (taskColumns.has(column)) db.exec(`ALTER TABLE tasks DROP COLUMN ${column}`)
+        }
+      }
+    },
+    down: () => {
+      // 功能已删除：不恢复表结构，也不伪造已删的运行数据。
+    }
   }
 ]
 

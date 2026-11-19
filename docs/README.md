@@ -11,7 +11,5 @@
 - `STATUS_REPORT.md`：当前实现状态、验收记录和已知边界。
 - `RELEASE_NOTES.md`：版本变更、发布和回滚说明。
 - `INSTALL.md`：依赖安装与受限环境处理。
-- `invite-optimization-report.md`：达人邀约优化报告（0.4.35 基线，历史存档）。
-- `invite-p1-testing-checklist.md`：达人邀约 P1 真机测试清单（历史存档）。
 - `REVIEW.md`：历史审查报告。
 - `SALES_METRICS_AUTO_COLLECTION_DEVELOPMENT_SPEC.md`：四平台经营数据每 10 分钟自动采集、聚合、退避、证据和验收规范；当前实现边界为 `IMPLEMENTED / PARTIAL`。

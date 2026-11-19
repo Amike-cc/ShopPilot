@@ -16,13 +16,9 @@ import { readApiResponse, readScalarValues } from './api-reader'
 import type { TaskStepDef, StepResultKind, TaskConfirmationEvent } from '@shared/schemas/task'
 import * as TaskStore from './task-store'
 import { DEFAULT_STEP_TIMEOUT } from './task-store'
-import { writeAudit } from '../services/audit-logger'
 import { logMain } from '../services/logger'
-import { generateInviteScript } from '../services/ai-client'
-import { recordInviteBatch } from '../services/invite-records'
-import { classifyInviteBlockNotice } from '@shared/invite-notices'
 import { getTabWebContents, emitToRenderer, getStoreTabs, activateTab, closeTab, waitForTabWebContents } from '../browser/window-manager'
-import { ENUM_DEEP_FN, PICK_SORT_FN, SCOPE_FN, VISIBLE_JS, assertCheckedAfterClick, assertViewMounted, assertWriteApplied, detectSessionStall, findTextTarget, followOpenedTab, guardSignals, isInternalRunTab, jsClickByTextFallback, performHitClick, pollUntil, readAlreadyInvitedEvidence, readBlockingNotice, readFieldValue, realClick, trustedWrite, waitForSelector, wcOrThrow, withDeadline, withTimeout } from './task-step-dom'
+import { ENUM_DEEP_FN, PICK_SORT_FN, SCOPE_FN, VISIBLE_JS, assertCheckedAfterClick, assertViewMounted, assertWriteApplied, detectSessionStall, findTextTarget, followOpenedTab, guardSignals, jsClickByTextFallback, performHitClick, pollUntil, readBlockingNotice, readFieldValue, realClick, trustedWrite, waitForSelector, wcOrThrow, withDeadline, withTimeout } from './task-step-dom'
 import { classifyError, emitProgress, transition } from './task-runner-lifecycle'
 import { cancelSig, runTabByStore } from './task-runner-registry'
 import type { RunHandle } from './task-runner-registry'
@@ -105,7 +101,7 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
       const rawText = await wc.executeJavaScript(`(() => {
         const el = ${findEl};
         if (!el) return null;
-        // 表单控件读 value：textarea 的 textContent 是"默认值"，用 setInput/aiGenerate 写入后并不会变，
+        // 表单控件读 value：textarea 的 textContent 是"默认值"，用 setInput 写入后并不会变，
         // 照 innerText||textContent 读会拿到空串（实测），留档就失真了
         if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') return String(el.value ?? '').trim().slice(0, 100000);
         return String(el.innerText || el.textContent || '').trim().slice(0, 100000);
@@ -1012,41 +1008,24 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
       const within = input.within as { selector?: string; text?: string; climb?: number } | undefined
       // 找不到目标时的错误码（默认 TASK_SELECTOR_CHANGED）；批量循环里用它区分"页面改版"与"没有下一个候选"
       const missingCode = input.missingCode ? String(input.missingCode) : 'TASK_SELECTOR_CHANGED'
-      // "当前页都处理过"单独成码：它可由 loop 的 onCode 滚动/翻页恢复，不能和"找不到元素"混用。
-      const allVisitedCode = input.allVisitedCode ? String(input.allVisitedCode) : missingCode
       // 禁用态的错误码（默认 TASK_TARGET_DISABLED）：翻页按钮在最后一页会置灰——
       // 那不是"平台限制操作"，而是"没有更多了"，用 disabledCode 让它如实收工
       const disabledCode = input.disabledCode ? String(input.disabledCode) : 'TASK_TARGET_DISABLED'
       // 目标不存在时的"替代文案"判据与它对应的错误码（见 StepInput.absentText）：
-      // 命中即**立刻**失败，不等到超时——"这位对象天生不可用"与"页面还没渲染出来"处置相反。
+      // 命中即**立刻**失败，不等到超时——"对象天生不可用"与"页面还没渲染出来"处置相反。
       const absentTexts = input.absentText ? [String(input.absentText)] : []
       const absentCode = input.absentCode ? String(input.absentCode) : missingCode
       // nth:'round' —— 循环里每轮取"第 N 条"（N = 当前轮次）
-      // nth:'unvisited' —— 取"第一条本次运行还没点过的"（微信广场每次加载都洗牌，"第几条"不可靠）
       const roundIdx = input.nth === 'round' ? Math.max(0, (ctx.round ?? 1) - 1) : undefined
-      const unvisited = input.nth === 'unvisited'
-      // 去重命名空间：同一步骤在每次运行时独立记忆（不跨运行，避免恢复执行时的历史干扰）
-      const dedupNs = unvisited ? `${run.runId}:${ctx.path ?? String(step.index ?? 0)}` : ''
-      const pick = (roundIdx != null || unvisited)
-        ? { roundIdx, visited: unvisited ? Array.from(run.visitedRows) : [], dedupNs }
-        : undefined
+      const pick = roundIdx != null ? { roundIdx } : undefined
       guardSignals(run)
       // allowJsWhenDetached：视图未挂载时降级为 JS 点击（不是"被遮挡"）。
       // 只有**纯页内状态切换**的点击才该开它——切页签就是典型：点了之后页面自己重渲染，
-      // 不依赖浏览器输入管线。而依赖框架真实输入的按钮（微信邀约表单）绝不能开，
+      // 不依赖浏览器输入管线。而依赖框架真实输入的按钮绝不能开，
       // 开了会静默点空、后面步骤再以"写入未生效"失败，根因反而更难查。
       const allowJsWhenDetached = input.allowJsWhenDetached === true
-      /**
-       * 7 天内已邀过的不再重复邀约（用户要求）：
-       *   · skipTexts：本地台账里的昵称清单，点「详情」前就把这些行剔掉（不花详情页访问）；
-       *   · recordRowText：把这一行的达人昵称回传，供本轮成功发出后写入台账。
-       */
-      const skipTexts = Array.isArray(input.skipTexts) ? (input.skipTexts as string[]).map(String).filter(Boolean) : []
-      const recordRowText = input.recordRowText === true
       /** 落点被平台装饰图盖住时，允许临时关掉该图片的指针事件（见 task-step-dom）。 */
       const ignoreImageOverlay = input.ignoreImageOverlay === true
-      /** 抖店用昵称相等匹配，避免行文本里短昵称误杀（如「小美」命中「小美美」）。 */
-      const skipTextsMatch = input.skipTextsMatch === 'exact-nickname' ? 'exact-nickname' as const : 'contains' as const
       /**
        * onlyIfVisible：只有这段文案可见时才点（条件性收尾，见 StepInput.onlyIfVisible）。
        * 不可见 → 本步**什么都不做**（不算失败）：面板已经收起时再点一次会把面板点开、盖住列表。
@@ -1080,7 +1059,7 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
        */
       const openVia = input.openVia as { text: string; exact?: boolean; deep?: boolean } | undefined
       if (openVia?.text && input.mode !== 'real') {
-        const early = await findTextTarget(wc, run, needle, deep, 2500, 'clickByText openVia 预探', within, pick, allowJsWhenDetached, absentTexts, !!input.exact, input.skipIfChecked === true, skipTexts, recordRowText)
+        const early = await findTextTarget(wc, run, needle, deep, 2500, 'clickByText openVia 预探', within, pick, allowJsWhenDetached, absentTexts, !!input.exact, input.skipIfChecked === true)
         if (!early.ok) {
           const toggle = await findTextTarget(wc, run, String(openVia.text), !!openVia.deep, step.timeoutMs, 'clickByText openVia', within, undefined, false, undefined, !!openVia.exact, false)
           if (toggle.ok && toggle.skipped !== 'checked') {
@@ -1098,25 +1077,12 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
       if (input.mode === 'real') {
         for (;;) {
           guardSignals(run)
-          hit = await findTextTarget(wc, run, needle, deep, step.timeoutMs, 'clickByText', within, pick, allowJsWhenDetached, absentTexts, !!input.exact, input.skipIfChecked === true, skipTexts, recordRowText, ignoreImageOverlay, skipTextsMatch)
+          hit = await findTextTarget(wc, run, needle, deep, step.timeoutMs, 'clickByText', within, pick, allowJsWhenDetached, absentTexts, !!input.exact, input.skipIfChecked === true, ignoreImageOverlay)
           if (hit.ok) break
           if (hit.reason === 'DISABLED') {
-            // 先记"这一行已访问"：loop 的 advance 会重开本轮换下一位；不记会反复选中同一行。
-            if (unvisited && hit.rowKey) run.visitedRows.add(hit.rowKey)
             // 把平台给的禁用原因一并报出来（读到了就带，读不到退回默认文案）
             const why = hit.disabledReason ? `——平台提示「${hit.disabledReason}」` : (disabledCode === 'TASK_TARGET_DISABLED' ? '（平台限制该操作）' : '')
-            /**
-             * 禁用原因优先于步骤声明的 disabledCode：
-             * 平台明确说"今日邀请机会用完"时按额度收工；明确说"已经邀约过"时按已邀跳过。
-             * 否则沿用步骤自己的码（抖店是 TASK_DAREN_NOT_INVITABLE → 换下一位）。
-             */
-            const noticeKind = classifyInviteBlockNotice(hit.disabledReason)
-            const effectiveCode = noticeKind === 'quota-exhausted'
-              ? 'TASK_QUOTA_EXCEEDED'
-              : noticeKind === 'already-invited'
-                ? 'TASK_DAREN_ALREADY_INVITED'
-                : disabledCode
-            throw new Error(`${effectiveCode}: 「${needle}」当前为禁用态${why}`)
+            throw new Error(`${disabledCode}: 「${needle}」当前为禁用态${why}`)
           }
           // ABSENT：页面明确写着"这件事做不了"（如微信详情页「暂未到达合作门槛」）。
           // 立刻如实报出，**不等到超时**——它不是"页面慢"，是这位对象本身不可用；
@@ -1128,11 +1094,6 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
           // （此时 elementFromPoint 恒为 null，再轮询一万次也还是 null）
           if (hit.reason === 'VIEW_DETACHED') {
             throw new Error(`TASK_VIEW_DETACHED: 点「${needle}」需要真实落点，但页面视口塌陷（${hit.coveredBy}）——店铺 webview 可能尚未注册或被移出文档，请重新打开店铺页面后重试`)
-          }
-          // ALL_VISITED：列表已渲染、候选都在，只是本页每一条都已处理过 → 立刻交给上层翻页，
-          // 不必空等到超时（实测每个"本页取尽"都白等 30s，几十轮下来很可观）
-          if (hit.reason === 'ALL_VISITED') {
-            throw new Error(`${allVisitedCode}: 当前页的候选都已处理过（没有新的「${needle}」可点）`)
           }
           // SCOPE_NOT_FOUND 不能立即失败：导航刚完成时筛选区往往还没渲染出来
           // （实测真店"点开始邀约"就折在这里——第一步点类目时 .quick-filter-button-enums 还不存在）。
@@ -1163,20 +1124,9 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
         }
         const follow = input.followTab as { urlIncludes?: string; closeOld?: boolean } | undefined
         const beforeTabIds = follow ? new Set(getStoreTabs(run.storeId).map(t => t.id)) : null
-        if (unvisited && hit.rowKey) run.visitedRows.add(hit.rowKey)
-        // 记下"这一轮点的是谁"：本轮真正发出邀约后写入台账（7 天内不再重复邀约）
-        if (recordRowText && hit.rowNickname) {
-          run.pendingCreatorNickname = hit.rowNickname
-          // 台账跳过是"用户要的行为"，必须看得见：日志里说清"选了谁、跳过了几位已邀的"
-          if (skipTexts.length) {
-            logMain('info', `[invite] 选中达人「${hit.rowNickname}」（本页已跳过近 7 天已邀的 ${hit.skippedInvited || 0} 位）`)
-          }
-        }
         // skipIfChecked 命中时**不点**：那份 hit 里没有坐标（没走遮挡采样），
         // 硬发受信任鼠标会带着 undefined 坐标下去（Electron 直接抛 "Invalid event object"）。
         if (hit.skipped !== 'checked') performHitClick(wc, hit)
-        // 发送动作已真正点下去：本轮随后若中断，loop 会把勾选名单记为 unknown（可能已发）
-        if (hit.skipped !== 'checked' && input.markSendAttempt === true) run.inviteSendAttempted = true
         guardSignals(run)
         if (follow && beforeTabIds) {
           const openedId = await followOpenedTab(run, beforeTabIds, follow.urlIncludes, step.timeoutMs)
@@ -1240,24 +1190,8 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
             if (again.ok && again.skipped !== 'checked') { performHitClick(wcOrThrow(run), again) }
           }
           if (!done) {
-            /**
-             * 点不动时按**平台原话**分流（2026-10-04 加，见 classifyInviteBlockNotice）：
-             *   · 已邀约 → 换下一位（advance）；
-             *   · 邀请机会用完 → TASK_QUOTA_EXCEEDED（在 stopOn 里）→ 干净收工；
-             *   · 操作过于频繁 → 退避后重试同一位（restart）；
-             *   · 认不出来 → 如实超时，但**带上平台原话**，不再让人猜。
-             */
-            const notice = lastNotice || await readAlreadyInvitedEvidence(wcOrThrow(run)).catch(() => null)
-            const kind = classifyInviteBlockNotice(notice)
-            if (kind === 'already-invited') {
-              throw new Error(`${disabledCode}: 点「${needle}」没有跳到表单页，且页面上写着「${notice}」——这一位 7 天内已经邀过，跳过换下一位`)
-            }
-            if (kind === 'quota-exhausted') {
-              throw new Error(`TASK_QUOTA_EXCEEDED: 点「${needle}」没有跳到表单页，平台提示「${notice}」——邀请机会已用完，干净收工（不要继续白跑）`)
-            }
-            if (kind === 'throttled') {
-              throw new Error(`TASK_DAREN_PAGE_UNOPENABLE: 点「${needle}」没有跳到表单页，平台提示「${notice}」——疑似限流，退避后重试这一位`)
-            }
+            // 点不动时如实超时，但**带上平台原话**（toast 只闪几秒，边点边收），不再让人猜。
+            const notice = lastNotice
             throw new Error(`TASK_TIMEOUT: 点击「${needle}」${attempts} 次后地址仍未变为含「${waitUrl.includes}」的页面${notice ? `（平台提示「${notice}」）` : '（页面上没有可读到的提示）'}`)
           }
         }
@@ -1361,8 +1295,6 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
             ...(verifyActive ? { verifiedActive: true } : {}),
             ...(input.verifyChecked === true ? { verifiedChecked: true } : {}),
             ...(hit.rowKey ? { picked: hit.picked ?? 'best', rowKey: hit.rowKey } : {}),
-            // 本页因台账/平台剔除而跳过的候选数（7 天已邀、不可邀约）→ 批次「跳过」列
-            ...(hit.skippedInvited ? { skippedInvited: hit.skippedInvited } : {}),
             ...(follow ? { followedTab: run.tabId } : {})
           }
         }
@@ -1428,7 +1360,6 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
       })()`), run, Math.min(step.timeoutMs, 10000), 'clickByText')
         if (res && res.ok) {
           guardSignals(run)
-          if (input.markSendAttempt === true) run.inviteSendAttempted = true
           // verifyChecked：点完校验它**真的处于勾选态**（见 assertCheckedAfterClick 的说明）。
           // 与 mode:'real' 分支同一套判据，保证两条点击路径行为一致。
           if (input.verifyChecked === true) {
@@ -1463,10 +1394,8 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
     }
     case 'loop': {
       // 批次循环（复合作步骤）：把一轮完整动作重复执行到"该停了"为止。
-      // 用途：抖店达人邀约——一轮 = 进广场 → 选类目/等级 → 勾 40 位 → 批量邀约 → 确认发送，
-      // 循环到**邀约额度用完**（确认发送变禁用 → TASK_QUOTA_EXCEEDED）或**可选达人不足 40**
-      // （TASK_SELECTION_SHORTFALL）为止——这两种都算**正常收尾**（stopOn 命中即干净停止，run 仍成功）。
-      // 其它错误照常向上抛，run 如实失败（绝不吞错、也绝不把"跑了一半"报成成功）。
+      // 命中 stopOn 里的错误码即**干净停止**（run 仍成功）；其它错误照常向上抛，
+      // run 如实失败（绝不吞错、也绝不把"跑了一半"报成成功）。
       //
       // 说明：本步骤不套 withTimeout——单轮耗时由嵌套步骤各自的超时约束，整体时长由 maxRounds 封顶；
       // 嵌套步骤不单独落库（只发进度事件），整轮的汇总写进本步骤的 payload，界面/日志能看明白跑到第几轮。
@@ -1480,25 +1409,14 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
       if (!nested.length) throw new Error('TASK_INVALID_STEP: loop 缺少 steps')
       const maxRounds = Number(input.maxRounds)
       const stopOn: string[] = Array.isArray(input.stopOn) ? input.stopOn.map(String) : []
-      /**
-       * 本次总量（达人邀约）：0/缺省 = 不额外限制（旧任务行为不变）。
-       * 到量就按 target_reached 收工，且 clickAll 每轮按剩余量收敛——不再出现"预留 40、实发 800"。
-       */
-      const totalCap = Number(input.totalCap) > 0 ? Math.min(500, Math.round(Number(input.totalCap))) : 0
-      run.inviteTotalCap = totalCap
-      /** 轮末记账状态：抖店逐人沟通只能确认"已发起"，写 inviting；其余平台保持 sent */
-      const recordStatus = input.recordStatus === 'inviting' ? 'inviting' : 'sent'
-      const recordStatusReason = input.recordStatusReason ? String(input.recordStatusReason).slice(0, 200) : null
-      // onCode：命中错误码先跑恢复步骤、再重试本轮同一个子步骤（实测场景：微信广场"本页达人都已
-      // 邀约过" → 点「下一页」→ 重试取人）。与 stopOn 的区别：stopOn 是收工，onCode 是换个条件继续。
+      // onCode：命中错误码先跑恢复步骤、再重试本轮同一个子步骤。与 stopOn 的区别：
+      // stopOn 是收工，onCode 是换个条件继续。
       const onCodeRaw = Array.isArray(input.onCode) ? input.onCode : []
       const onCode = onCodeRaw.map((o: any) => ({
         code: String(o?.code || ''),
         limit: Number(o?.limit) > 0 ? Number(o.limit) : 3,
         restart: o?.restart === true,
-        // advance=true：重开本轮，但**保留**本轮的"已访问"记录 —— 即"跳过这一位、换下一位"。
-        // 与 restart 的差别就在这条记录：restart 回滚它是为了**重试同一位**（限流恢复后能补上）；
-        // 而"这位天生不可邀约"重试多少次都一样，回滚记录会让引擎原地打转直到耗尽次数后整单失败。
+        // advance 与 restart 同义：重开本轮后再试（保留字段只为兼容旧任务数据）
         advance: o?.advance === true,
         steps: (Array.isArray(o?.steps) ? o.steps : []).map((c: any) => ({
           ...c,
@@ -1514,68 +1432,15 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
       let skipStreak = 0
       let skippedTotal = 0
       let lastArtifact: { path: string; sha256: string } | undefined
-      /**
-       * 轮末把"本轮已点过发送的名单"落库。成功轮与"发送后按预期收工"轮共用。
-       *
-       * 为什么单独抽出来（2026-10-25 实测）：抖店逐人沟通每轮最后一步是 scrollNext，
-       * 列表到底时它抛 TASK_LIST_EXHAUSTED（在 stopOn 里＝按预期收工）。旧代码在 stopOn
-       * 分支直接 break，**这一轮刚点过「在线沟通」的那位一条记录都不写**——每单最后一位
-       * 必然漏账，日额度少算、7 天台账漏人。
-       *
-       * 只由"已经点过发送"的轮次调用（调用方用 run.inviteSendAttempted 判定）：
-       * 发送前就按预期收工的轮次（勾不满、额度用尽）本来就没发出去，不能凭空记账。
-       */
-      const flushRoundInvites = (at: number): number => {
-        const names = [...run.pendingInvitedNames]
-        if (!names.length && run.pendingCreatorNickname) names.push(run.pendingCreatorNickname)
-        if (!names.length) return 0
-        const tabUrl = (() => { try { return String(getTabWebContents(run.storeId, run.tabId || '')?.getURL() || '') } catch { return '' } })()
-        const username = names.length === 1
-          ? (tabUrl.match(/[?&]finderUsername=([^&]+)/) || [])[1] || null
-          : null
-        recordInviteBatch({
-          storeId: run.storeId,
-          platform: String((step.input as any)?.platform || ''),
-          names,
-          finderUsername: username ? decodeURIComponent(username) : null,
-          taskId: run.taskId,
-          runId: run.runId,
-          campaignId: run.campaignId,
-          invitedAt: at,
-          status: recordStatus,
-          statusSource: 'local',
-          ...(recordStatus === 'inviting' ? { statusReason: recordStatusReason } : {})
-        })
-        // 已确认发出：累计到本次总量，后续轮次按剩余额度收敛
-        run.inviteSentCount += names.length
-        run.pendingInvitedNames = []
-        run.pendingCreatorNickname = null
-        return names.length
-      }
       roundLoop: for (let round = 1; round <= maxRounds; round++) {
         guardSignals(run)
-        // 总量已满：干净收工（不是失败）。放在轮首，避免多跑一轮空转。
-        if (totalCap && run.inviteSentCount >= totalCap) {
-          stopReason = 'target_reached'
-          summary.push({ round, ok: true, stop: 'target_reached', ms: 0, message: `已达到本次上限 ${totalCap} 位` })
-          emitProgress(run, { phase: 'succeeded', stepIndex: parentIndex, stepType: step.type, message: `已达到本次上限 ${totalCap} 位，收工` })
-          break
-        }
         const startedAt = Date.now()
-        // 每一轮从空名单开始：上一轮失败/换人时，绝不能让旧名单混进本轮的成功记账
-        run.pendingInvitedNames = []
-        run.pendingCreatorNickname = null
-        run.inviteSendAttempted = false
         let childIdx = 0
         let childType = ''
         let recovered = 0
         const recoveryLog: string[] = []
         // 每个子步骤本轮内已重试的次数（只在"该子步骤声明了 retryLimit 且没命中 onCode 规则"时用）
         const childRetries = new Map<number, number>()
-        // 本轮新记下的"已访问"行：**一轮整体成功才提交**。
-        // 若本轮中途回退重做（如达人详情页打不开），把这些行回滚掉——
-        // 否则那位达人会被永久记成"已邀约过"，限流恢复后也不会再被选中（等于凭空漏掉一位）。
-        const visitedSnapshot = new Set(run.visitedRows)
         try {
           for (childIdx = 0; childIdx < nested.length; childIdx++) {
             for (;;) {
@@ -1591,9 +1456,8 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
                 if (ce?.name === 'CancelSignal' || ce?.name === 'PauseSignal') throw ce
                 const hitRule = onCode.find((o: any) => o.code === classifyError(ce))
                 // 嵌套步骤的 retryLimit：外层的"整步重试"只作用于顶层步骤，循环体内的子步骤
-                // 拿不到它。于是子步骤的**瞬态失败**（典型：AI 生成话术超时）会直接把整批打掉——
-                // 真机实测：微信逐位邀约跑到第 25 轮时 aiGenerate 超时 30s，前 24 位已真实发出，
-                // 整单却报 failed。这里补上：子步骤声明了 retryLimit 就在 onCode 规则之前先重试它。
+                // 拿不到它。于是子步骤的**瞬态失败**（超时/偶发渲染失败）会直接把整批打掉。
+                // 这里补上：子步骤声明了 retryLimit 就在 onCode 规则之前先重试它。
                 if (!hitRule && childRetries.get(childIdx)! < (canRetryStepInPlace(child.type, child.retryLimit, child.input) ? (child.retryLimit as number) : 0)) {
                   childRetries.set(childIdx, childRetries.get(childIdx)! + 1)
                   const n = childRetries.get(childIdx)!
@@ -1602,51 +1466,33 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
                   continue
                 }
                 if (!hitRule) throw ce
-                // restart/advance 规则：重开本轮（limit 是"连续跳过上限"）
-                // 非 restart 规则：重试当前子步骤（limit 是"本轮恢复次数上限"）
+                // restart/advance 规则：重开本轮（limit 是"连续重开上限"）
+                // 其它规则：重试当前子步骤（limit 是"本轮恢复次数上限"）
                 const reopen = hitRule.restart || hitRule.advance
-                /** 抖店的"当前屏都处理过 → 滚动"不是跳过某位达人，只用于换屏。 */
-                const pageRecovery = hitRule.code === 'TASK_DOU_DIAN_PAGE_VISITED'
                 const overLimit = reopen ? skipStreak >= hitRule.limit : recovered >= hitRule.limit
                 if (overLimit) {
-                  // 抖店滚动换屏：连续 50 屏仍没有新的可沟通候选 → 干净收尾（不是平台故障）。
-                  if (pageRecovery) {
-                    stopReason = hitRule.code
-                    summary.push({
-                      round, ok: false, stop: hitRule.code, ms: Date.now() - startedAt,
-                      message: `连续滚动 ${recovered} 屏仍没有新的可沟通候选（累计跳过 ${run.inviteSkipped} 位），按预期收尾`.slice(0, 240),
-                      ...(recoveryLog.length ? { recovered: recoveryLog } : {})
-                    })
-                    emitProgress(run, { phase: 'succeeded', stepIndex: parentIndex, stepType: step.type, message: `第 ${round} 轮按预期停止：连续滚动 ${recovered} 屏无新候选` })
-                    break roundLoop
-                  }
-                  // advance（这一位不满足平台合作条件，换下一位）连续撞满上限 → **干净收尾**，不算失败。
-                  // 理由：触发它的判据是平台自己写明的"不可邀约"文案（如「暂未到达合作门槛」），
-                  // 那是确定性的信号、不是渲染故障——连续这么多位都不可邀约，只能说明这组筛选下
-                  // 确实没有更多能邀约的人了，那就该像"额度用完"一样停下并如实说明。
-                  // 报成失败会把前面已经真实发出的邀约一起说成"失败"，反而失真。
+                  // advance 规则连续撞满上限 → **干净收尾**，不算失败：它通常表示
+                  // "这一组条件下已经没有可处理的对象"，继续跑也不会出现新的。
                   if (hitRule.advance) {
                     stopReason = hitRule.code
                     summary.push({
                       round, ok: false, stop: hitRule.code, ms: Date.now() - startedAt,
-                      message: (pageRecovery
-                        ? `连续滚动 ${skipStreak} 屏仍没有新的候选（累计跳过 ${skippedTotal} 位），按预期收尾`
-                        : `连续 ${skipStreak} 位都不满足平台的合作条件（累计跳过 ${skippedTotal} 位），没有更多可邀约的人，按预期收尾`).slice(0, 240),
+                      message: `连续 ${skipStreak} 次重开本轮仍命中 ${hitRule.code}（累计 ${skippedTotal} 次），没有更多可处理的对象，按预期收尾`.slice(0, 240),
                       ...(recoveryLog.length ? { recovered: recoveryLog } : {})
                     })
-                    emitProgress(run, { phase: 'succeeded', stepIndex: parentIndex, stepType: step.type, message: pageRecovery ? `第 ${round} 轮按预期停止：连续滚动 ${skipStreak} 屏无新候选` : `第 ${round} 轮按预期停止：连续 ${skipStreak} 位不可邀约` })
+                    emitProgress(run, { phase: 'succeeded', stepIndex: parentIndex, stepType: step.type, message: `第 ${round} 轮按预期停止：${hitRule.code}` })
                     break roundLoop
                   }
-                  // restart（详情页打不开）撞满上限才按故障处理：它更可能是平台整体不可用，
-                  // 静默跳过所有人是不可接受的，必须如实失败。
-                  throw new Error(`连续 ${skipStreak} 轮命中 ${hitRule.code}（累计跳过 ${skippedTotal} 位），疑似平台整体异常，停止以免静默跳过所有人：${String(ce?.message || ce)}`)
+                  // restart（如页面持续打不开）撞满上限才按故障处理：它更可能是平台整体不可用，
+                  // 静默跳过是不可接受的，必须如实失败。
+                  throw new Error(`连续 ${skipStreak} 轮命中 ${hitRule.code}（累计 ${skippedTotal} 次），疑似平台整体异常，停止以免静默跳过失败：${String(ce?.message || ce)}`)
                 }
                 if (reopen) skipStreak++
                 recovered++
-                recoveryLog.push(`第 ${round} 轮「${child.type}」命中 ${hitRule.code} → ${hitRule.advance ? '跳过这一位并重开本轮' : hitRule.restart ? '跳过并重开本轮' : '执行恢复步骤'}（第 ${recovered} 次）`)
+                recoveryLog.push(`第 ${round} 轮「${child.type}」命中 ${hitRule.code} → ${reopen ? '重开本轮' : '执行恢复步骤'}（第 ${recovered} 次）`)
                 emitProgress(run, {
                   phase: 'retry', stepIndex: parentIndex, stepType: child.type,
-                  message: `第 ${round} 轮命中 ${hitRule.code} → ${reopen ? `${hitRule.advance ? '换下一位' : '本轮回退重做'}（连续 ${skipStreak}/${hitRule.limit}）` : `恢复后重试（第 ${recovered}/${hitRule.limit} 次）`}`
+                  message: `第 ${round} 轮命中 ${hitRule.code} → ${reopen ? `本轮回退重做（连续 ${skipStreak}/${hitRule.limit}）` : `恢复后重试（第 ${recovered}/${hitRule.limit} 次）`}`
                 })
                 for (const rs of hitRule.steps) {
                   guardSignals(run)
@@ -1673,43 +1519,20 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
                 }
                 if (reopen) {
                   // 重开本轮：把子步骤游标退回起点。
-                  //  - restart（如详情页限流打不开）：**回滚**本轮的"已访问"记录 ——
-                  //    重试时还会选中同一位达人（限流恢复后能补上，不会凭空漏人）；
-                  //  - advance（这位不满足平台合作条件）：**保留**记录 —— 重开就是为了换下一位，
-                  //    回滚等于原地重试同一个人，永远走不出去。
                   skippedTotal++
-                  // 页面滚动恢复没有跳过任何达人，不能计入批次「跳过」人数（否则统计虚高）。
-                  if (!pageRecovery) run.inviteSkipped++
-                  if (hitRule.restart) run.visitedRows = new Set(visitedSnapshot)
                   childIdx = -1
                   break
                 }
                 continue // 恢复完成 → 重试本轮同一个子步骤
               }
               if (out?.artifact) lastArtifact = out.artifact
-              // 跳过计数：勾选/取人阶段被台账或平台剔除的人数，落进运行句柄供批次「跳过」列使用
-              if (out?.payload && ((out.payload as any).action === 'clickAll' || (out.payload as any).action === 'clickByText')) {
-                run.inviteSkipped += Number((out.payload as any).skippedInvited) || 0
-              }
               break
             }
             if (run.deniedByConfirm) break
           }
           if (run.deniedByConfirm) break
           completedRounds = round
-          skipStreak = 0 // 成功一轮 → 连续跳过计数清零（只有"连续"失败才判定平台整体异常）
-          /**
-           * 这一轮真的发出去了 → 写逐人记录（用户要求：7 天内不再重复邀约）。
-           *
-           * 批量流：names = clickAll 回传的**完整勾选名单**（此前只回传 8 个 samples，
-           * 且 recordInvite 只认辅助流字段，导致抖店/快手台账基本为空）。
-           * 辅助流：names = 本轮点「详情」回传的昵称，finderUsername 从详情页地址里取。
-           * 写记录失败**不影响**这一轮的结果（recordInviteBatch 内部已兜住并记 error 日志）。
-           */
-          if (run.pendingInvitedNames.length || run.pendingCreatorNickname) flushRoundInvites(startedAt)
-          run.pendingInvitedNames = []
-          run.pendingCreatorNickname = null
-          run.inviteSendAttempted = false
+          skipStreak = 0 // 成功一轮 → 连续重开计数清零（只有"连续"失败才判定平台整体异常）
           summary.push({ round, ok: true, ms: Date.now() - startedAt, ...(recoveryLog.length ? { recovered: recoveryLog } : {}) })
           emitProgress(run, { phase: 'succeeded', stepIndex: parentIndex, stepType: step.type, message: `第 ${round} 轮完成` })
         } catch (e: any) {
@@ -1718,54 +1541,15 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
           const code = classifyError(e)
           if (stopOn.includes(code)) {
             stopReason = code
-            run.lastStopReason = code
-            /**
-             * 收工前补记账：本轮**已经点过发送**、随后才命中"按预期停止"的（典型：抖店点完
-             * 「在线沟通」→ scrollNext 发现列表到底 → TASK_LIST_EXHAUSTED）——这一位是真实发出去的，
-             * 不记就等于每单最后一位永远漏账。只认 inviteSendAttempted，发送前的收工不记账。
-             */
-            if (run.inviteSendAttempted && (run.pendingInvitedNames.length || run.pendingCreatorNickname)) {
-              try { flushRoundInvites(startedAt) } catch { /* 记账失败不掩盖收工原因 */ }
-            }
-            run.inviteSendAttempted = false
             summary.push({ round, ok: false, stop: code, message: String(e?.message || e).slice(0, 240), ms: Date.now() - startedAt, ...(recoveryLog.length ? { recovered: recoveryLog } : {}) })
             emitProgress(run, { phase: 'succeeded', stepIndex: parentIndex, stepType: step.type, message: `第 ${round} 轮按预期停止：${code}` })
             break
           }
-          /**
-           * 本轮已经点过发送、随后才失败 → 名单里的人**可能真的发出去了**。
-           *
-           * 典型：平台弹「部分邀约发送失败」（TASK_SEND_PARTIAL）——它列的是被拒的那几位，
-           * 同批其余人已经发出；此前整轮抛错导致一条记录都不写，额度少算、7 天台账漏人。
-           * 这里按 unknown 如实落库（status_source=local，不冒充平台回读），并计入已发尝试数，
-           * 防止重试时按原额度再发一遍。发送前就失败的轮次（没点过发送）仍然一条不记。
-           */
-          if (run.inviteSendAttempted && run.pendingInvitedNames.length) {
-            const attemptedNames = [...run.pendingInvitedNames]
-            try {
-              recordInviteBatch({
-                storeId: run.storeId,
-                platform: String((step.input as any)?.platform || ''),
-                names: attemptedNames,
-                taskId: run.taskId,
-                runId: run.runId,
-                campaignId: run.campaignId,
-                invitedAt: startedAt,
-                status: 'unknown',
-                statusSource: 'local',
-                statusReason: `本轮发送后中断（${code}），未确认是否发出`
-              })
-              run.inviteSentCount += attemptedNames.length
-            } catch { /* 记账失败不掩盖原始错误 */ }
-            run.pendingInvitedNames = []
-            run.pendingCreatorNickname = null
-          }
           // 其他错误照常失败，但把"第几轮、哪个子步骤"带进消息——否则只看到子步骤报错，不知道跑到哪了
           //
-          // 失败前**先把这一轮的进度落库**：loop 的 payload（完成轮数、跳过记录）此前只在整步
-          // 成功时才写入，于是"跑完 24 轮、第 25 轮失败"这种情况，24 位已真实发出的战绩在界面上
-          // 完全看不到（面板的"成功邀约 N 位 · 跳过 N 位"那一行取的就是这份 payload）。
-          // 最需要看到计数的场景恰恰是失败收尾，所以这里必须补上。
+          // 失败前**先把这一轮的进度落库**：loop 的 payload（完成轮数）此前只在整步成功时才写入，
+          // 于是"跑完 24 轮、第 25 轮失败"这种情况，界面上完全看不到已完成的部分。
+          // 最需要看到进度的场景恰恰是失败收尾，所以这里必须补上。
           try {
             TaskStore.insertStepResult(run.runId, parentIndex, 'executed', {
               action: 'loop', label: loopLabel, maxRounds,
@@ -1778,7 +1562,6 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
           throw new Error(`LOOP_ROUND_FAILED: 第 ${round}/${maxRounds} 轮（子步骤 ${childIdx + 1}/${nested.length} ${childType}）失败：${String(e?.message || e)}`)
         }
       }
-      run.lastCompletedRounds = completedRounds
       guardSignals(run)
       return {
         kind: 'executed',
@@ -1808,30 +1591,21 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
       //     auto 并等位置落定——否则"有没有滚动"恒判 false，续选一轮就退出（实测踩过）；
       //  ③ **勾选数必须与页面自认一致**：虚拟列表会回收行节点，某些行"表格模型已选中但复选框
       //     渲染还没同步"，照 DOM 的 checked 判断就会把已选行点反选（实测点 40 次、页面只认 35）。
-      //     现在按行的 data-row-key 去重（同一行只碰一次），每点一次回读页面自己的
-      //     「已选择 N 位达人」，没让计数增加就再点一次纠正；并把页面计数当作权威值，
-      //     勾不满就在发送前如实失败（TASK_SELECTION_SHORTFALL），绝不按错的位数发出去。
+      //     现在按行的 data-row-key 去重（同一行只碰一次），每点一次回读页面自己的计数，
+      //     没让计数增加就再点一次纠正；页面计数作为权威值返回给上层判断。
       const wc = wcOrThrow(run)
       const sel = input.selector ? String(input.selector) : ''
       const txt = input.text ? String(input.text) : ''
-      /**
-       * 本次总量收敛（达人邀约）：每轮最多只能勾"总量 - 已确认发出"这么多，
-       * 否则最后一批会按固定 max 超发（例如总量 100、每批 40：第三轮只该勾 20）。
-       */
-      const requestedMax = Number(input.max)
-      const capRemaining = run.inviteTotalCap > 0 ? Math.max(0, run.inviteTotalCap - run.inviteSentCount) : requestedMax
-      const max = Math.max(1, Math.min(requestedMax, capRemaining || 1))
+      const max = Math.max(1, Number(input.max) || 1)
       const scroll = !!input.scroll
       const maxRounds = input.maxRounds == null ? 25 : Number(input.maxRounds)
       const deadline = Date.now() + step.timeoutMs
-      // 页面自己的权威计数（抖店广场：「已选择 N 位达人」）。
+      // 页面自己的权威计数。
       // counterIncludes：**限定计数文案必须包含这段字**，用于同一页面上存在多个计数时的消歧义。
-      // 实测踩到：快手商品弹窗里也在勾选，而页面上达人选人区仍写着「已选2条」——
-      // 计数读到那个，progress() 恒为 0，于是"勾中 0 位"的误报（其实商品勾上了）。
-      // 不给 counterIncludes 时只认抖店那种明确写成「已选择N位达人」的计数。
+      // 实测踩到：快手商品弹窗里也在勾选，而页面上别处仍写着「已选2条」——
+      // 计数读到那个，progress() 恒为 0，于是"勾中 0 个"的误报（其实商品勾上了）。
+      // 不给 counterIncludes 时只认明确写成「已选择N位达人」的计数。
       const counterIncludes = input.counterIncludes ? String(input.counterIncludes) : ''
-      /** 台账里"近 7 天已邀过"的昵称：勾选时跳过这些行（平台会静默剔除他们） */
-      const skipTexts = Array.isArray(input.skipTexts) ? (input.skipTexts as string[]).map(String).filter(Boolean).slice(0, 500) : []
       const counterPats = counterIncludes
         ? `[/\\u5df2\\u9009\\u62e9\\s*(\\d+)\\s*\\u4f4d\\u8fbe\\u4eba/, /\\u5df2\\u9009\\s*(\\d+)\\s*\\u6761/, /\\u5df2\\u9009\\s*(\\d+)\\s*\\u4f4d/]`
         : `[/\\u5df2\\u9009\\u62e9\\s*(\\d+)\\s*\\u4f4d\\u8fbe\\u4eba/]`
@@ -1857,7 +1631,6 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
         const SEL = ${JSON.stringify(sel)}, TXT = ${JSON.stringify(txt)}, LIMIT = ${limit};
         const SKIP = ${JSON.stringify(input.skipSelector ? String(input.skipSelector) : '')};
         const MUST = ${JSON.stringify(counterIncludes)};
-        const SKIPT = ${JSON.stringify(skipTexts)};
         const seen = new Set(${JSON.stringify(seen)});
         const sleep = (ms) => new Promise(r => setTimeout(r, ms));
         const read = () => { try {
@@ -1882,17 +1655,12 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
           }
         }
         const clicked = [], seenNew = [];
-        let skippedDisabled = 0, skippedInvisible = 0, skippedChecked = 0, retried = 0, corrected = 0, skippedBySelector = 0, skippedInvited = 0;
+        let skippedDisabled = 0, skippedInvisible = 0, skippedChecked = 0, retried = 0, corrected = 0, skippedBySelector = 0;
         for (const el of els) {
           if (clicked.length >= LIMIT) break;
           // skipSelector：表头"全选"这类不算候选（点它会全选，不是"勾 N 个"）
           if (SKIP) { try { if (el.matches(SKIP) || el.closest(SKIP)) { skippedBySelector++; continue } } catch {} }
           const row = el.closest('tr') || el.parentElement;
-          // skipTexts：台账里"近 7 天已邀过"的达人直接跳过（平台会静默剔除他们，不如我们自己剔）
-          if (SKIPT.length) {
-            const rowText = String((row || el).innerText || '').replace(/\\s+/g, ' ');
-            if (SKIPT.some(t => rowText.includes(t))) { skippedInvited++; continue }
-          }
           // 行 key 是去重的锚：虚拟列表重渲染后同一行只点一次，避免把已选行点反选
           const key = (row && row.getAttribute && row.getAttribute('data-row-key')) ||
             String((row || el).innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 60);
@@ -1931,7 +1699,7 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
             retried: didRetry
           });
         }
-        return { ok: true, clicked, seenNew, skippedDisabled, skippedInvisible, skippedChecked, skippedBySelector, skippedInvited, retried, corrected, total: els.length, pageSelected: read() };
+        return { ok: true, clicked, seenNew, skippedDisabled, skippedInvisible, skippedChecked, skippedBySelector, retried, corrected, total: els.length, pageSelected: read() };
       })()`
       // 滚动：从首个目标元素向上找可滚动祖先，向下滚一屏的 95%。
       // 必须先强制 scroll-behavior:auto，否则 smooth 动画期间读到的是旧 scrollTop，"滚没滚"永远判 false。
@@ -2004,11 +1772,7 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
       })()`
 
       let totalClicked = 0, skippedDisabled = 0, skippedInvisible = 0, skippedChecked = 0, retried = 0, corrected = 0
-      /** 台账/平台剔除的候选数（跨轮累计）：批次「跳过」列取这个值，不再恒为 0 */
-      let skippedInvitedTotal = 0
       const samples: string[] = []
-      /** 完整勾选名单（去重后最多 200）：达人邀约批量流据此逐人记账，不再只留 8 个样本 */
-      const clickedNames: string[] = []
       let rounds = 0, scrolled = 0, stalls = 0
       let lastScrollHeight = 0
       let exhausted = false
@@ -2038,13 +1802,10 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
         skippedDisabled = Math.max(skippedDisabled, res.skippedDisabled)
         skippedInvisible = Math.max(skippedInvisible, res.skippedInvisible)
         skippedChecked += res.skippedChecked || 0
-        skippedInvitedTotal += res.skippedInvited || 0
         retried += res.retried || 0
         corrected += res.corrected || 0
         for (const c of res.clicked || []) {
           if (samples.length < 8) samples.push(c.name)
-          const name = String(c?.name || '').replace(/\s+/g, ' ').trim()
-          if (name && !clickedNames.includes(name) && clickedNames.length < 200) clickedNames.push(name)
         }
         if (typeof res.pageSelected === 'number') { pageSelected = res.pageSelected; counterKnown = true }
         if (progress() >= max) break
@@ -2072,20 +1833,9 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
       if (totalClicked === 0 && selected <= 0) {
         throw new Error(`TASK_SELECTOR_CHANGED: 没有可用的目标（可见 ${skippedInvisible} 项不可见、${skippedDisabled} 项禁用，共 ${rounds} 轮）`)
       }
-      // 带滚动续选的达人批量流程要求严格凑满一批，否则不能进入发送门禁；
-      // 普通 clickAll 表示“最多点击 max 个”，列表只有较少可用项时应返回实际点击数，
+      // clickAll 表示“最多点击 max 个”：列表只有较少可用项时返回实际点击数，
       // 让后续步骤自行决定是否满足业务条件（例如通用页面上的 3 个可用项 / max=10）。
-      if (scroll && selected < max) {
-        throw new Error(`TASK_SELECTION_SHORTFALL: 本次只勾中 ${selected} 位（要求 ${max} 位；${exhausted ? '当前筛选下的可选达人已全部勾完' : '扫描未完成'}，其中 ${skippedDisabled} 位已邀约/禁用）。请减少本批数量或调整筛选项后重试`)
-      }
-      /**
-       * 只有达人邀约任务才把完整名单交给轮末记账。
-       * 普通 clickAll（商品/通用页面）沿用原语义，不产生邀请记录。
-       */
-      if (run.taskKind === 'creator_invite' && input.recordNames === true && clickedNames.length) {
-        run.pendingInvitedNames = [...clickedNames]
-      }
-      return { kind: 'executed', payload: { action: 'clickAll', target: sel || txt, clicked: totalClicked, pageSelected, initialSelected, selected, skippedDisabled, skippedInvisible, skippedChecked, skippedInvited: skippedInvitedTotal, retried, corrected, rounds, scrolled, requested: max, exhausted, samples, clickedNames: clickedNames.slice(0, 200) } }
+      return { kind: 'executed', payload: { action: 'clickAll', target: sel || txt, clicked: totalClicked, pageSelected, initialSelected, selected, skippedDisabled, skippedInvisible, skippedChecked, retried, corrected, rounds, scrolled, requested: max, exhausted, samples } }
     }
     case 'setInput': {
       const wc = wcOrThrow(run)
@@ -2118,146 +1868,6 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
       guardSignals(run)
       // §4.5：payload 只存摘要与长度，绝不存写入的完整文本
       return { kind: 'executed', payload: { action: 'setInput', selector: sel, length: String(input.text ?? '').length } }
-    }
-    case 'aiGenerate': {
-      // 从页面读"商品信息" → 主进程调大模型生成话术 → 写回页面输入框（受控组件方式）
-      // 未配置 AI / 接口不可用时如实失败（AI_NOT_CONFIGURED 等），绝不静默跳过或写假话术
-      const wc = wcOrThrow(run)
-      const srcSel = input.sourceSelector ? String(input.sourceSelector) : ''
-      const sel = String(input.selector)
-      const deep = !!input.deep
-      if (srcSel) await waitForSelector(wc, srcSel, run, step.timeoutMs, deep)
-      guardSignals(run)
-      // srcSel 留空 = 平台的"商品区"定位不到稳定选择器时的如实降级：从写入目标（话术框）向上
-      // 找最近的固定定位浮层（邀约抽屉），只读抽屉文本；找不到就报 AI_EMPTY_SOURCE，
-      // 绝不把整页噪音（达人列表、菜单）当商品信息喂给模型
-      const src = await withTimeout(() => wc.executeJavaScript(`(() => {
-        const clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
-        ${deep ? ENUM_DEEP_FN : ''}
-        ${srcSel
-          ? `const el = ${deep
-            ? `__enumDeep().find(e => { try { return e.matches(${JSON.stringify(srcSel)}) } catch { return false } }) || null`
-            : `document.querySelector(${JSON.stringify(srcSel)})`};
-             return el ? { how: 'selector', text: clean(el.innerText || el.textContent).slice(0, 2000) } : { how: 'none', text: '' };`
-          : `let node = document.querySelector(${JSON.stringify(sel)});
-             while (node && node !== document.body) {
-               const cs = getComputedStyle(node);
-               if (cs.position === 'fixed') {
-                 const r = node.getBoundingClientRect();
-                 if (r.width >= innerWidth * 0.2 && r.height >= innerHeight * 0.2) {
-                   const t = clean(node.innerText || node.textContent).slice(0, 2000);
-                   if (t) return { how: 'drawer', text: t };
-                 }
-               }
-               node = node.parentElement;
-             }
-             return { how: 'none', text: '' };`}
-      })()`), run, step.timeoutMs, 'aiGenerate 读取商品信息')
-      if (!src || src.how === 'none') {
-        throw new Error(srcSel
-          ? `TASK_SELECTOR_CHANGED: 未找到商品信息来源 ${srcSel}`
-          : 'AI_EMPTY_SOURCE: 未能在邀约抽屉里读到商品信息（话术框所在的浮层没找到）')
-      }
-      const goods = String(src.text || '')
-      if (!goods) throw new Error(`AI_EMPTY_SOURCE: 商品信息来源文本为空（${srcSel || 'drawer'}）`)
-      guardSignals(run)
-
-      let generated: { script: string; model: string; sourceChars: number }
-      try {
-        generated = await withTimeout(
-          () => generateInviteScript({
-            goodsText: goods,
-            maxLen: Number(input.maxLen),
-            instruction: input.instruction ? String(input.instruction) : undefined
-          }),
-          run, step.timeoutMs, 'aiGenerate 调用大模型'
-        )
-        writeAudit('ai.generate', 'success', { storeId: run.storeId, requestId: run.runId })
-      } catch (e: any) {
-        writeAudit('ai.generate', 'failure', { storeId: run.storeId, requestId: run.runId })
-        throw e
-      }
-      guardSignals(run)
-
-      // deep（微信小店）= 受信任输入写入（微信表单不吃合成 input 事件）；否则保持受控组件 JS 写入
-      if (deep) {
-        await trustedWrite(wc, run, sel, true, generated.script, step.timeoutMs, 'aiGenerate 写入')
-        // §4.5：payload 只存摘要（模型名/长度/来源字符数/前 40 字预览）；
-        // 完整话术由紧随其后的 readText 步骤落库，便于事后审计"到底发了什么"
-        return {
-          kind: 'executed',
-          payload: {
-            action: 'aiGenerate', model: generated.model, length: generated.script.length,
-            sourceChars: generated.sourceChars, sourceHow: src.how,
-            sourceSelector: srcSel || null, preview: generated.script.slice(0, 40), writeMode: 'trusted'
-          }
-        }
-      }
-      const okWrote = await withTimeout(() => wc.executeJavaScript(`(() => {
-        const el = document.querySelector(${JSON.stringify(sel)});
-        if (!el) return false;
-        const text = ${JSON.stringify(generated.script)};
-        if (el.isContentEditable) { el.textContent = text; }
-        else {
-          const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-          const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-          if (setter) setter.call(el, text); else el.value = text;
-        }
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        return true;
-      })()`), run, step.timeoutMs, 'aiGenerate 写入')
-      if (!okWrote) throw new Error(`TASK_SELECTOR_CHANGED: 未找到写入目标 ${sel}`)
-      guardSignals(run)
-      // 写后回读：模型生成了话术但"没写进输入框"（只读态/框架重置）必须当场失败，
-      // 否则会带着空话术一路跑到发送（平台侧被拦截，或更糟——发出没有话术的邀约）
-      const appliedScript = await readFieldValue(wc, sel)
-      assertWriteApplied(appliedScript, generated.script, 'aiGenerate 写入')
-      // §4.5：payload 只存摘要（模型名/长度/来源字符数/前 40 字预览）；
-      // 完整话术由紧随其后的 readText 步骤落库，便于事后审计"到底发了什么"
-      return {
-        kind: 'executed',
-        payload: {
-          action: 'aiGenerate', model: generated.model, length: generated.script.length,
-          sourceChars: generated.sourceChars, sourceHow: src.how,
-          sourceSelector: srcSel || null, preview: generated.script.slice(0, 40)
-        }
-      }
-    }
-    // ---------- 微信小店（assist-form 流程） ----------
-    case 'mirrorTabUrl': {
-      // 人工已在店铺浏览器进到某达人的邀约表单页（URL 含 urlIncludes）；
-      // 引擎把运行标签页导航到同一 URL——列表 DOM 拿不到 finderUsername，选人必须人工完成。
-      const marker = String(input.urlIncludes)
-      guardSignals(run)
-      const others = getStoreTabs(run.storeId).filter(t => t.id !== run.tabId)
-      let mirrored: string | null = null
-      for (const t of others) {
-        const live = getTabWebContents(run.storeId, t.id)
-        const u = live && !live.isDestroyed() ? live.getURL() : t.url
-        if (u.includes(marker)) { mirrored = u; break }
-      }
-      if (!mirrored) {
-        throw new Error(`TASK_INVITE_PAGE_NOT_OPEN: 店铺浏览器里没有已打开且 URL 含「${marker}」的页面——请先手动进到达人的邀约表单页，再运行任务`)
-      }
-      const target = mirrored
-      const wc = wcOrThrow(run)
-      await withTimeout(async () => {
-        guardSignals(run)
-        try {
-          await wc.loadURL(target)
-        } catch (e: any) {
-          if (!/ERR_ABORTED/.test(String(e?.message))) throw e
-        }
-      }, run, step.timeoutMs, 'mirrorTabUrl')
-      await pollUntil(run, () => !wcOrThrow(run).isLoading(), Math.max(step.timeoutMs, 5000), 'mirrorTabUrl 加载完成')
-      // 运行标签页带到前台：门禁阶段用户核对的就是这一页
-      // （采集专用页除外：它不需要用户核对，切前台只会把用户正在看的页顶掉）
-      try { if (!isInternalRunTab(run)) activateTab(run.storeId, run.tabId!) } catch { /* 标签页已消失等情况不阻塞流程 */ }
-      // §4.5：payload 只存 origin+path——query 里有 finderUsername 等 token，不落库
-      let originPath = target
-      try { const u = new URL(target); originPath = u.origin + u.pathname } catch { /* 保底原样 */ }
-      return { kind: 'executed', payload: { action: 'mirrorTabUrl', url: originPath } }
     }
     case 'useTab': {
       // 切到"已经打开的某个标签页"上继续（不导航、不重载）：微信邀约逐轮换人时必须回到
@@ -2388,9 +1998,9 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
         }
       }, run, step.timeoutMs, `等待文本「${needle}」`).catch(async (e: any) => {
         /**
-         * 超时前先看是不是"登录态没拿到"（2026-10-04 真机：快手分销后台的页面**地址是对的**
-         * ——`/zone/daren-match/daren-square-pro`——但正文只有「正在获取用户信息，请稍后…」，
-         * 一直不渲染筛选区）。这种状态旧写法只报"等待文本超时"，看日志的人会以为页面改版/卡了。
+         * 超时前先看是不是"登录态没拿到"（真机：页面**地址是对的**，
+         * 但正文只有「正在获取用户信息，请稍后…」，一直不渲染筛选区）。
+         * 这种状态旧写法只报"等待文本超时"，看日志的人会以为页面改版/卡了。
          */
         const stall = await detectSessionStall(wcOrThrow(run)).catch(() => null)
         if (stall) throw new Error(`TASK_LOGIN_REQUIRED: ${stall}（等待文本「${needle}」超时）——该店铺登录态已失效，请重新登录后重试`)
@@ -2704,11 +2314,11 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
       guardSignals(run)
       if (found == null || !/\d/.test(found)) {
         // 一直只看到"没有数字"的文案 → **读不到额度**，不是"额度不足"。
-        // 这里必须用不在 loop stopOn 里的码：此前借用 TASK_QUOTA_EXCEEDED，而它在邀约循环的
+        // 这里必须用不在 loop stopOn 里的码：此前借用 TASK_QUOTA_EXCEEDED，而它在循环的
         // stopOn 里＝按预期成功收尾，于是"页面没渲染完/改版导致读不到额度"会变成
-        // "任务报成功、一位都没发出去"（2026-09-28 审查确认的静默假成功）。
+        // "任务报成功、一步都没执行"（2026-09-28 审查确认的静默假成功）。
         if (sawWithoutNumber != null) {
-          throw new Error(`TASK_QUOTA_UNREADABLE: 额度文案「${sawWithoutNumber.slice(0, 60)}」里始终没有可识别的数字（等到超时）——无法确认可邀约额度，按失败处理（不当作额度用尽）`)
+          throw new Error(`TASK_QUOTA_UNREADABLE: 额度文案「${sawWithoutNumber.slice(0, 60)}」里始终没有可识别的数字（等到超时）——无法确认可用额度，按失败处理（不当作额度用尽）`)
         }
         if (optional) return { kind: 'executed', payload: { action: 'requireQuota', present: false, min } }
         throw new Error(`TASK_SELECTOR_CHANGED: 页面上找不到含「${marker}」的额度文案（平台可能已改版）`)
@@ -2716,7 +2326,7 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
       const m = /\d+/.exec(found)
       const quota = m ? parseInt(m[0], 10) : NaN
       if (!Number.isFinite(quota)) {
-        throw new Error(`TASK_QUOTA_UNREADABLE: 额度文案「${found.slice(0, 60)}」里没有可识别的数字，无法确认可邀约额度，按失败处理`)
+        throw new Error(`TASK_QUOTA_UNREADABLE: 额度文案「${found.slice(0, 60)}」里没有可识别的数字，无法确认可用额度，按失败处理`)
       }
       if (input.metric) {
         TaskStore.insertSnapshot(run.storeId, String(input.metric), quota, run.runId)
@@ -2725,14 +2335,14 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
         // 错误码可配：断言额度用默认（stopOn 里，= 正常收尾）；
         // 断言别的东西（如已选商品数）必须用不在 stopOn 里的码，否则会静默"按预期收工"
         const code = input.code ? String(input.code) : 'TASK_QUOTA_EXCEEDED'
-        throw new Error(`${code}: 数值不足——页面显示「${found.slice(0, 60)}」（需要 ≥ ${min}）${input.hint ? '。' + String(input.hint) : '，本次邀约已按你的要求在发送前中止'}`)
+        throw new Error(`${code}: 数值不足——页面显示「${found.slice(0, 60)}」（需要 ≥ ${min}）${input.hint ? '。' + String(input.hint) : '，本次操作已按你的要求在发送前中止'}`)
       }
       return { kind: 'executed', payload: { action: 'requireQuota', present: true, quota, min, text: found.slice(0, 60) } }
     }
     case 'requireEnabled': {
       // 可用性预检（读型）：找文案为 text 的可见按钮，禁用态如实失败。
-      // 抖店不在页面展示剩余邀约额度数字；额度用尽/平台限制的表现是「确认发送」变禁用——
-      // 在打开抽屉后、填话术与门禁之前先校验，额度不足时快速如实失败，不浪费一轮人工确认。
+      // 有些平台不在页面展示剩余额度数字；额度用尽/平台限制的表现是提交按钮变禁用——
+      // 在填表与门禁之前先校验，额度不足时快速如实失败，不浪费一轮人工确认。
       const wc = wcOrThrow(run)
       const needle = String(input.text)
       const deep = !!input.deep
@@ -2746,8 +2356,8 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
         }
         if (hit.reason === 'DISABLED') {
           // 禁用态本身**不说明原因**：可能额度用尽，也可能必填未填/未登录/风控。
-          // 此前一律当额度用尽，而该码在邀约循环的 stopOn 里＝按预期成功收尾
-          // → "按钮因别的原因被禁用"变成"任务报成功、0 位邀约发出"（2026-09-28 审查确认）。
+          // 此前一律当额度用尽，而该码在循环的 stopOn 里＝按预期成功收尾
+          // → "按钮因别的原因被禁用"变成"任务报成功、什么都没执行"（2026-09-28 审查确认）。
           // 现在只认档案里**声明过**的额度文案（引擎读得到按钮旁的 tooltip/popover 说明时比对），
           // 否则如实失败——宁可让用户看到失败，也不能给一个假成功。
           const why = String((hit as any).disabledReason || '')
@@ -2760,7 +2370,7 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
           const meansQuota = (quotaWords.length > 0 && quotaWords.some(w => why.includes(w)))
             || input.disabledMeansQuota === true
           if (meansQuota) {
-            throw new Error(`TASK_QUOTA_EXCEEDED: 「${needle}」当前为禁用态${why ? `，平台说明「${why.slice(0, 80)}」` : '（平台档案声明此禁用即额度用尽）'}——本次邀约在发送前中止`)
+            throw new Error(`TASK_QUOTA_EXCEEDED: 「${needle}」当前为禁用态${why ? `，平台说明「${why.slice(0, 80)}」` : '（平台档案声明此禁用即额度用尽）'}——本次操作在发送前中止`)
           }
           throw new Error(
             `TASK_TARGET_DISABLED_UNCERTAIN: 「${needle}」当前为禁用态，` +

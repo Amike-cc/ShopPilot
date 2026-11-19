@@ -5,25 +5,21 @@
     <div :class="['settings-layout', { 'settings-layout-single': visibleTabs.length <= 1 }]"><nav v-if="visibleTabs.length > 1" class="settings-nav sub-tabs" aria-label="设置页签"><div class="settings-nav-title"><span>CONTROL PANEL</span><strong>工作台设置</strong></div><button v-for="tab in visibleTabs" :key="tab.key" type="button" :class="{ active: activeTab === tab.key }" :aria-current="activeTab === tab.key ? 'page' : undefined" :data-test="`settings-tab-${tab.key}`" @click="selectTab(tab.key)"><AppIcon class="settings-tab-icon" :name="tab.icon" :size="16" /><em class="stab">{{ tab.label }}</em><i v-if="tabIssues[tab.key]" class="settings-tab-alert" :data-test="'settings-tab-alert-' + tab.key" title="该页签存在读取失败，点开可重试" aria-hidden="true"></i><b><AppIcon name="chevron-right" :size="14" /></b></button></nav><main class="settings-content modal">
       <section v-if="activeTab === 'entry'" class="settings-section" data-test="settings-entry" data-unified-test="unified-settings-entry">
         <div class="settings-section-head">
-          <div><h2>平台入口</h2><p>这里维护平台首页与达人广场的地址覆盖；留空即回退平台默认地址，两项都要求完整的 http:// 或 https:// 链接。</p></div>
+          <div><h2>平台入口</h2><p>这里维护平台首页地址覆盖；留空即回退平台默认地址，要求完整的 http:// 或 https:// 链接。</p></div>
           <div class="settings-head-actions-row">
             <span v-if="entryDirty" class="settings-unsaved" data-test="settings-entry-unsaved">有未保存的修改</span>
             <button type="button" class="unified-button ghost" data-test="settings-entry-discard" :disabled="entrySaving || !entryDirty" @click="discardEntry">放弃更改</button>
-            <button type="button" class="unified-button primary" data-test="settings-save" :disabled="homeLoading || squareLoading || entrySaving || !homeLoaded || !squareLoaded || !entryDirty" :title="entryDirty || homeLoading || squareLoading || !homeLoaded || !squareLoaded ? undefined : '没有需要保存的修改'" @click="saveEntry"><AppIcon name="check" :size="15" />{{ entrySaving ? '保存中…' : '保存配置' }}</button>
+            <button type="button" class="unified-button primary" data-test="settings-save" :disabled="homeLoading || entrySaving || !homeLoaded || !entryDirty" :title="entryDirty || homeLoading || !homeLoaded ? undefined : '没有需要保存的修改'" @click="saveEntry"><AppIcon name="check" :size="15" />{{ entrySaving ? '保存中…' : '保存配置' }}</button>
           </div>
         </div>
-        <div v-if="homeLoadError || squareLoadError" class="settings-note error" role="alert">{{ homeLoadError || squareLoadError }}<button type="button" class="settings-inline-retry" :disabled="homeLoading || squareLoading" @click="reloadEntry">{{ (homeLoading || squareLoading) ? '读取中…' : '重试读取' }}</button></div>
-        <div v-else-if="homeLoading || squareLoading || !homeLoaded || !squareLoaded" class="settings-note" role="status">正在读取已保存的平台入口配置…</div>
+        <div v-if="homeLoadError" class="settings-note error" role="alert">{{ homeLoadError }}<button type="button" class="settings-inline-retry" :disabled="homeLoading" @click="reloadEntry">{{ homeLoading ? '读取中…' : '重试读取' }}</button></div>
+        <div v-else-if="homeLoading || !homeLoaded" class="settings-note" role="status">正在读取已保存的平台入口配置…</div>
         <div v-if="entryValidationError" class="settings-note error" role="alert">{{ entryValidationError }}</div>
         <div class="settings-group" data-test="settings-entry-platform">
           <div class="settings-group-head"><h3>平台首页地址</h3><span>地址栏「首页」按钮使用这里的覆盖值；输入框占位符即平台默认地址</span></div>
           <div v-for="platform in platformDefs" :key="platform.name" class="settings-field-row" data-test="platform-home-row"><label><span class="plat-name">{{ platform.name }}</span><input v-model="homeDraft[platform.name]" :data-test="`home-url-${platform.name}`" :placeholder="platformHomeUrl(platform.name) || platform.adminUrl" spellcheck="false" :disabled="homeLoading || !homeLoaded" /></label><button type="button" class="unified-button ghost" :disabled="homeLoading || entrySaving || !homeLoaded || !homeDraft[platform.name]" @click="homeDraft[platform.name] = ''"><AppIcon name="refresh" :size="15" />恢复默认</button></div>
         </div>
-        <div class="settings-group" data-test="settings-entry-square">
-          <div class="settings-group-head"><h3>达人广场地址</h3><span>仅对已有真实流程档案的平台开放；支持：{{ inviteProfiles.map(item => item.platform).join('、') || '暂无' }}</span></div>
-          <div v-for="profile in inviteProfiles" :key="profile.platform" class="settings-field-row" data-test="square-url-row"><label><span class="plat-name">{{ profile.platform }}</span><input v-model="squareDraft[profile.platform]" :placeholder="profile.pageUrl" :data-test="`square-url-${profile.platform}`" spellcheck="false" :disabled="squareLoading || !squareLoaded" /></label><button type="button" class="unified-button ghost" :disabled="squareLoading || entrySaving || !squareLoaded || !squareDraft[profile.platform]" @click="squareDraft[profile.platform] = ''"><AppIcon name="refresh" :size="15" />恢复默认</button></div>
-        </div>
-        <div class="settings-note">保存会同时写入两组覆盖值；不联网探测可达性，保存前只做格式校验。</div>
+        <div class="settings-note">不联网探测可达性，保存前只做格式校验。</div>
       </section>
       <section v-else-if="activeTab === 'ai'" class="settings-section ai-settings-section" data-test="settings-ai" data-unified-test="unified-settings-ai">
         <div class="settings-section-head"><div><h2>AI 配置</h2><p>{{ aiConfigIntro }}</p></div></div>
@@ -308,7 +304,6 @@ import { platformHomeUrl } from '@shared/constants/platforms'
 import { useWorkspaceStore } from '../../stores/workspace'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import brandMark from '../../assets/generated/shopilot-logo-generated.png'
-import { INVITE_PROFILES } from '@shared/constants/invite'
 // 视图状态词表：与诊断浮层同一份（2026-10-16 审查 V4），不再各写一套判断
 import { BROWSER_VIEW_STATE_LABEL, type BrowserViewState } from '@shared/view-state'
 // 缓存清理与软件诊断：文案与汇总口径（失败要说失败、最差的一项决定总体）
@@ -321,7 +316,7 @@ import {
   type SoftwareDiagnosticsReport
 } from '@shared/software-diagnostics'
 import { parseAutoCollectionEnabled, AUTO_COLLECTION_SETTING } from '@shared/constants/collection'
-import { AI_IMAGE_TIMEOUT_MAX_MS, AI_PROVIDER_PRESETS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, DEFAULT_AI_ENDPOINT, DEFAULT_AI_IMAGE_ENDPOINT, DEFAULT_AI_IMAGE_MODEL, DEFAULT_AI_IMAGE_TIMEOUT_MS, DEFAULT_AI_MODEL, DEFAULT_AI_TIMEOUT_MS, INVITE_SQUARE_URLS_SETTING, normalizeAiEndpoint, normalizeImageEndpoint, modelsUrlFromChat, modelsUrlFromImageEndpoint } from '@shared/constants/ai'
+import { AI_IMAGE_TIMEOUT_MAX_MS, AI_PROVIDER_PRESETS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, DEFAULT_AI_ENDPOINT, DEFAULT_AI_IMAGE_ENDPOINT, DEFAULT_AI_IMAGE_MODEL, DEFAULT_AI_IMAGE_TIMEOUT_MS, DEFAULT_AI_MODEL, DEFAULT_AI_TIMEOUT_MS, normalizeAiEndpoint, normalizeImageEndpoint, modelsUrlFromChat, modelsUrlFromImageEndpoint } from '@shared/constants/ai'
 import { EVENT_CHANNELS } from '@shared/contracts/ipc'
 
 type AiConfigSectionKey = 'text' | 'image'
@@ -360,19 +355,13 @@ function flashSavedMessage(message: string): void {
 // P1-7（2026-10-15 审查）：无 preload（纯渲染调试模式）时不再整页 TypeError 白屏
 const platformDefs = (window.shopilot?.platforms || []) as Array<{ name: string; adminUrl: string }>
 const homeDraft = reactive<Record<string, string>>({})
-const squareDraft = reactive<Record<string, string>>({})
 const homeLoading = ref(false)
 const homeLoaded = ref(false)
 const homeLoadError = ref('')
-const squareLoading = ref(false)
-const squareLoaded = ref(false)
-const squareLoadError = ref('')
 const entrySaving = ref(false)
 const entryValidationError = ref('')
 /** 已保存快照：用来判断「平台入口」有没有未保存的修改（离开时确认，不静默丢弃） */
 const homeBaseline = ref<Record<string, string>>({})
-const squareBaseline = ref<Record<string, string>>({})
-const inviteProfiles = computed(() => Object.values(INVITE_PROFILES))
 const presets = AI_PROVIDER_PRESETS
 
 // ---------- 应用锁（安全页签）：状态源是主进程 security:* IPC，页面只做展示与副本地 ----------
@@ -603,7 +592,7 @@ const updateStatus = reactive<{ state: string; currentVersion: string; channel?:
 
 /** 页签级错误角标：某页签读取失败时在导航常显提示，不用点进去才发现 */
 const tabIssues = computed<Record<TabKey, boolean>>(() => ({
-  entry: Boolean(homeLoadError.value || squareLoadError.value),
+  entry: Boolean(homeLoadError.value),
   ai: Boolean(aiLoadError.value),
   security: Boolean(securityLoadError.value),
   extensions: Boolean(extensionsError.value),
@@ -611,7 +600,7 @@ const tabIssues = computed<Record<TabKey, boolean>>(() => ({
   about: Boolean(updateLoadError.value)
 }))
 
-/** 「平台入口」两组地址的规范化快照（空白=未设置，不参与比较） */
+/** 「平台入口」地址的规范化快照（空白=未设置，不参与比较） */
 function normalizeUrlRecord(draft: Record<string, string>, keys: string[]): Record<string, string> {
   const out: Record<string, string> = {}
   for (const key of keys) {
@@ -623,14 +612,12 @@ function normalizeUrlRecord(draft: Record<string, string>, keys: string[]): Reco
 const homeKeys = platformDefs.map(item => item.name)
 /** 有未保存的修改：切页签/关闭前必须确认，绝不静默丢弃 */
 const entryDirty = computed(() => {
-  if (!homeLoaded.value || !squareLoaded.value) return false
+  if (!homeLoaded.value) return false
   const home = normalizeUrlRecord(homeDraft, homeKeys)
-  const square = normalizeUrlRecord(squareDraft, inviteProfiles.value.map(item => item.platform))
-  return JSON.stringify(home) !== JSON.stringify(homeBaseline.value) || JSON.stringify(square) !== JSON.stringify(squareBaseline.value)
+  return JSON.stringify(home) !== JSON.stringify(homeBaseline.value)
 })
 function snapshotEntryBaseline(): void {
   homeBaseline.value = normalizeUrlRecord(homeDraft, homeKeys)
-  squareBaseline.value = normalizeUrlRecord(squareDraft, inviteProfiles.value.map(item => item.platform))
 }
 function confirmDiscardDrafts(): boolean {
   if (!entryDirty.value) return true
@@ -744,37 +731,12 @@ async function loadPlatformUrls() {
   }
 }
 
-async function loadSquareUrls() {
-  squareLoading.value = true
-  squareLoaded.value = false
-  squareLoadError.value = ''
-  try {
-    const result = await window.shopilot.settings.get(INVITE_SQUARE_URLS_SETTING)
-    if (!result.ok) throw new Error(responseError(result, '读取达人广场地址失败'))
-    Object.keys(squareDraft).forEach(key => delete squareDraft[key])
-    Object.assign(squareDraft, asStringRecord(result.data?.value))
-    squareLoaded.value = true
-    snapshotEntryBaseline()
-  } catch (error) {
-    squareLoaded.value = false
-    squareLoadError.value = '读取达人广场地址失败：' + String((error as Error)?.message || error)
-  } finally {
-    squareLoading.value = false
-  }
-}
-
 function reloadEntry(): void {
   void loadPlatformUrls()
-  void loadSquareUrls()
 }
 
 /**
- * 「平台入口」合并保存：一个按钮写两组覆盖值（platform.homeUrls + invite.squareUrls）。
- *
- * 纪律：先整组校验、再逐个写入；第二组失败时**如实报告部分成功**
- * （"平台首页地址已保存，但达人广场地址保存失败：…"），绝不整体静默。
- * 保存成功后**停留在设置中心**（与 AI / 更新保存同一节奏）——旧实现保存即关闭，
- * 与同页其它保存行为不一致（2026-10-15 审查确认）。
+ * 「平台入口」保存：先整组校验、再写入；保存成功后**停留在设置中心**（与 AI / 更新保存同一节奏）。
  */
 async function saveEntry() {
   entryValidationError.value = ''
@@ -788,24 +750,11 @@ async function saveEntry() {
     }
     if (value) homeNext[platform.name] = value
   }
-  const squareNext: Record<string, string> = {}
-  for (const profile of inviteProfiles.value) {
-    const value = (squareDraft[profile.platform] || '').trim()
-    if (value && !isValidHttpUrl(value)) {
-      entryValidationError.value = profile.platform + ' 达人广场地址格式无效，请填写完整的 http:// 或 https:// URL。'
-      ws.toast(entryValidationError.value, 'error')
-      return
-    }
-    if (value) squareNext[profile.platform] = value
-  }
   entrySaving.value = true
   try {
     const homeResult = await window.shopilot.settings.set('platform.homeUrls', homeNext)
     if (!homeResult.ok) throw new Error('保存平台首页地址失败：' + responseError(homeResult, '保存失败'))
     homeBaseline.value = homeNext
-    const squareResult = await window.shopilot.settings.set(INVITE_SQUARE_URLS_SETTING, squareNext)
-    if (!squareResult.ok) throw new Error('平台首页地址已保存，但达人广场地址保存失败：' + responseError(squareResult, '保存失败'))
-    squareBaseline.value = squareNext
     flashSavedMessage('平台入口配置已保存')
     ws.toast('平台入口配置已保存', 'success')
   } catch (error) {
@@ -818,10 +767,9 @@ async function saveEntry() {
 
 // ---------- 应用锁（安全页签） ----------
 
-/** 放弃未保存的修改：两份草稿恢复到最近一次已保存的快照（已保存数据不受影响，不弹确认） */
+/** 放弃未保存的修改：草稿恢复到最近一次已保存的快照（已保存数据不受影响，不弹确认） */
 function discardEntry(): void {
   for (const platform of platformDefs) homeDraft[platform.name] = homeBaseline.value[platform.name] || ''
-  for (const profile of inviteProfiles.value) squareDraft[profile.platform] = squareBaseline.value[profile.platform] || ''
   entryValidationError.value = ''
   savedMessage.value = ''
 }
@@ -1715,7 +1663,6 @@ watch(() => aiDraft.endpoint, () => {
 })
 watch(() => imageDraft.endpoint, () => { imageModels.value = [] })
 watch(homeDraft, () => { entryValidationError.value = '' }, { deep: true })
-watch(squareDraft, () => { entryValidationError.value = '' }, { deep: true })
 watch(() => props.initialTab, value => { if (value) selectTab(value) })
 
 onMounted(() => {
@@ -1724,7 +1671,6 @@ onMounted(() => {
   window.shopilot.on(EVENT_CHANNELS.UPDATE_STATUS_CHANGED, onUpdateStatus)
   window.shopilot.on(EVENT_CHANNELS.UPDATE_PROGRESS, onUpdateStatus)
   void loadPlatformUrls()
-  void loadSquareUrls()
   void loadAi()
   if (activeTab.value === 'about') void loadUpdate()
   if (activeTab.value === 'security') void loadSecurity()
