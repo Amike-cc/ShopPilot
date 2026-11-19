@@ -219,7 +219,7 @@
           <section v-if="aiAssistantInstalled" id="ai-assistant" class="ui-card ov-ai">
             <div class="ov-ai-icon" aria-hidden="true"><AppIcon name="sparkles" :size="18" /></div>
             <h2>AI 电商助手</h2>
-            <p>创作、优化、分析，一站完成。只给建议，不替你动店铺数据。</p>
+            <p>经营诊断、商品文案、客服话术与活动策划；只给建议，不读取店铺数据。</p>
             <button type="button" class="ui-btn ui-btn--primary ui-btn--block" @click="emit('open-assistant')">
               开始对话<AppIcon name="arrow-right" :size="14" />
             </button>

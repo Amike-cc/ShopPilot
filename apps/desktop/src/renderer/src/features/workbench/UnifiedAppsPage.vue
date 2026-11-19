@@ -70,7 +70,7 @@ interface AiToolLink {
   page: Page
 }
 const aiTools: AiToolLink[] = [
-  { key: 'ai-assistant', testId: 'apps-ai-assistant', label: 'AI 电商助手', description: '纯文本对话：讨论问题、整理思路、给出手动操作建议；不会读取或操作店铺与软件数据。', category: '对话', note: 'text', tone: 'violet', icon: aiAppIcon, page: 'assistant' },
+  { key: 'ai-assistant', testId: 'apps-ai-assistant', label: 'AI 电商助手', description: '经营诊断、商品文案、客服话术、活动策划与数据分析；可带入店铺名称/平台背景，不读取数据、不执行操作。', category: '对话', note: 'text', tone: 'violet', icon: aiAppIcon, page: 'assistant' },
   { key: 'ai-chat-image', testId: 'apps-ai-chat-image', label: '对话生图', description: '用聊天描述画面，连续追问；可基于上一张结果继续修改并保存。', category: '内容创作', note: 'image', tone: 'cyan', icon: aiAppIcon, page: 'chat-image' },
   { key: 'ai-product-main', testId: 'apps-ai-product-main', label: '商品主图', description: '上传商品实拍图，生成白底/场景/平铺/细节主图；保持商品原样，结果自动存入素材库。', category: '内容创作', note: 'image', tone: 'pink', icon: aiAppIcon, page: 'product-main' },
   { key: 'ai-assets', testId: 'apps-ai-assets', label: '素材库', description: '集中管理上传与 AI 生成的图片，支持搜索、标签与一键作为生图参考。', category: '内容资产', note: 'library', tone: 'indigo', icon: aiAppIcon, page: 'assets' }

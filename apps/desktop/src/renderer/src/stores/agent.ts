@@ -1,12 +1,26 @@
 import { defineStore } from 'pinia'
-import type { AgentUiState } from '@shared/schemas/agent'
+import type { AgentChatMode, AgentUiState } from '@shared/schemas/agent'
 import { AGENT_CONVERSATION_HISTORY_MAX, AGENT_UI_MESSAGE_TEXT_MAX, DEFAULT_AGENT_UI_STATE } from '@shared/schemas/agent'
 
 let initializePromise: Promise<void> | null = null
 let uiWriteInFlight = false
 let uiPendingSnapshot: AgentUiState | null = null
 
+export type AgentChatStoreContext = { name: string; platform?: string }
+export type AgentChatOptions = { mode?: AgentChatMode; store?: AgentChatStoreContext }
+
 type AgentMessage = { id: string; role: 'user' | 'assistant'; text: string; at: number; meta?: string }
+
+/** 把主进程错误码翻译成用户能直接照做的下一步；未知错误不硬编建议。 */
+function errorSuggestion(code: string): string {
+  if (code === 'AI_NOT_CONFIGURED') return '请先在「设置 → AI 配置」填写文本接口地址、模型名与 API Key。'
+  if (code === 'AI_BAD_ENDPOINT') return '接口地址格式不对，请在 AI 配置里填写完整的 http(s) 地址。'
+  if (code === 'AI_TIMEOUT') return '模型响应超时，可以稍后重试，或换一个更快的模型。'
+  if (code === 'AI_RATE_LIMITED' || code === 'AI_PROVIDER_OVERLOADED') return '请求过于频繁或服务商繁忙，请稍后重试。'
+  if (code === 'AI_EMPTY_OUTPUT') return '模型这次没有返回正文，可以直接重试一次。'
+  if (code === 'AI_REQUEST_FAILED') return '请检查网络、接口地址与 Key；确认后再重试。'
+  return '可以重试一次；仍失败请检查 AI 配置与网络。'
+}
 
 export const useAgentStore = defineStore('agent', {
   state: () => ({
@@ -17,12 +31,19 @@ export const useAgentStore = defineStore('agent', {
     ui: { ...DEFAULT_AGENT_UI_STATE, orbPosition: { ...DEFAULT_AGENT_UI_STATE.orbPosition }, messageSummaries: [] } as AgentUiState,
     messages: [] as AgentMessage[],
     busy: false,
-    error: null as { code: string; message: string } | null
+    error: null as { code: string; message: string } | null,
+    lastRequest: null as { message: string; options: AgentChatOptions } | null
   }),
 
   getters: {
     stateLabel(state): string {
       return state.status === 'thinking' ? '思考中' : state.status === 'failed' ? '对话失败' : '在线'
+    },
+    errorSuggestion(state): string {
+      return state.error ? errorSuggestion(state.error.code) : ''
+    },
+    canRetry(state): boolean {
+      return !state.busy && state.status === 'failed' && state.messages.some(message => message.role === 'user')
     }
   },
 
@@ -108,7 +129,16 @@ export const useAgentStore = defineStore('agent', {
       this.persistUi()
     },
 
-    async sendMessage(message: string) {
+    clearConversation() {
+      if (this.busy) return
+      this.messages = []
+      this.error = null
+      this.status = 'idle'
+      this.lastRequest = null
+      this.persistUi()
+    },
+
+    async sendMessage(message: string, options: AgentChatOptions = {}) {
       const trimmed = message.trim()
       if (!trimmed || this.busy) return
       this.error = null
@@ -116,9 +146,12 @@ export const useAgentStore = defineStore('agent', {
       this.busy = true
       this.addMessage('user', trimmed)
       const history = this.messages.slice(0, -1).map(item => ({ role: item.role, text: item.text }))
+      this.lastRequest = { message: trimmed, options }
+      // Pinia 会把 lastRequest 变成响应式 Proxy；contextBridge 不能克隆 Proxy，重试时必须用纯对象。
+      const requestOptions = JSON.parse(JSON.stringify(options)) as AgentChatOptions
 
       try {
-        const result = await window.shopilot.agent.chat(trimmed, history)
+        const result = await window.shopilot.agent.chat(trimmed, history, requestOptions)
         if (!result.ok) throw result.error
         this.addMessage('assistant', result.data.text, `${result.data.model} · ${result.data.elapsedMs} ms`)
         this.aiConfigured = true
@@ -128,6 +161,41 @@ export const useAgentStore = defineStore('agent', {
           code: String(error?.code || 'AGENT_CHAT_FAILED'),
           message: String(error?.message || '对话请求失败')
         }
+        if (this.error.code === 'AI_NOT_CONFIGURED') this.aiConfigured = false
+        this.status = 'failed'
+      } finally {
+        this.busy = false
+      }
+    },
+
+    /** 重试上一条失败请求：不重复插入用户消息，沿用当时的场景/店铺背景。 */
+    async retryLast() {
+      if (this.busy) return
+      let lastUserIndex = -1
+      for (let index = this.messages.length - 1; index >= 0; index -= 1) {
+        if (this.messages[index].role === 'user') { lastUserIndex = index; break }
+      }
+      if (lastUserIndex < 0) return
+      const lastUser = this.messages[lastUserIndex]
+      const options = this.lastRequest?.message === lastUser.text ? this.lastRequest.options : {}
+      // 从 Pinia 取回的是响应式 Proxy：先降级成纯 JSON 再交给 contextBridge。
+      const requestOptions = JSON.parse(JSON.stringify(options)) as AgentChatOptions
+      this.error = null
+      this.status = 'thinking'
+      this.busy = true
+      const history = this.messages.slice(0, lastUserIndex).map(item => ({ role: item.role, text: item.text }))
+      try {
+        const result = await window.shopilot.agent.chat(lastUser.text, history, requestOptions)
+        if (!result.ok) throw result.error
+        this.addMessage('assistant', result.data.text, `${result.data.model} · ${result.data.elapsedMs} ms`)
+        this.aiConfigured = true
+        this.status = 'idle'
+      } catch (error: any) {
+        this.error = {
+          code: String(error?.code || 'AGENT_CHAT_FAILED'),
+          message: String(error?.message || '对话请求失败')
+        }
+        if (this.error.code === 'AI_NOT_CONFIGURED') this.aiConfigured = false
         this.status = 'failed'
       } finally {
         this.busy = false

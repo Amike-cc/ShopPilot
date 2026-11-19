@@ -260,7 +260,7 @@ declare global {
       agent: {
         uiGet: () => Promise<IPCResult<AgentUiState>>
         uiSet: (state: AgentUiState) => Promise<IPCResult<AgentUiState>>
-        chat: (message: string, history?: Array<{ role: 'user' | 'assistant'; text: string }>) => Promise<IPCResult<{ text: string; model: string; elapsedMs: number }>>
+        chat: (message: string, history?: Array<{ role: 'user' | 'assistant'; text: string }>, options?: { mode?: 'general' | 'diagnosis' | 'listing' | 'service' | 'campaign' | 'data'; store?: { name: string; platform?: string } }) => Promise<IPCResult<{ text: string; model: string; elapsedMs: number }>>
       }
       on: (channel: string, callback: (...args: any[]) => void) => void
       off: (channel: string, callback: (...args: any[]) => void) => void

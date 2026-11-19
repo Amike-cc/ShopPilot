@@ -646,10 +646,27 @@ export const agentPlanGenerateInputSchema = z.object({
   history: z.array(agentConversationTurnSchema).max(AGENT_CONVERSATION_HISTORY_MAX).default([])
 }).strict()
 
-/** 纯文本对话请求；不接受页面、软件、任务或工具等额外上下文。 */
+/** AI 电商助手的工作场景：同一份对话能力，按场景给出不同的回答结构。 */
+export const AGENT_CHAT_MODES = ['general', 'diagnosis', 'listing', 'service', 'campaign', 'data'] as const
+export type AgentChatMode = (typeof AGENT_CHAT_MODES)[number]
+
+/**
+ * 用户**显式选择**的店铺背景。
+ *
+ * 只有名称与平台两个展示字段：它让模型知道"在给哪家店、哪个平台提建议"，
+ * 但不会带店铺数据、页面内容、登录态或任何可执行能力。未选择时不传。
+ */
+export const agentChatStoreContextSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  platform: z.string().trim().max(40).optional()
+}).strict()
+
+/** 纯文本对话请求；可带用户显式选择的店铺背景与场景，不接受页面/软件/任务/工具上下文。 */
 export const agentChatInputSchema = z.object({
   message: z.string().trim().min(1).max(AGENT_MAX_GOAL_CHARS),
-  history: z.array(agentConversationTurnSchema).max(AGENT_CONVERSATION_HISTORY_MAX).default([])
+  history: z.array(agentConversationTurnSchema).max(AGENT_CONVERSATION_HISTORY_MAX).default([]),
+  mode: z.enum(AGENT_CHAT_MODES).optional(),
+  store: agentChatStoreContextSchema.optional()
 }).strict()
 
 export type AgentPlanStatus = (typeof AGENT_PLAN_STATUSES)[number]

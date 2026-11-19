@@ -294,8 +294,8 @@ const api = {
     uiGet: (): Promise<IPCResult<AgentUiState>> => ipcRenderer.invoke(IPC_CHANNELS.AGENT_UI_GET),
     // Pinia 对象是 Proxy，Electron structured clone 无法直接序列化；只复制 Agent schema 中的 JSON 值。
     uiSet: (state: AgentUiState): Promise<IPCResult<AgentUiState>> => ipcRenderer.invoke(IPC_CHANNELS.AGENT_UI_SET, JSON.parse(JSON.stringify(state))),
-    chat: (message: string, history?: Array<{ role: 'user' | 'assistant'; text: string }>): Promise<IPCResult<{ text: string; model: string; elapsedMs: number }>> =>
-      ipcRenderer.invoke(IPC_CHANNELS.AGENT_CHAT, JSON.parse(JSON.stringify({ message, history: history || [] })))
+    chat: (message: string, history?: Array<{ role: 'user' | 'assistant'; text: string }>, options?: { mode?: 'general' | 'diagnosis' | 'listing' | 'service' | 'campaign' | 'data'; store?: { name: string; platform?: string } }): Promise<IPCResult<{ text: string; model: string; elapsedMs: number }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_CHAT, JSON.parse(JSON.stringify({ message, history: history || [], ...(options || {}) })))
   },
 
   // Agent 模型管理桥已随「Agent 模型」设置页一起下线：对话只走主 Agent 那条与「AI 配置」自动同步的

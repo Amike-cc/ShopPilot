@@ -16,7 +16,7 @@ describe('plain Agent conversation service', () => {
     runtime.chatCompleteForAgent.mockResolvedValue({ text: '你好，我可以和你讨论这个问题。', model: 'fixture-chat', elapsedMs: 17 })
   })
 
-  it('sends only conversation history and the current message to the model', async () => {
+  it('sends only conversation history, the current message and the selected scene to the model', async () => {
     const result = await generateAgentChat({
       message: '你好',
       history: [{ role: 'user', text: '嗨' }, { role: 'assistant', text: '你好。' }]
@@ -25,14 +25,30 @@ describe('plain Agent conversation service', () => {
     expect(runtime.chatCompleteForAgent).toHaveBeenCalledTimes(1)
     const [agentId, request] = runtime.chatCompleteForAgent.mock.calls[0]
     expect(agentId).toBe('root-ceo')
-    expect(request.system).toContain('普通中文对话助手')
+    expect(request.system).toContain('AI 电商助手')
+    expect(request.system).toContain('电商运营顾问')
     expect(request.system).toContain('没有查看或操作店铺')
-    expect(request.system).toContain('不输出 JSON、工具调用、操作计划')
+    expect(request.system).toContain('不输出 JSON、工具调用、操作计划或执行状态')
     expect(request).not.toHaveProperty('tools')
     expect(request).not.toHaveProperty('imageDataUrl')
-    expect(Object.keys(JSON.parse(request.user))).toEqual(['conversationHistory', 'currentMessage'])
+    expect(Object.keys(JSON.parse(request.user))).toEqual(['conversationHistory', 'currentMessage', 'mode'])
     expect(JSON.parse(request.user).currentMessage).toBe('你好')
+    expect(JSON.parse(request.user).mode).toBe('general')
     expect(result).toEqual({ text: '你好，我可以和你讨论这个问题。', model: 'fixture-chat', elapsedMs: 17 })
+  })
+
+  it('adds the selected scene guide and the explicitly selected store context', async () => {
+    await generateAgentChat({
+      message: '帮我给防晒衫写标题',
+      mode: 'listing',
+      store: { name: '夏日小店', platform: '抖店' }
+    })
+    const request = runtime.chatCompleteForAgent.mock.calls[0][1]
+    expect(request.system).toContain('3 个标题')
+    expect(request.system).toContain('用户显式选择的店铺名称/平台')
+    const payload = JSON.parse(request.user)
+    expect(payload.mode).toBe('listing')
+    expect(payload.storeContext).toEqual({ name: '夏日小店', platform: '抖店' })
   })
 
   it('rejects operation context fields instead of silently forwarding them', async () => {
@@ -40,12 +56,21 @@ describe('plain Agent conversation service', () => {
       .rejects.toMatchObject({ name: 'ZodError' })
     await expect(generateAgentChat({ message: '运行任务', actions: [{ type: 'runTask' }] }))
       .rejects.toMatchObject({ name: 'ZodError' })
+    await expect(generateAgentChat({ message: '看看', page: { url: 'https://shop.example' } }))
+      .rejects.toMatchObject({ name: 'ZodError' })
+    await expect(generateAgentChat({ message: '看看', mode: 'unknown-mode' }))
+      .rejects.toMatchObject({ name: 'ZodError' })
+    await expect(generateAgentChat({ message: '看看', store: { platform: '抖店' } }))
+      .rejects.toMatchObject({ name: 'ZodError' })
+    await expect(generateAgentChat({ message: '看看', store: { name: '店铺', extra: true } }))
+      .rejects.toMatchObject({ name: 'ZodError' })
     expect(runtime.chatCompleteForAgent).not.toHaveBeenCalled()
   })
 
-  it('does not send direct store-operation commands to a model', async () => {
+  it('does not send direct store-operation commands to a model, but still points to manual steps', async () => {
     const result = await generateAgentChat({ message: '帮我查看当前店铺的商品状态' })
-    expect(result.text).toContain('只提供文字对话')
+    expect(result.text).toContain('只提供文字建议')
+    expect(result.text).toContain('手动步骤')
     expect(runtime.chatCompleteForAgent).not.toHaveBeenCalled()
   })
 

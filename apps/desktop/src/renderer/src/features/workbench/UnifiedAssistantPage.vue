@@ -4,7 +4,7 @@
       <div>
         <span class="dashboard-eyebrow">WORKSPACE / AI ASSISTANT</span>
         <h1>AI 电商助手</h1>
-        <p>纯文本对话：讨论问题、整理思路、给出手动操作建议；不会读取或操作店铺、网页与任务数据。</p>
+        <p>按经营诊断、商品文案、客服话术、活动策划、数据分析等场景给出可执行建议；可显式带入店铺名称与平台作为背景。助手只提供文字建议，不读取平台数据，也不执行任何操作。</p>
       </div>
       <AiToolSettings title="AI 电商助手 · 模型设置" :sections="['text']" />
     </header>
