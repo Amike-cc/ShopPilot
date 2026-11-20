@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { AI_IMAGE_PROVIDER_PRESETS, AI_PROVIDER_PRESETS, normalizeAiEndpoint, normalizeImageEndpoint } from '@shared/constants/ai'
 
 /**
  * AI 域 IPC 接线守卫（2026-11-17）。
@@ -65,5 +66,60 @@ describe('设置页的清除 Key 不用阻塞式对话框', () => {
     expect(settings).toContain('pendingKeyClear')
     expect(settings).toContain('data-test="ai-key-clear-confirm"')
     expect(settings).toContain('data-test="image-ai-clear-key-confirm"')
+  })
+})
+
+describe('AI 配置页的可用性增强', () => {
+  const settings = readFileSync('apps/desktop/src/renderer/src/features/workbench/UnifiedSettingsPage.vue', 'utf8')
+
+  it('文本/生图都有 dirty 状态与放弃更改，保存按钮不重复写无改动配置', () => {
+    expect(settings).toContain('const aiDirty = computed')
+    expect(settings).toContain('const imageDirty = computed')
+    expect(settings).toContain('data-test="ai-unsaved"')
+    expect(settings).toContain('data-test="image-ai-unsaved"')
+    expect(settings).toContain(':disabled="aiSaving || aiConfigLoading || !aiLoaded || !aiDirty"')
+    expect(settings).toContain(':disabled="imageSaving || aiConfigLoading || !aiLoaded || !imageDirty"')
+    expect(settings).toContain('function discardAiDraft')
+    expect(settings).toContain('function discardImageDraft')
+  })
+
+  it('超时用秒展示并提供快捷档位；Key 可显示/隐藏；模型列表可筛选', () => {
+    expect(settings).toContain('v-model.number="aiTimeoutSeconds"')
+    expect(settings).toContain('v-model.number="imageTimeoutSeconds"')
+    expect(settings).toContain('data-test="ai-timeout"')
+    expect(settings).toContain('data-test="image-ai-timeout"')
+    expect(settings).toContain('aiShowKey')
+    expect(settings).toContain('imageShowKey')
+    expect(settings).toContain('filteredAiModels')
+    expect(settings).toContain('filteredImageModels')
+  })
+
+  it('生图有服务商预设，并可显式沿用文本 API 地址', () => {
+    expect(settings).toContain('data-test="image-ai-provider"')
+    expect(settings).toContain('data-test="image-use-text-endpoint"')
+    expect(settings).toContain('function applyImagePreset')
+    expect(settings).toContain('function useTextEndpointForImage')
+  })
+
+  it('未保存修改会阻止切页/关闭并实际回滚草稿', () => {
+    expect(settings).toMatch(/function confirmDiscardDrafts[\s\S]{0,700}aiDirty\.value/)
+    expect(settings).toMatch(/function confirmDiscardDrafts[\s\S]{0,900}discardAiDraft\(\)/)
+    expect(settings).toMatch(/function confirmDiscardDrafts[\s\S]{0,900}discardImageDraft\(\)/)
+  })
+})
+
+describe('AI 服务商预设', () => {
+  it('文本与生图预设有唯一 key、可读名称，地址能规范化为完整请求地址', () => {
+    for (const presets of [AI_PROVIDER_PRESETS, AI_IMAGE_PROVIDER_PRESETS]) {
+      expect(new Set(presets.map(item => item.key)).size).toBe(presets.length)
+      for (const preset of presets) {
+        expect(preset.label.length).toBeGreaterThan(1)
+        if (!preset.baseUrl) continue
+        const normalized = presets === AI_IMAGE_PROVIDER_PRESETS
+          ? normalizeImageEndpoint(preset.baseUrl)
+          : normalizeAiEndpoint(preset.baseUrl)
+        expect(normalized, `${preset.label} 的地址无法规范化`).toMatch(presets === AI_IMAGE_PROVIDER_PRESETS ? /\/images\/generations$/ : /\/chat\/completions$/)
+      }
+    }
   })
 })

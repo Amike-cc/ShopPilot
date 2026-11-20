@@ -75,6 +75,15 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
 ]
 
 /**
+ * 生图服务商预设：只收录**明确提供 OpenAI 兼容 /images/generations** 的入口。
+ * 模型名同样只是参考，实际可用性以账号为准；「测试生图接口」会做只读 /models 校验。
+ */
+export const AI_IMAGE_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
+  { key: 'openai', label: 'OpenAI 官方', baseUrl: 'https://api.openai.com/v1', models: ['gpt-image-1', 'dall-e-3'] },
+  { key: 'relay', label: '中转站 / 自定义（OpenAI 兼容生图地址）', baseUrl: '', models: [] }
+]
+
+/**
  * 把用户填的地址规范化为**完整的补全地址**。中转站/自建网关给的通常是"基础地址"
  * （如 `https://api.xxx.com` 或 `https://api.xxx.com/v1`），此前要求必须填到
  * `/chat/completions` 才可用（否则 /models 推不出来、请求也打到错路径）——现在两种都能填：
