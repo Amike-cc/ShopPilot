@@ -44,11 +44,11 @@ export const agentSoftwareActionResultSchema = z.object({
   status: agentSoftwareResultStatusSchema,
   reasonCode: z.string().min(1).max(120),
   safeMessage: z.string().max(1000),
-  summary: z.record(z.union([z.string(), z.number(), z.boolean(), z.null()])),
+  summary: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
   evidence: z.object({
     source: z.string().min(1).max(120),
     capturedAt: z.number().int().nonnegative(),
     runId: z.string().max(160).nullable().optional(),
-    counts: z.record(z.number().int().nonnegative()).optional()
+    counts: z.record(z.string(), z.number().int().nonnegative()).optional()
   }).strict().optional()
 }).strict()

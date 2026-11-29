@@ -409,6 +409,54 @@ async function main() {
     check('设置作为内部页签打开，关闭后回到浏览器',
       settings.page && settings.tab && settings.pageClosed && settings.tabClosed, json(settings))
 
+    // ---------- 12. 窄窗 1280 / 1200：不出现横向溢出，工具栏/书签栏/AI 面板不被挤掉 ----------
+    // 上一步切到了 B 店（没有收藏），切回 A 让书签栏处于有内容的真实状态再量布局。
+    await ui.eval(`
+      document.querySelector('[data-test="chrome-store-chip"]')?.click()
+      await new Promise(r => setTimeout(r, 200))
+      document.querySelector('[data-test="store-card"][data-store-id="${created.a}"]')?.click()
+      await new Promise(r => setTimeout(r, 1200))
+      return true
+    `)
+    for (const width of [1280, 1200]) {
+      await ui.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 0, mobile: false })
+      await sleep(500)
+      const metrics = await ui.eval(`return (() => {
+        const q = s => document.querySelector(s)
+        const bar = q('[data-test="chrome-bookmarks"]')
+        const actions = [...document.querySelectorAll('.chrome-toolbar-actions > *')]
+        const offscreen = actions.filter(el => { const r = el.getBoundingClientRect(); return r.width === 0 || r.right > innerWidth + 1 })
+        return {
+          innerWidth,
+          docScroll: document.documentElement.scrollWidth,
+          bookmarksClient: bar?.clientWidth || 0,
+          bookmarksScroll: bar?.scrollWidth || 0,
+          omnibox: Math.round(q('.chrome-omnibox')?.getBoundingClientRect().width || 0),
+          offscreen: offscreen.length,
+          manageVisible: !!q('[data-test="bookmarks-manage"]') && q('[data-test="bookmarks-manage"]').getBoundingClientRect().right <= innerWidth,
+          tabstrip: Math.round(q('.chrome-tabstrip')?.getBoundingClientRect().height || 0),
+          toolbar: Math.round(q('.chrome-toolbar')?.getBoundingClientRect().height || 0)
+        }
+      })()`)
+      check(`窄窗 ${width}px：无横向溢出，工具栏/书签栏/管理入口完整`,
+        metrics.innerWidth === width && metrics.docScroll <= width &&
+          metrics.bookmarksScroll <= metrics.bookmarksClient && metrics.offscreen === 0 &&
+          metrics.manageVisible && metrics.omnibox >= 160 && metrics.tabstrip === 40 && metrics.toolbar === 48,
+        json(metrics))
+    }
+    // 1200 下 AI 面板按媒体查询收窄到 340，且仍能正常开关
+    const narrowAi = await ui.eval(`
+      document.querySelector('[data-test="chrome-ai-panel"]')?.click()
+      await new Promise(r => setTimeout(r, 800))
+      const aside = document.querySelector('[data-test="chrome-ai-side-panel"]')
+      const width = aside ? Math.round(aside.getBoundingClientRect().width) : 0
+      aside?.querySelector('.agent-close')?.click()
+      await new Promise(r => setTimeout(r, 250))
+      return { width, closed: !document.querySelector('[data-test="chrome-ai-side-panel"]') }
+    `)
+    check('窄窗 1200px：AI 面板收窄到 340px 且可关闭', narrowAi.width === 340 && narrowAi.closed, json(narrowAi))
+    await ui.send('Emulation.clearDeviceMetricsOverride').catch(() => undefined)
+
   } catch (error) {
     console.error('CHROME_VERIFY_CRASH', error?.stack || error)
     console.error(appLog.slice(-3000))

@@ -1,3 +1,27 @@
+# ShopPilot 0.9.53 变更说明（依赖安全升级 + 窄窗验收）
+
+> **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。
+
+## 本次更新
+
+- **依赖安全清零**：`pnpm audit` 从 11 high / 11 moderate / 2 low 降为 **0 漏洞**。
+  - Electron `44.7.2 → 44.11.6`（含证书链修复）；
+  - `zod 3.22.4 → 4.6.7`：全部 schema 迁移到 v4（`z.record` 显式键类型、`prefault` 预解析默认值），未知步骤类型的拒绝语义不变；
+  - `happy-dom 20 → 21`（测试环境）、`electron-builder 26.15.3 → 26.18.0`；
+  - 通过 pnpm overrides 修复传递依赖：`undici`（6/7 双线）、`fast-uri`、`minimatch`、`postcss-selector-parser`。
+- **Chrome 外壳窄窗验收**：1200 / 1280 两档实测无横向溢出，工具栏操作区、书签栏 `»` 与管理入口完整可见；≤1280 时 AI 侧面板自动收窄到 340px。
+- **验收补强**：`chrome-shell-cdp-verify` 从 17 项扩到 **20 项**，新增两档窄窗与 AI 面板响应式断言；`tabs-batch-close` 仍 43/43。
+
+## 验证
+
+- `pnpm audit`：**0 vulnerabilities**；
+- `pnpm typecheck` / `pnpm typecheck:tests` / `pnpm lint:ci`：0 error；
+- `pnpm test`：158 个测试文件 / 1643 项通过；
+- 打包产物真机验收：`chrome-shell` **20/20**、`tabs-batch-close` **43/43**、`core-fixes` **18/18**；
+- 窄窗截图：`design/chrome-ui/live-1200.png` / `live-1280.png`。
+
+---
+
 # ShopPilot 0.9.52 变更说明（Chrome 布局重做 + 全项目审查修复）
 
 > **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。

@@ -259,7 +259,7 @@ export const agentSoftwareSkillSchema = z.object({
 /** 技能步骤：一条闭合工具的调用（type + input）。 */
 export const agentSkillStepSchema = z.object({
   type: z.string().min(1).max(60),
-  input: z.record(z.unknown()).default({}),
+  input: z.record(z.string(), z.unknown()).default({}),
   description: z.string().max(160).default('')
 }).strict()
 
@@ -271,7 +271,7 @@ export const agentSkillCreateInputSchema = z.object({
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(500).default(''),
   intent: z.string().trim().max(500).default(''),
-  steps: z.array(z.object({ type: z.string().min(1).max(60), input: z.record(z.unknown()).default({}) }).strict()).min(1).max(8)
+  steps: z.array(z.object({ type: z.string().min(1).max(60), input: z.record(z.string(), z.unknown()).default({}) }).strict()).min(1).max(8)
 }).strict()
 
 export const agentSkillSchema = z.object({
@@ -325,7 +325,7 @@ export const agentPackSkillSchema = z.object({
   description: z.string().trim().max(500).default(''),
   intent: z.string().trim().max(500).default(''),
   status: z.enum(['enabled', 'disabled']).default('enabled'),
-  steps: z.array(z.object({ type: z.string().min(1).max(60), input: z.record(z.unknown()).default({}) }).strict()).min(1).max(8)
+  steps: z.array(z.object({ type: z.string().min(1).max(60), input: z.record(z.string(), z.unknown()).default({}) }).strict()).min(1).max(8)
 }).strict()
 export const agentPackPluginSchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -418,7 +418,7 @@ export const agentSoftwareActionSchema = z.discriminatedUnion('type', [
     type: z.literal('createTask'),
     name: z.string().trim().min(1).max(80),
     storeScope: z.string().max(80).nullable().optional(),
-    steps: z.array(z.record(z.unknown())).min(1).max(100),
+    steps: z.array(z.record(z.string(), z.unknown())).min(1).max(100),
     schedule: agentScheduleSchema.nullable().optional()
   }).strict(),
   z.object({ type: z.literal('searchMemory'), query: z.string().trim().min(1).max(200) }).strict(),
@@ -472,7 +472,7 @@ export const agentSoftwareActionSchema = z.discriminatedUnion('type', [
     name: z.string().trim().min(1).max(80),
     description: z.string().trim().max(500).default(''),
     intent: z.string().trim().max(500).default(''),
-    steps: z.array(z.object({ type: z.string().min(1).max(60), input: z.record(z.unknown()).default({}) }).strict()).min(1).max(8)
+    steps: z.array(z.object({ type: z.string().min(1).max(60), input: z.record(z.string(), z.unknown()).default({}) }).strict()).min(1).max(8)
   }).strict(),
   z.object({ type: z.literal('runSkill'), skillId: z.string().max(80).optional(), skillName: z.string().max(80).optional() }).strict(),
   /** 更新技能：改名/描述/启用停用（设置面板与对话共用）。 */
@@ -529,7 +529,7 @@ export const agentSoftwareActionSchema = z.discriminatedUnion('type', [
     taskId: z.string().min(1).max(100),
     name: z.string().trim().min(1).max(80).optional(),
     storeScope: z.string().max(80).nullable().optional(),
-    steps: z.array(z.record(z.unknown())).min(1).max(100).optional(),
+    steps: z.array(z.record(z.string(), z.unknown())).min(1).max(100).optional(),
     schedule: agentScheduleSchema.nullable().optional()
   }).strict(),
 
@@ -574,7 +574,7 @@ export const agentPlanProposalSchema = z.object({
   name: z.string().min(1).max(80),
   steps: z.array(z.object({
     type: z.enum(AGENT_PROPOSAL_STEP_TYPES),
-    input: z.record(z.unknown()).default({}),
+    input: z.record(z.string(), z.unknown()).default({}),
     description: z.string().min(1).max(120),
     timeoutMs: z.number().int().min(500).max(AGENT_MAX_TIMEOUT_MS).optional(),
     retryLimit: z.number().int().min(0).max(1).optional()
@@ -585,7 +585,7 @@ export const agentPlanProposalSchema = z.object({
 export const agentPlanStepSchema = z.object({
   id: z.string().min(1).max(80),
   type: z.enum(AGENT_STEP_TYPES),
-  input: z.record(z.unknown()),
+  input: z.record(z.string(), z.unknown()),
   description: z.string().min(1).max(120),
   risk: z.enum(AGENT_RISK_LEVELS),
   requiresConfirmation: z.boolean(),

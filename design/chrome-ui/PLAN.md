@@ -135,7 +135,8 @@
 - 设置页签未保存保护、AI 生成中禁止离开、标签保活等原有护栏保留；应用页切换不再卸载 webview（`v-show` 隐藏 viewport）。
 - WCO overlay：高度 38→40，底色 `#dee1e6` 与标签栏一致。
 - 旧验收选择器（`nav-*`、`settings-open-btn`、`store-card`、`store-name`）保留一个版本；关键套件通过：chrome-shell 17/17、tabs-batch-close 43/43、customer-service-switch、ai-config 25/25、ai-tool-settings 13/13、chat-image 29/29、product-main 30/30、asset-library 13/13、browser-tools 34/34、store-management 25/25、core-fixes 18/18。
-- 真机截图：`live-overview.png` / `live-store.png` / `live-store-menu.png` / `live-newtab.png` / `live-apps-menu.png` / `live-bookmarks.png` / `live-omnibox-suggestions.png` / `live-site-info.png` / `live-ai-panel.png` / `live-settings.png`（由 `tools/design/capture-live-chrome.mjs` 生成）。
+- 真机截图：`live-overview.png` / `live-store.png` / `live-store-menu.png` / `live-newtab.png` / `live-apps-menu.png` / `live-bookmarks.png` / `live-omnibox-suggestions.png` / `live-site-info.png` / `live-ai-panel.png` / `live-settings.png` / `live-1200.png` / `live-1280.png`（由 `tools/design/capture-live-chrome.mjs` 生成）。
+- **窄窗（1200 / 1280）已验证**：无横向溢出；工具栏按钮、书签栏 `»` 与管理入口完整；AI 面板在 ≤1280 时收窄到 340px。验收项见 `chrome-shell-cdp-verify.js` 第 12 节。
 
 **尚未做 / 明确延后：**
 

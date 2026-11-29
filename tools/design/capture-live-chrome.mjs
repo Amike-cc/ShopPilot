@@ -403,6 +403,41 @@ try {
   `)
   console.log('CHECK settings-close', JSON.stringify(closed))
 
+  // ---- 窄窗：1280 / 1200（CSS 视口模拟；主窗最小内宽由 main/index.ts 约束为 1200）----
+  async function resizeWindow(width) {
+    await ui.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 0, mobile: false })
+    await sleep(600)
+  }
+  for (const width of [1280, 1200]) {
+    await resizeWindow(width)
+    const narrow = await ui.eval(`return (() => {
+      const q = s => document.querySelector(s)
+      const rect = s => q(s)?.getBoundingClientRect()
+      const bar = q('[data-test="chrome-bookmarks"]')
+      const toolbar = q('.chrome-toolbar')
+      const input = q('[data-test="browser-url-input"]')
+      const actions = [...document.querySelectorAll('.chrome-toolbar-actions > *')]
+      const offscreen = actions.filter(el => { const r = el.getBoundingClientRect(); return r.width === 0 || r.right > innerWidth + 1 })
+      const tabs = [...document.querySelectorAll('.chrome-tab')]
+      const lastTab = tabs[tabs.length - 1]?.getBoundingClientRect()
+      return {
+        innerWidth,
+        docScroll: document.documentElement.scrollWidth,
+        bookmarksClient: bar?.clientWidth || 0,
+        bookmarksScroll: bar?.scrollWidth || 0,
+        toolbarRight: Math.round(toolbar?.getBoundingClientRect().right || 0),
+        omnibox: Math.round(q('.chrome-omnibox')?.getBoundingClientRect().width || 0),
+        offscreen: offscreen.length,
+        tabstripReserve: Math.round(innerWidth - (lastTab?.right || 0)),
+        manageVisible: !!q('[data-test="bookmarks-manage"]') && q('[data-test="bookmarks-manage"]').getBoundingClientRect().right <= innerWidth
+      }
+    })()`)
+    console.log('CHECK narrow-' + width, JSON.stringify(narrow))
+    await shot(ui, `live-${width}.png`)
+  }
+  await resizeWindow(1400)
+  await ui.send('Emulation.clearDeviceMetricsOverride').catch(() => undefined)
+
   // 布局断言
   const layout = await ui.eval(`return {
     hasSidebar: !!document.querySelector('[data-test="sidebar"]'),

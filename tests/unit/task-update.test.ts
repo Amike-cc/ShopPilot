@@ -217,7 +217,8 @@ describe('updateTask（真实 SQLite）', () => {
       taskId: task.id, steps: [{ type: 'execArbitraryCode', input: {} }]
     }))
     expect(badType?.name).toBe('ZodError')
-    expect(String(badType?.message)).toContain('execArbitraryCode')
+    // Zod 4 的 invalid_union 不再把收到的值拼进 message；用 issue 路径证明拒绝的是步骤类型字段
+    expect(badType?.issues?.[0]?.path).toEqual([0, 'type'])
 
     // 类型合法但输入非法：走同一份 stepInputSchemas（httpUrl 只放行 http/https）
     expect(() => updateTask({

@@ -515,7 +515,8 @@ describe('涉税报送：本次没读到 / 口径与列数（2026-10-15 审查�
     const step = steps.find(s => s.type === 'readTable')
     expect(step?.input.expectColumnCount).toBe(11)
     // strict schema：引擎认识这个输入（拼错的键会被拒，不会静默失效）
-    expect(stepInputSchemas.readTable.parse({ selector: 'table', expectColumnCount: 11 }).expectColumnCount).toBe(11)
+    const parsed = stepInputSchemas.readTable.parse({ selector: 'table', expectColumnCount: 11 }) as { expectColumnCount: number }
+    expect(parsed.expectColumnCount).toBe(11)
   })
 
   it('涉税整表快照不进"指标快照"；涉税采集任务不计入概览任务总数', () => {

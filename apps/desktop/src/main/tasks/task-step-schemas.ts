@@ -33,7 +33,7 @@ const within = z.object({
 /** 单步（可被 loop 嵌套，故用 lazy 自引用）；strict：多写一个字段都算错，别让拼错的键静默失效 */
 export const taskStepSchema: z.ZodType<any> = z.lazy(() => z.object({
   type: z.enum(TASK_STEP_TYPES as unknown as [string, ...string[]]),
-  input: z.record(z.unknown()).optional(),
+  input: z.record(z.string(), z.unknown()).optional(),
   // 上限必须覆盖人工确认门禁的默认超时（1 小时）：曾写死 10 分钟，导致"达人邀约"这类
   // 把门禁 timeoutMs 设成 30 分钟的任务在创建阶段就被拒（实测报 steps[N].timeoutMs too_big）
   timeoutMs: z.number().int().min(500).max(3600000).optional(),

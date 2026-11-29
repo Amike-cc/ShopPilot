@@ -121,7 +121,7 @@ export const modelProfileInputSchema = z.object({
   contextWindowTokens: z.number().int().min(4096).max(2_000_000).nullable().default(null),
   timeoutMs: z.number().int().min(1000).max(3600000).default(30000),
   fallbackProfileId: z.string().max(80).nullable().default(null),
-  capabilities: modelCapabilitiesSchema.default({}),
+  capabilities: modelCapabilitiesSchema.prefault({}),
   concurrencyLimit: z.number().int().min(1).max(64).default(1),
   dailyBudget: z.object({ currency: z.string().max(8), amount: z.number().nonnegative() }).strict().nullable().default(null),
   pricing: modelPricingSchema.nullable().default(null),
@@ -147,7 +147,7 @@ export const agentJobCreateSchema = z.object({
   assignedAgentId: z.string().min(1).max(80),
   storeId: z.string().max(80).nullable().default(null),
   goal: z.string().trim().min(1).max(2000),
-  inputSummary: z.record(z.unknown()).default({}),
+  inputSummary: z.record(z.string(), z.unknown()).default({}),
   priority: jobPrioritySchema,
   requiresConfirmation: z.boolean().default(false),
   idempotencyKey: z.string().trim().min(8).max(180),
@@ -155,7 +155,7 @@ export const agentJobCreateSchema = z.object({
   browserTask: z.object({
     name: z.string().min(1).max(160),
     storeScope: z.string().max(80).nullable().default(null),
-    steps: z.array(z.record(z.unknown())).min(1).max(100)
+    steps: z.array(z.record(z.string(), z.unknown())).min(1).max(100)
   }).strict().nullable().default(null),
   dependencies: z.array(z.string().min(1).max(80)).max(12).default([])
 }).strict()
@@ -181,7 +181,7 @@ export const agentTaskDelegateSchema = z.object({
   browserTask: z.object({
     name: z.string().min(1).max(160),
     storeScope: z.string().max(80).nullable().default(null),
-    steps: z.array(z.record(z.unknown())).min(1).max(100)
+    steps: z.array(z.record(z.string(), z.unknown())).min(1).max(100)
   }).strict(),
   idempotencyKey: z.string().trim().min(8).max(180).optional()
 }).strict()
