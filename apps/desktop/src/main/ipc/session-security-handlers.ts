@@ -122,6 +122,9 @@ export function registerSessionAndSecurityHandlers(): void {
       await SessionPersistence.restoreCustomerServiceSession(storeId)
       await SessionPersistence.cancelStoreSessionRestore(storeId)
       await SessionPersistence.cancelCustomerServiceSessionRestore(storeId)
+      // Electron 的 cookies.remove 即使没有匹配项也 resolve：先查再删，
+      // 否则界面会把"没删掉"如实展示成"已删除"（2026-11-29 审查）。
+      const matched = await storeSession(storeId).cookies.get({ url, name: parsed.data.name })
       await storeSession(storeId).cookies.remove(url, parsed.data.name)
       await SessionPersistence.clearLegacyCustomerServiceCookies(storeId)
       // 清理新旧两种快照入口，避免旧版客服 Cookie 在重启后被迁移回来。
@@ -129,7 +132,7 @@ export function registerSessionAndSecurityHandlers(): void {
       // 会话级 Cookie 不由 Chromium 持久化；删除后必须立刻重拍共享快照，
       // 否则应用重启时旧快照会把刚删除的登录 Cookie 灌回去。
       await SessionPersistence.snapshotStoreSession(storeId)
-      return ok({ removed: true }, requestId)
+      return ok({ removed: matched.length > 0 }, requestId)
     } catch (e: any) { return sessionError(e, requestId) }
   })
 

@@ -58,7 +58,7 @@ const customerServiceOpen = ref(false)
 // 统一工作台里 WCO（高 38px）落在白色的 .appbar 上（该行已为它右侧留出 148px），
 // 所以这里返回的就是顶栏底色 —— 必须与 DashboardView.vue 里 .appbar 的
 // background 保持同一个十六进制（改一处要改两处）。
-const TOOLBAR_BG = '#ffffff'
+const TOOLBAR_BG = '#dee1e6'
 function titlebarOverlayColor(): string {
   if (ws.appLocked) return '#0e1117'
   return TOOLBAR_BG
@@ -66,7 +66,7 @@ function titlebarOverlayColor(): string {
 watch(
   () => [ws.appLocked, ws.displayedStoreId] as const,
   () => {
-    void window.shopilot?.windowChrome?.setTitlebarOverlay({ color: titlebarOverlayColor() })
+    void window.shopilot?.windowChrome?.setTitlebarOverlay({ color: titlebarOverlayColor(), symbolColor: ws.appLocked ? '#d4d4d4' : '#5f6368' })
   },
   { immediate: true }
 )
@@ -75,12 +75,18 @@ async function doUnlock() {
   if (!cred.value || unlocking.value) return
   unlocking.value = true
   unlockErr.value = ''
-  const ok = await ws.unlockApp(cred.value)
-  unlocking.value = false
-  if (!ok) {
-    unlockErr.value = '主密码不正确'
+  try {
+    const ok = await ws.unlockApp(cred.value)
+    if (!ok) {
+      unlockErr.value = '主密码不正确'
+    }
+    cred.value = ''
+  } catch (error) {
+    // IPC 拒绝也必须复位按钮，否则界面永久停在「解锁中…」。
+    unlockErr.value = '解锁失败：' + String((error as Error)?.message || error)
+  } finally {
+    unlocking.value = false
   }
-  cred.value = ''
 }
 
 // §818 快捷键：Ctrl+Shift+L 锁定应用

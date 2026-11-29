@@ -227,7 +227,7 @@ async function main() {
     await sleep(700)
     const restored = await ui.eval(`return await window.shopilot.store.list()`)
     const restoredB = restored.ok ? restored.data.find(item => item.id === storeB) : null
-    check('恢复后状态不再为 archived', restoredB && restoredB.status !== 'archived', JSON.stringify({ status: restoredB?.status }))
+    check('恢复后状态回到 offline（不再是 archived/deleted）', restoredB && restoredB.status === 'offline', JSON.stringify({ status: restoredB?.status }))
 
     await ui.eval(`
       const active = [...document.querySelectorAll('.unified-segment button')].find(item => item.textContent.includes('在用店铺'))
@@ -290,7 +290,7 @@ async function main() {
     const afterBulkRestore = await ui.eval(`return await window.shopilot.store.list()`)
     const bRestored = afterBulkRestore.ok ? afterBulkRestore.data.find(item => item.id === storeB)?.status : null
     const cRestored = afterBulkRestore.ok ? afterBulkRestore.data.find(item => item.id === storeC)?.status : null
-    check('批量恢复两家店铺', bRestored !== 'archived' && cRestored !== 'archived', JSON.stringify({ bRestored, cRestored }))
+    check('批量恢复两家店铺（状态均为 offline）', bRestored === 'offline' && cRestored === 'offline', JSON.stringify({ bRestored, cRestored }))
 
     await ui.eval(`
       const button = [...document.querySelectorAll('.unified-segment button')].find(item => item.textContent.includes('在用店铺'))

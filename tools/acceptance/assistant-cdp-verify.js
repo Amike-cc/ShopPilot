@@ -15,12 +15,11 @@ const http = require('http')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
-const { childEnv } = require('./app-launch')
+const { resolveApp, appArgs, childEnv } = require('./app-launch')
 
 const ROOT = path.resolve(__dirname, '../..')
 const PORT = Number(process.env.SHOPILOT_ASSISTANT_CDP_PORT || 9396)
 const AI_PORT = Number(process.env.SHOPILOT_ASSISTANT_AI_PORT || 9397)
-const RUNTIME = process.env.SHOPILOT_RUNTIME_EXE || 'D:\\ShopPilot-runtime\\electron.exe'
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 let lastAiBody = null
@@ -100,7 +99,8 @@ async function findUi(timeoutMs = 40000) {
   while (Date.now() - start < timeoutMs) {
     try {
       const list = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
-      const target = list.find(item => item.type === 'page' && item.url.includes('index.html'))
+      // 只认本地 UI 页（店铺 guest 也可能以 index.html 结尾，模糊匹配会连错目标）
+      const target = list.find(item => item.type === 'page' && /^file:\/\/.*\/renderer\/index\.html/.test(String(item.url || '')))
       if (target) {
         const cdp = new CDP(target.webSocketDebuggerUrl)
         await cdp.ready
@@ -126,8 +126,8 @@ async function main() {
   await new Promise(resolve => aiServer.listen(AI_PORT, '127.0.0.1', resolve))
   const userData = path.join(os.tmpdir(), 'shopilot-assistant-' + Date.now())
   fs.mkdirSync(userData, { recursive: true })
-  if (!fs.existsSync(RUNTIME)) throw new Error(`找不到验收运行时：${RUNTIME}`)
-  const child = spawn(RUNTIME, [ROOT, '--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userData}`], {
+  const appInfo = resolveApp(ROOT)
+  const child = spawn(appInfo.executable, appArgs(ROOT, appInfo, { port: PORT, userData }), {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: childEnv({ NODE_ENV: 'production', SHOPILOT_ACCEPTANCE: '1', SHOPILOT_DISABLE_CDP_FP: '1' })
   })
@@ -149,7 +149,7 @@ async function main() {
     const storeId = created.data.id
     await sleep(500)
     const opened = await ui.eval(`return await window.shopilot.browser.open(${JSON.stringify(storeId)}, { display: false })`)
-    check('验收店铺已创建', opened.ok === true, JSON.stringify(opened.error || null))
+    check('验收店铺已创建且浏览器可打开', opened.ok === true, JSON.stringify(opened.error || null))
     // 通过原始 IPC 建店不会更新渲染层 Pinia；重载一次让工作台按真实启动路径加载店铺列表。
     await ui.eval(`location.reload(); return true`).catch(() => undefined)
     await sleep(3200)

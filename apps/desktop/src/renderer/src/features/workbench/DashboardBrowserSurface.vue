@@ -1,86 +1,253 @@
 <template>
-  <section class="dashboard-browser-surface" data-test="dashboard-browser-surface" aria-label="店铺浏览器">
-    <div class="dashboard-browser-tabs" role="tablist" aria-label="店铺标签页" @dblclick.self="newTabAndFocus" @wheel="onTabsWheel">
-      <button
-        v-for="(tab, tabIndex) in ws.displayedTabs"
-        :key="tab.id"
-        type="button"
-        draggable="true"
-        :class="['dashboard-browser-tab', { active: ws.activeTab?.id === tab.id, 'multi-selected': isTabSelected(tab.id), pinned: tab.isPinned, dragging: dragTabId === tab.id }]"
-        role="tab"
-        :aria-selected="ws.activeTab?.id === tab.id"
-        :data-test="'browser-tab-' + tabIndex"
-        :data-tab-id="tab.id"
-        :title="tab.isPinned ? '已固定：一键关闭会保留' : (tab.title || tab.url)"
-        @click="onTabClick(tab, $event)"
-        @auxclick="onTabAuxClick(tab, $event)"
-        @contextmenu.prevent.stop="openTabMenu(tab, $event)"
-        @dragstart="onTabDragStart(tab, $event)"
-        @dragover.prevent
-        @drop.prevent="onTabDrop(tab, $event)"
-        @dragend="onTabDragEnd"
-      >
-        <span v-if="tab.isPinned" class="browser-tab-pin" aria-hidden="true">●</span>
-        <span v-if="tab.loading" class="browser-tab-spinner" aria-hidden="true"></span>
-        <span class="browser-tab-title" :title="tab.title || tab.url">{{ tab.title || '新标签页' }}</span>
-        <span class="browser-tab-close" title="关闭标签页" @click.stop="ws.closeTab(tab.id)"><AppIcon name="close" :size="12" /></span>
-      </button>
-      <button type="button" class="dashboard-browser-tab-add" title="新标签页（Ctrl+T）" data-test="browser-new-tab" @click="newTabAndFocus"><AppIcon name="plus" :size="15" /></button>
-      <!-- 多选模式：只有真的选中了才出现，避免常驻占用标签栏宽度 -->
-      <div v-if="selectedTabIds.length" class="dashboard-tabs-batch" data-test="tabs-batch-bar">
-        <span class="tabs-batch-count" data-test="tabs-batch-count">已选 {{ selectedTabIds.length }} 个</span>
-        <button type="button" class="tabs-batch-close" data-test="tabs-batch-close" @click="requestCloseSelected">关闭选中</button>
-        <button type="button" class="tabs-batch-clear" data-test="tabs-batch-clear" @click="clearTabSelection">取消</button>
+  <section class="dashboard-browser-surface chrome-shell" data-test="dashboard-browser-surface" aria-label="店铺浏览器">
+    <div class="chrome-tabstrip" @dblclick.self="$emit('new-tab')">
+      <div class="chrome-store-chip-wrap">
+        <button type="button" class="chrome-store-chip" data-test="chrome-store-chip" :class="{ empty: !store }" :title="store ? `当前店铺：${store.name} · ${store.platform} · 每店独立会话` : '选择店铺'" @click.stop="storeMenuOpen = !storeMenuOpen">
+          <span class="chrome-store-dot" :style="{ background: store ? platformColor(store.platform) : 'var(--ui-border-strong)' }">{{ store ? store.name.slice(0, 1) : '店' }}</span>
+          <span v-if="store" class="chrome-store-status browser-store-dot" :class="statusClass(store.status)" aria-hidden="true"></span>
+          <span class="chrome-store-name" data-test="browser-current-store">{{ store ? store.name : '选择店铺' }}</span>
+          <span v-if="store" class="chrome-store-plat">{{ store.platform }}</span>
+          <AppIcon name="chevron-down" :size="11" />
+        </button>
+        <div v-show="storeMenuOpen" class="chrome-store-menu" data-test="chrome-store-menu" @click.stop>
+          <div class="chrome-menu-label">切换店铺</div>
+          <button
+            v-for="row in switchableStores"
+            :key="row.id"
+            type="button"
+            class="chrome-store-option store-card"
+            :class="{ on: row.id === ws.displayedStoreId, displayed: row.id === ws.displayedStoreId }"
+            data-test="store-card"
+            :data-store-id="row.id"
+            @click="chooseStore(row.id)"
+          >
+            <span class="chrome-store-dot sm" :style="{ background: platformColor(row.platform) }">{{ row.name.slice(0, 1) }}</span>
+            <span class="chrome-store-option-copy"><b class="store-name">{{ row.name }}</b><small>{{ row.platform }} · {{ statusText(row.status) }}</small></span>
+            <span v-if="(ws.customerUnread[row.id] || 0) > 0" class="unread-badge store-unread-badge" data-test="store-unread" :title="`${ws.customerUnread[row.id]} 条客服未读`">{{ ws.customerUnread[row.id] > 99 ? '99+' : ws.customerUnread[row.id] }}</span>
+            <span v-if="row.id === ws.displayedStoreId" class="chrome-store-check">✓</span>
+          </button>
+          <button v-if="ws.displayedStoreId" type="button" class="chrome-store-menu-link" data-test="browser-new-store-tab" @click="newStoreTab">新建店铺标签页</button>
+          <div class="chrome-store-menu-sep"></div>
+          <button type="button" class="chrome-store-menu-link" @click="closeStoreMenuAnd('open-store-manager')">管理店铺</button>
+          <button type="button" class="chrome-store-menu-link" @click="closeStoreMenuAnd('add-store')">+ 添加店铺</button>
+        </div>
       </div>
-      <!-- 侧栏开关：原先在头部栏里（整条已按用户要求移除），只保留这一个动作挪到标签栏右端。
-           用地址栏同一套图标（透明底），展开/收起靠翻转同一个箭头，避免引入第二个资源。 -->
-      <button
-        type="button"
-        class="dashboard-browser-panel-toggle"
-        :class="{ collapsed: !panelOpen }"
-        data-test="panel-toggle"
-        :title="panelOpen ? '收起侧栏（Ctrl+Shift+B）' : '展开侧栏（Ctrl+Shift+B）'"
-        :aria-expanded="panelOpen"
-        @click="togglePanel"
-      ><AppIcon name="chevron-right" :size="15" /></button>
+
+      <div class="chrome-tabs" role="tablist" aria-label="标签页" @wheel="onTabsWheel">
+        <button
+          v-for="(tab, tabIndex) in ws.displayedTabs"
+          :key="tab.id"
+          type="button"
+          draggable="true"
+          :class="['chrome-tab', 'dashboard-browser-tab', { active: !appActive && ws.activeTab?.id === tab.id, 'multi-selected': isTabSelected(tab.id), pinned: tab.isPinned, dragging: dragTabId === tab.id }]"
+          role="tab"
+          :aria-selected="!appActive && ws.activeTab?.id === tab.id"
+          :data-test="'browser-tab-' + tabIndex"
+          :data-tab-id="tab.id"
+          :title="tab.isPinned ? '已固定：一键关闭会保留' : (tab.title || tab.url)"
+          @click="onStoreTabClick(tab, $event)"
+          @auxclick="onTabAuxClick(tab, $event)"
+          @contextmenu.prevent.stop="openTabMenu(tab, $event)"
+          @dragstart="onTabDragStart(tab, $event)"
+          @dragover.prevent
+          @drop.prevent="onTabDrop(tab, $event)"
+          @dragend="onTabDragEnd"
+        >
+          <span v-if="tab.isPinned" class="browser-tab-pin" aria-hidden="true">●</span>
+          <span v-if="tab.loading" class="browser-tab-spinner" aria-hidden="true"></span>
+          <span class="chrome-tab-favicon" :style="{ background: store ? platformColor(store.platform) : '#6d4aff' }">{{ store ? store.name.slice(0, 1) : 'S' }}</span>
+          <span class="browser-tab-title" :title="tab.title || tab.url">{{ tab.title || '新标签页' }}</span>
+          <span class="browser-tab-close" title="关闭标签页" @click.stop="ws.closeTab(tab.id)"><AppIcon name="close" :size="12" /></span>
+        </button>
+        <button
+          v-for="app in appTabs"
+          :key="'app-' + app.key"
+          type="button"
+          :class="['chrome-tab', 'chrome-app-tab', { active: appActive && activeApp === app.key }]"
+          role="tab"
+          :aria-selected="appActive && activeApp === app.key"
+          :data-test="'chrome-app-tab-' + app.key"
+          :title="app.label"
+          @click="$emit('navigate-app', app.key)"
+        >
+          <span class="chrome-tab-favicon shopilot">SP</span>
+          <span class="browser-tab-title">{{ app.label }}</span>
+          <span class="browser-tab-close" title="关闭标签页" @click.stop="$emit('close-app-tab', app.key)"><AppIcon name="close" :size="12" /></span>
+        </button>
+        <button type="button" class="chrome-tab-add" title="新标签页（Ctrl+T）" data-test="browser-new-tab" @click="$emit('new-tab')"><AppIcon name="plus" :size="15" /></button>
+        <div v-if="selectedTabIds.length" class="dashboard-tabs-batch" data-test="tabs-batch-bar">
+          <span class="tabs-batch-count" data-test="tabs-batch-count">已选 {{ selectedTabIds.length }} 个</span>
+          <button type="button" class="tabs-batch-close" data-test="tabs-batch-close" @click="requestCloseSelected">关闭选中</button>
+          <button type="button" class="tabs-batch-clear" data-test="tabs-batch-clear" @click="clearTabSelection">取消</button>
+        </div>
+      </div>
     </div>
 
-    <div class="dashboard-browser-address address-bar">
-      <button type="button" class="browser-nav-button" data-test="browser-back" :disabled="!ws.activeTab?.canGoBack" title="后退（Alt+←）" @click="ws.tabControl('back')"><AppIcon name="arrow-left" :size="16" /></button>
-      <button type="button" class="browser-nav-button" data-test="browser-forward" :disabled="!ws.activeTab?.canGoForward" title="前进（Alt+→）" @click="ws.tabControl('forward')"><AppIcon name="arrow-right" :size="16" /></button>
-      <!-- 加载中把刷新换成停止：与浏览器一致，长页面卡住时用户有明确出口 -->
-      <button v-if="ws.activeTab?.loading" type="button" class="browser-nav-button" data-test="browser-stop" title="停止加载" @click="ws.tabControl('stop')"><AppIcon name="close" :size="15" /></button>
-      <button v-else type="button" class="browser-nav-button" data-test="browser-reload" :disabled="!ws.activeTab" title="刷新（Ctrl+R / F5；Ctrl+Shift+R 忽略缓存）" @click="ws.tabControl('reload')"><AppIcon name="refresh" :size="15" /></button>
-      <button type="button" class="browser-nav-button home-btn nav-btn" data-test="nav-home" :disabled="!homeUrl" :title="homeUrl ? `店铺首页：${homeUrl}` : '店铺首页'" @click="goHome"><AppIcon name="home" :size="15" /></button>
-      <label class="dashboard-browser-url" aria-label="当前页面地址">
-        <AppIcon name="search" :size="14" />
-        <input ref="urlInput" v-model="urlDraft" spellcheck="false" data-test="browser-url-input" placeholder="输入网址或搜索词，回车打开" @focus="selectAddress" @keydown.enter="submitUrl" />
+    <div class="chrome-toolbar">
+      <button type="button" class="chrome-icon-btn" data-test="browser-back" :disabled="!ws.activeTab?.canGoBack" title="后退（Alt+←）" @click="ws.tabControl('back')"><AppIcon name="arrow-left" :size="16" /></button>
+      <button type="button" class="chrome-icon-btn" data-test="browser-forward" :disabled="!ws.activeTab?.canGoForward" title="前进（Alt+→）" @click="ws.tabControl('forward')"><AppIcon name="arrow-right" :size="16" /></button>
+      <button v-if="ws.activeTab?.loading" type="button" class="chrome-icon-btn" data-test="browser-stop" title="停止加载" @click="ws.tabControl('stop')"><AppIcon name="close" :size="15" /></button>
+      <button v-else type="button" class="chrome-icon-btn" data-test="browser-reload" :disabled="appActive || !ws.activeTab" title="刷新（Ctrl+R / F5；Ctrl+Shift+R 忽略缓存）" @click="ws.tabControl('reload')"><AppIcon name="refresh" :size="15" /></button>
+      <button type="button" class="chrome-icon-btn" data-test="nav-home" :disabled="appActive || !homeUrl" :title="homeUrl ? `店铺首页：${homeUrl}` : '店铺首页'" @click="goHome"><AppIcon name="home" :size="15" /></button>
+
+      <div class="chrome-omnibox-wrap">
+      <label class="chrome-omnibox" :class="{ 'app-mode': appActive }" aria-label="当前页面地址">
+        <button
+          type="button"
+          class="chrome-site-chip"
+          data-test="chrome-site-info"
+          :title="store ? `${store.name} · ${store.platform} · 站点与会话信息` : '当前店铺会话信息'"
+          @click.stop.prevent="toggleSiteInfo"
+        >
+          <span class="chrome-site-dot" :style="{ background: appActive ? 'linear-gradient(145deg,#7c5cff,#4a2bd8)' : (store ? platformColor(store.platform) : '#6d4aff') }">{{ appActive ? 'SP' : (store ? store.name.slice(0, 1) : 'S') }}</span>
+          <AppIcon v-if="!appActive" name="lock" :size="13" />
+        </button>
+        <input
+          ref="urlInput"
+          v-model="urlDraft"
+          spellcheck="false"
+          data-test="browser-url-input"
+          :placeholder="appActive ? '搜索店铺、功能，或输入网址' : '输入网址或搜索词，回车打开'"
+          @focus="onAddressFocus"
+          @input="suggestionsOpen = true"
+          @keydown.enter="submitUrl"
+          @keydown.esc="suggestionsOpen = false"
+        />
+        <button
+          v-if="!appActive"
+          type="button"
+          class="chrome-icon-btn star"
+          :class="{ on: currentBookmarked }"
+          data-test="browser-bookmark"
+          :disabled="!canBookmark"
+          :title="currentBookmarked ? '当前页已在收藏中（Ctrl+D）' : '收藏当前页（Ctrl+D）'"
+          :aria-label="currentBookmarked ? '当前页已在收藏中' : '收藏当前页'"
+          @click="bookmarkCurrent"
+        ><AppIcon name="star" :size="15" /></button>
       </label>
-      <button
-        type="button"
-        class="browser-nav-button bookmark-btn"
-        :class="{ on: currentBookmarked }"
-        data-test="browser-bookmark"
-        :disabled="!canBookmark"
-        :title="currentBookmarked ? '当前页已在收藏中（Ctrl+D）' : '收藏当前页（Ctrl+D）'"
-        :aria-label="currentBookmarked ? '当前页已在收藏中' : '收藏当前页'"
-        @click="bookmarkCurrent"
-      ><AppIcon name="star" :size="15" /></button>
-      <div v-if="activeWebviewKey" class="browser-zoom" data-test="browser-zoom">
-        <button type="button" class="browser-zoom-btn" title="缩小（Ctrl+-）" aria-label="缩小页面" @click="zoomBy('out')">−</button>
-        <button type="button" class="browser-zoom-value" :title="`当前缩放 ${zoomLabel}，点击复位 100%`" data-test="browser-zoom-value" @click="zoomBy('reset')">{{ zoomLabel }}</button>
-        <button type="button" class="browser-zoom-btn" title="放大（Ctrl+=）" aria-label="放大页面" @click="zoomBy('in')">+</button>
+      <div v-if="suggestionsOpen && suggestions.length" class="chrome-suggestions" data-test="omnibox-suggestions" @mousedown.prevent>
+        <button
+          v-for="item in suggestions"
+          :key="item.key"
+          type="button"
+          class="chrome-suggestion"
+          :data-test="'omnibox-suggestion-' + item.kind"
+          @mousedown.prevent="runSuggestion(item)"
+        >
+          <span class="cs-icon" :style="{ background: item.color }">{{ item.iconText }}</span>
+          <span class="cs-copy"><b>{{ item.label }}</b><small>{{ item.hint }}</small></span>
+          <span class="cs-kind">{{ item.kindLabel }}</span>
+        </button>
       </div>
-      <span v-if="store" class="dashboard-browser-store" data-test="browser-current-store" :title="`当前店铺：${store.name} · ${store.platform} · 每店独立会话`">
-        <PlatformIcon :name="store.platform" :size="14" />
-        <strong>{{ store.name }}</strong>
-        <i :class="['browser-store-dot', store.status === 'online' ? 'online' : ['needs_login', 'proxy_error'].includes(store.status) ? 'warning' : 'offline']" aria-hidden="true"></i>
-      </span>
-      <span v-else class="dashboard-browser-hint">页面内嵌 · 每店独立会话</span>
+      <div v-if="siteInfoOpen" class="chrome-site-popover" data-test="chrome-site-popover" @click.stop>
+        <div class="csp-head">
+          <span class="chrome-site-dot" :style="{ background: appActive ? 'linear-gradient(145deg,#7c5cff,#4a2bd8)' : (store ? platformColor(store.platform) : '#6d4aff') }">{{ appActive ? 'SP' : (store ? store.name.slice(0, 1) : 'S') }}</span>
+          <span class="csp-copy">
+            <b>{{ appActive ? 'ShopPilot 内部页' : (store?.name || '未选择店铺') }}</b>
+            <small>{{ appActive ? '应用页签 · 不加载远程站点' : `${store?.platform || '—'} · ${store ? statusText(store.status) : '—'}` }}</small>
+          </span>
+          <span v-if="!appActive" class="csp-secure"><AppIcon name="lock" :size="12" />独立会话</span>
+        </div>
+        <dl class="csp-grid">
+          <template v-if="!appActive && store">
+            <dt>会话分区</dt><dd :title="`persist:store_${store.id}`">persist:store_{{ store.id.slice(0, 12) }}…</dd>
+            <dt>登录状态</dt><dd>{{ sessionState.label }}</dd>
+            <dt>代理</dt><dd>{{ siteProxyLabel }}</dd>
+          </template>
+          <template v-else>
+            <dt>页面</dt><dd>{{ activeApp || '浏览器' }}</dd>
+            <dt>说明</dt><dd>应用页签与店铺页面共享同一窗口，不访问第三方站点</dd>
+          </template>
+        </dl>
+        <div class="csp-actions">
+          <button v-if="!appActive" type="button" class="csp-action" @click="siteInfoOpen = false; openPanel('env')">环境与代理</button>
+          <button v-if="!appActive" type="button" class="csp-action" @click="siteInfoOpen = false; emit('open-store-manager')">店铺管理</button>
+          <button v-if="!appActive" type="button" class="csp-action" @click="siteInfoOpen = false; emit('open-settings', 'security')">站点安全</button>
+          <button type="button" class="csp-action" @click="siteInfoOpen = false">关闭</button>
+        </div>
+      </div>
+      </div>
+
+      <div v-if="!appActive && activeWebviewKey" class="chrome-zoom" data-test="browser-zoom">
+        <button type="button" title="缩小（Ctrl+-）" aria-label="缩小页面" @click="zoomBy('out')">−</button>
+        <button type="button" :title="`当前缩放 ${zoomLabel}，点击复位 100%`" data-test="browser-zoom-value" @click="zoomBy('reset')">{{ zoomLabel }}</button>
+        <button type="button" title="放大（Ctrl+=）" aria-label="放大页面" @click="zoomBy('in')">+</button>
+      </div>
+
+      <div class="chrome-toolbar-actions">
+        <button
+          type="button"
+          class="chrome-icon-btn"
+          :class="{ on: panelOpen && panel === 'downloads' }"
+          data-test="chrome-downloads"
+          :title="activeDownloadCount ? `下载（${activeDownloadCount} 个进行中）` : '下载'"
+          @click="toggleDownloadsPanel"
+        >
+          <AppIcon name="download" :size="16" />
+          <span v-if="activeDownloadCount" class="chrome-count-badge">{{ activeDownloadCount > 9 ? '9+' : activeDownloadCount }}</span>
+        </button>
+        <button
+          type="button"
+          class="chrome-icon-btn"
+          :class="{ on: aiPanelOpen }"
+          data-test="chrome-ai-panel"
+          :title="aiPanelOpen ? '收起 AI 助手' : '打开 AI 电商助手（侧面板）'"
+          :aria-expanded="aiPanelOpen"
+          @click="toggleAiPanel"
+        ><AppIcon name="sparkles" :size="17" /></button>
+        <slot name="toolbar-actions" />
+        <button
+          v-if="!appActive && !aiPanelOpen"
+          type="button"
+          class="chrome-icon-btn"
+          data-test="panel-toggle"
+          :title="panelOpen ? '收起侧栏' : '展开侧栏'"
+          :aria-expanded="panelOpen"
+          @click="togglePanel"
+        ><AppIcon name="panel-right" :size="16" /></button>
+      </div>
     </div>
 
-    <!-- 页面内查找（2026-11-08）：Ctrl+F 打开，Enter/Shift+Enter 跳转，Esc 关闭。
-         只作用于当前活动标签页的 guest；切换店铺/标签自动收起（否则计数会指向另一个页面）。 -->
+    <div v-if="bookmarksBarOpen" class="chrome-bookmarks" data-test="chrome-bookmarks">
+      <template v-if="ws.bookmarks.length">
+        <button
+          v-for="bookmark in visibleBookmarks"
+          :key="bookmark.id"
+          type="button"
+          class="chrome-bookmark"
+          :title="String(bookmark.url || '')"
+          @click="openBookmark(String(bookmark.url || ''))"
+          @contextmenu.prevent.stop="openBookmarkMenu(bookmark, $event)"
+        >
+          <span class="chrome-bookmark-dot" :style="{ background: store ? platformColor(store.platform) : '#6d4aff' }"></span>
+          <span>{{ bookmark.title || bookmark.url }}</span>
+        </button>
+        <div v-if="overflowBookmarks.length" class="chrome-bookmark-overflow">
+          <button type="button" class="chrome-bookmark-more" data-test="bookmarks-more" title="更多收藏" @click.stop="bookmarksOverflowOpen = !bookmarksOverflowOpen">»</button>
+          <div v-show="bookmarksOverflowOpen" class="chrome-popover chrome-bookmarks-menu" data-test="bookmarks-overflow-menu" @click.stop>
+            <button v-for="bookmark in overflowBookmarks" :key="bookmark.id" type="button" class="chrome-menu-item" @click="openBookmark(String(bookmark.url || '')); bookmarksOverflowOpen = false">
+              <span class="chrome-bookmark-dot"></span><span>{{ bookmark.title || bookmark.url }}</span>
+            </button>
+          </div>
+        </div>
+        <span class="chrome-bookmark-spacer"></span>
+        <button type="button" class="chrome-bookmark-manage" data-test="bookmarks-manage" @click="openPanel('bookmarks')">管理收藏</button>
+      </template>
+      <span v-else class="chrome-bookmark-empty">暂无收藏 · 点地址栏星标收藏当前页</span>
+    </div>
+
+    <div
+      v-if="bookmarkMenu.open && bookmarkMenu.bookmark"
+      class="chrome-bookmark-context ui-menu"
+      data-test="bookmark-context-menu"
+      :style="{ left: bookmarkMenu.x + 'px', top: bookmarkMenu.y + 'px' }"
+      @click.stop
+    >
+      <button type="button" class="chrome-menu-item" @click="openBookmark(String(bookmarkMenu.bookmark?.url || '')); bookmarkMenu.open = false">打开</button>
+      <button type="button" class="chrome-menu-item" data-test="bookmark-delete" @click="deleteBookmark(String(bookmarkMenu.bookmark?.id || ''))">删除收藏</button>
+      <button type="button" class="chrome-menu-item" @click="openPanel('bookmarks'); bookmarkMenu.open = false">管理收藏</button>
+    </div>
+
     <div v-if="findOpen" class="browser-find-bar" data-test="browser-find-bar" role="search">
       <input
         ref="findInput"
@@ -101,7 +268,10 @@
 
     <div class="dashboard-browser-body">
       <div class="dashboard-browser-main">
-        <div class="dashboard-browser-viewport viewport" data-test="dashboard-browser-viewport">
+        <div v-if="appActive" class="chrome-app-host" data-test="chrome-app-host">
+          <slot name="app-content" />
+        </div>
+        <div v-show="!appActive" class="dashboard-browser-viewport viewport" data-test="dashboard-browser-viewport">
           <webview
             v-for="item in openWebviews"
             :key="item.key"
@@ -161,7 +331,11 @@
         </div>
       </div>
 
-      <aside v-if="panelOpen" class="dashboard-browser-panel right-panel" data-test="right-panel" data-dashboard-test="dashboard-browser-panel" aria-label="店铺工作台侧栏">
+      <aside v-if="aiPanelOpen" class="chrome-ai-panel" data-test="chrome-ai-side-panel" aria-label="AI 电商助手">
+        <AgentDrawer title="AI 电商助手" @close="aiPanelOpen = false" />
+      </aside>
+
+            <aside v-if="panelOpen && !appActive && !aiPanelOpen" class="dashboard-browser-panel right-panel" data-test="right-panel" data-dashboard-test="dashboard-browser-panel" aria-label="店铺工作台侧栏">
         <div class="dashboard-browser-panel-tabs panel-tabs" role="tablist" aria-label="店铺工作台面板">
           <button v-for="item in panelItems" :key="item.key" type="button" :class="['ptab', { active: panel === item.key, on: panel === item.key }]" role="tab" :aria-selected="panel === item.key" @click="selectPanel(item.key)">
             <AppIcon class="panel-tab-icon" :name="item.icon" :size="14" />{{ item.label }}
@@ -290,7 +464,7 @@
         </div>
       </aside>
 
-      <aside v-else class="dashboard-browser-panel right-panel collapsed panel-rail" data-test="right-panel" data-dashboard-test="dashboard-browser-panel" aria-label="已收起的店铺工作台侧栏">
+      <aside v-else-if="!appActive && !aiPanelOpen" class="dashboard-browser-panel right-panel collapsed panel-rail" data-test="right-panel" data-dashboard-test="dashboard-browser-panel" aria-label="已收起的店铺工作台侧栏">
         <button type="button" class="panel-rail-expand" data-test="panel-expand" title="展开侧栏" @click="setPanelOpen(true)"><img :src="panelExpandIcon" alt="" /></button>
         <button v-for="item in panelItems" :key="item.key" type="button" class="panel-rail-button" :class="{ on: panel === item.key }" :data-test="`rail-${item.key}`" :title="item.label" @click="openPanel(item.key)"><AppIcon :name="item.icon" :size="17" /></button>
       </aside>
@@ -349,8 +523,8 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import PlatformIcon from '../../components/PlatformIcon.vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
+import AgentDrawer from '../agent/AgentDrawer.vue'
 import bookmarksArt from '../../assets/ui/browser/bookmarks.png'
 import downloadsArt from '../../assets/ui/browser/downloads.png'
 import networkArt from '../../assets/ui/browser/network.png'
@@ -363,6 +537,7 @@ import panelExpandIcon from '../../assets/generated/ui-icons/panel-expand-gen.pn
 import verifiedIcon from '../../assets/generated/ui-icons/browser-verified-gen.png'
 import unknownIcon from '../../assets/generated/ui-icons/browser-unknown-gen.png'
 import { useWorkspaceStore } from '../../stores/workspace'
+import { useAgentStore } from '../../stores/agent'
 import { EVENT_CHANNELS } from '@shared/contracts/ipc'
 // 标签栏「固定 / 拖拽重排」的纯逻辑（菜单文案、落点 → 新顺序）
 // 「主动检测登录状态」的纯逻辑（结果文案 / 按钮文案 / 按钮门控）
@@ -379,13 +554,199 @@ import { useBrowserTabs } from './use-browser-tabs'
 import { useStoreWebviews, type OpenWebviewEntry, type ViewDiagnostic } from './use-store-webviews'
 import { resolveBrowserAddress } from './browser-address'
 import { mergeWebviewOrder } from './webview-order'
+import { storeStatusLabel } from '@shared/enums/store-status'
 const emit = defineEmits<{
   // 环境面板的跳转入口：打开设置中心并落到指定页签（安全 / 数据与维护）
   'open-settings': [tab?: string]
+  // Chrome 外壳：应用页签、新标签页、店铺切换与地址栏跳转
+  'navigate-app': [key: string]
+  'close-app-tab': [key: string]
+  'new-tab': []
+  'open-store': [storeId: string]
+  'open-url': [url: string]
+  'navigate-browser': []
+  'open-store-manager': []
+  'add-store': []
 }>()
-const props = defineProps<{ active?: boolean }>()
+const props = defineProps<{
+  active?: boolean
+  appActive?: boolean
+  activeApp?: string
+  appTabs?: Array<{ key: string; label: string }>
+}>()
 
 const ws = useWorkspaceStore()
+const agent = useAgentStore()
+
+/** Chrome 右侧 AI 面板（复用对话助手，不新开应用页签）。 */
+const aiPanelOpen = ref(false)
+function toggleAiPanel(): void {
+  aiPanelOpen.value = !aiPanelOpen.value
+  if (aiPanelOpen.value) void agent.initialize().catch(() => undefined)
+}
+
+/** 地址栏联想：店铺 / 收藏 / 已打开应用页 / 直接打开或搜索。 */
+const suggestionsOpen = ref(false)
+function onAddressFocus(event: FocusEvent): void {
+  selectAddress(event)
+  suggestionsOpen.value = true
+}
+interface OmniSuggestion {
+  key: string
+  kind: 'store' | 'bookmark' | 'app' | 'url' | 'search'
+  kindLabel: string
+  label: string
+  hint: string
+  iconText: string
+  color: string
+  storeId?: string
+  appKey?: string
+  url?: string
+}
+const suggestions = computed<OmniSuggestion[]>(() => {
+  const query = urlDraft.value.trim()
+  const lower = query.toLowerCase()
+  const list: OmniSuggestion[] = []
+  const matches = (text: string): boolean => !lower || text.toLowerCase().includes(lower)
+
+  if (query) {
+    const resolved = resolveBrowserAddress(query)
+    if (resolved.kind === 'navigate' || resolved.kind === 'search') {
+      list.push({
+        key: `url:${resolved.url}`,
+        kind: resolved.kind === 'search' ? 'search' : 'url',
+        kindLabel: resolved.kind === 'search' ? '搜索' : '打开',
+        label: resolved.kind === 'search' ? `搜索“${query}”` : resolved.url,
+        hint: resolved.kind === 'search' ? '在浏览器中搜索' : '在当前标签页打开',
+        iconText: resolved.kind === 'search' ? '⌕' : '↗',
+        color: resolved.kind === 'search' ? '#e8f0fe' : '#e6f4ea',
+        url: resolved.url
+      })
+    }
+  }
+
+  for (const row of switchableStores.value) {
+    if (!matches(`${row.name} ${row.platform}`)) continue
+    list.push({
+      key: `store:${row.id}`,
+      kind: 'store',
+      kindLabel: '店铺',
+      label: row.name,
+      hint: `${row.platform} · ${statusText(row.status)}`,
+      iconText: row.name.slice(0, 1),
+      color: platformColor(row.platform),
+      storeId: row.id
+    })
+  }
+
+  for (const bookmark of ws.bookmarks) {
+    if (!matches(`${bookmark.title || ''} ${bookmark.url || ''}`)) continue
+    list.push({
+      key: `bookmark:${bookmark.id}`,
+      kind: 'bookmark',
+      kindLabel: '收藏',
+      label: String(bookmark.title || bookmark.url || '收藏'),
+      hint: String(bookmark.url || ''),
+      iconText: '★',
+      color: '#1a73e8',
+      url: String(bookmark.url || '')
+    })
+  }
+
+  for (const app of props.appTabs || []) {
+    if (!matches(app.label)) continue
+    list.push({
+      key: `app:${app.key}`,
+      kind: 'app',
+      kindLabel: '应用',
+      label: app.label,
+      hint: 'ShopPilot 内部页',
+      iconText: 'SP',
+      color: '#6d4aff',
+      appKey: app.key
+    })
+  }
+  return list.slice(0, 8)
+})
+function runSuggestion(item: OmniSuggestion): void {
+  suggestionsOpen.value = false
+  if (item.storeId) { chooseStore(item.storeId); return }
+  if (item.appKey) { emit('navigate-app', item.appKey); return }
+  if (!item.url) return
+  if (props.appActive) { emit('open-url', item.url); return }
+  void ws.navigate(item.url)
+}
+
+/** 站点信息弹层（点地址栏前的锁/平台图标）：会话分区、登录态、代理出口。 */
+const siteInfoOpen = ref(false)
+function toggleSiteInfo(): void {
+  siteInfoOpen.value = !siteInfoOpen.value
+  suggestionsOpen.value = false
+  if (siteInfoOpen.value) void refreshEnvironment()
+}
+const siteProxyLabel = computed(() => {
+  if (!store.value) return '—'
+  if (!proxyBindId.value) return '直连'
+  const proxy = proxies.value.find(item => item.id === proxyBindId.value)
+  return proxy ? (proxy.label || `${proxy.host}:${proxy.port}`) : '已绑定代理'
+})
+const activeDownloadCount = computed(() =>
+  ws.downloads.filter((row: { state?: string }) => ['in_progress', 'progressing', 'paused'].includes(String(row?.state || ''))).length
+)
+function toggleDownloadsPanel(): void {
+  siteInfoOpen.value = false
+  if (panelOpen.value && panel.value === 'downloads') { void setPanelOpen(false); return }
+  aiPanelOpen.value = false
+  openPanel('downloads')
+}
+
+/** 店铺 chip：无左侧轨道后，这是切店的唯一常驻入口。 */
+const storeMenuOpen = ref(false)
+const switchableStores = computed(() => ws.stores.filter(row => row.status !== 'archived'))
+function platformColor(platform: string): string {
+  if (platform.includes('抖')) return '#fe2c55'
+  if (platform.includes('拼')) return '#e02e24'
+  if (platform.includes('微信')) return '#07c160'
+  if (platform.includes('快手')) return '#ff5000'
+  return '#6d4aff'
+}
+function statusText(status: string): string {
+  try { return storeStatusLabel(status) } catch { return status }
+}
+function statusClass(status: string): string {
+  return status === 'online' ? 'online' : ['needs_login', 'proxy_error'].includes(status) ? 'warning' : 'offline'
+}
+async function chooseStore(storeId: string): Promise<void> {
+  storeMenuOpen.value = false
+  if (!storeId || storeId === ws.displayedStoreId) return
+  emit('open-store', storeId)
+}
+function closeStoreMenuAnd(action: 'open-store-manager' | 'add-store'): void {
+  storeMenuOpen.value = false
+  emit(action)
+}
+/** 当前店铺内新开一个普通标签页（+ 默认打开 Chrome 新标签页，这个入口保留旧的高频动作）。 */
+function newStoreTab(): void {
+  storeMenuOpen.value = false
+  void ws.newTab().then(() => focusAddress())
+}
+function openBookmark(url: string): void {
+  if (props.appActive) { emit('open-url', url); return }
+  void ws.navigate(url)
+}
+function onStoreMenuOutside(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null
+  if (!target?.closest('.chrome-store-chip-wrap')) storeMenuOpen.value = false
+  if (!target?.closest('.chrome-omnibox-wrap')) suggestionsOpen.value = false
+  if (!target?.closest('.chrome-omnibox-wrap')) siteInfoOpen.value = false
+  if (!target?.closest('.chrome-bookmark-overflow')) bookmarksOverflowOpen.value = false
+  if (!target?.closest('.chrome-bookmark-context')) bookmarkMenu.open = false
+}
+/** 点店铺页签时必须离开应用页签：否则 tab 激活了但内容区还停留在应用页。 */
+function onStoreTabClick(tab: { id: string }, event: MouseEvent): void {
+  emit('navigate-browser')
+  onTabClick(tab, event)
+}
 // ---------- 标签栏状态机（多选 / 菜单 / 批量关闭 / 固定与拖拽 / 快捷键诊断）----------
 // 状态与事件接线全部在 use-browser-tabs.ts；这里只保留 onTabCloseRequested 这一个主进程事件入口。
 const {
@@ -462,9 +823,9 @@ function selectAddress(event: FocusEvent): void {
 function focusAddress(): void {
   void nextTick(() => { urlInput.value?.focus(); urlInput.value?.select() })
 }
-async function newTabAndFocus(): Promise<void> {
-  await ws.newTab()
-  focusAddress()
+/** Ctrl+T / + 打开 Chrome 式新标签页（应用页签），不再在当前店铺里塞空白页。 */
+function newTabAndFocus(): void {
+  emit('new-tab')
 }
 async function bookmarkCurrent(): Promise<void> {
   if (!canBookmark.value) return
@@ -515,12 +876,47 @@ const homeUrl = computed(() => store.value
   : '')
 type PanelKey = 'bookmarks' | 'downloads' | 'env'
 const panel = ref<PanelKey>('bookmarks')
-const panelOpen = ref(true)
+const panelOpen = ref(false)
 const panelItems: Array<{ key: PanelKey; label: string; icon: string }> = [
   { key: 'bookmarks', label: '收藏', icon: 'star' },
   { key: 'downloads', label: '下载', icon: 'download' },
   { key: 'env', label: '环境', icon: 'network' }
 ]
+
+// ---------------- Chrome 书签栏（Ctrl+Shift+B 显隐 / » 溢出 / 右键删除）----------------
+// 行为对齐 Chrome：书签栏只展示前若干项，其余收进 «» 菜单；右键可打开/删除/管理。
+// 显隐状态落 settings（ui.bookmarksBarVisible），重启后保持。
+interface BookmarkLike { id: string; title?: string | null; url?: string | null }
+const BOOKMARK_BAR_LIMIT = 8
+const bookmarksBarOpen = ref(true)
+const bookmarksOverflowOpen = ref(false)
+const bookmarkMenu = reactive<{ open: boolean; x: number; y: number; bookmark: BookmarkLike | null }>({
+  open: false, x: 0, y: 0, bookmark: null
+})
+const visibleBookmarks = computed(() => ws.bookmarks.slice(0, BOOKMARK_BAR_LIMIT))
+const overflowBookmarks = computed(() => ws.bookmarks.slice(BOOKMARK_BAR_LIMIT))
+function toggleBookmarksBar(): void {
+  bookmarksBarOpen.value = !bookmarksBarOpen.value
+  bookmarksOverflowOpen.value = false
+  bookmarkMenu.open = false
+  void window.shopilot.settings.set('ui.bookmarksBarVisible', bookmarksBarOpen.value).then(result => {
+    if (!result.ok) ws.toast(`书签栏状态保存失败：${result.error.message}`, 'error')
+  })
+}
+function openBookmarkMenu(bookmark: BookmarkLike, event: MouseEvent): void {
+  bookmarkMenu.open = true
+  bookmarkMenu.x = event.clientX
+  bookmarkMenu.y = event.clientY
+  bookmarkMenu.bookmark = bookmark
+}
+async function deleteBookmark(bookmarkId: string): Promise<void> {
+  bookmarkMenu.open = false
+  if (!bookmarkId) return
+  const result = await window.shopilot.bookmark.delete(bookmarkId)
+  if (!result.ok) { ws.toast(`删除收藏失败：${result.error.message}`, 'error'); return }
+  ws.toast('已删除收藏', 'success')
+  await ws.refreshBookmarks()
+}
 const sessionState = ref({ kind: 'loading', label: '读取中', detail: '正在读取店铺会话状态' })
 interface ProxyLite { id: string; type: string; host: string; port: number; label: string | null; status: string; hasCredential: boolean; lastLatencyMs: number | null }
 const proxies = ref<ProxyLite[]>([])
@@ -1034,9 +1430,12 @@ async function refreshEntryRoutes() {
   entryRoutes.value = result.ok ? (result.data.routes || []) : []
 }
 function submitUrl() {
+  suggestionsOpen.value = false
   const resolved = resolveBrowserAddress(urlDraft.value)
   if (resolved.kind === 'empty') return
   if (resolved.kind === 'invalid') { ws.toast(resolved.reason, 'info'); return }
+  // 应用页签里输入地址：交给外壳切回浏览器页并导航，不在应用页上硬开 webview
+  if (props.appActive) { emit('open-url', resolved.url); return }
   void ws.navigate(resolved.url)
 }
 
@@ -1073,9 +1472,13 @@ function openPanel(next: PanelKey) { panel.value = next; void setPanelOpen(true)
 
 function onBrowserKeydown(event: KeyboardEvent) {
   inputDiagnostic('keydown', describeKeyboardEvent(event))
-  if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'b') { event.preventDefault(); togglePanel(); return }
+  if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'b') { event.preventDefault(); toggleBookmarksBar(); return }
   // Esc 逐层退出：确认框 → 右键菜单 → 多选
   if (event.key === 'Escape') {
+    if (siteInfoOpen.value) { event.preventDefault(); siteInfoOpen.value = false; return }
+    if (bookmarkMenu.open) { event.preventDefault(); bookmarkMenu.open = false; return }
+    if (bookmarksOverflowOpen.value) { event.preventDefault(); bookmarksOverflowOpen.value = false; return }
+    if (suggestionsOpen.value) { event.preventDefault(); suggestionsOpen.value = false; return }
     if (pendingPanelConfirmation.value) { event.preventDefault(); cancelPanelConfirmation(); return }
     if (pendingTabClose.value) { event.preventDefault(); pendingTabClose.value = null; return }
     if (tabMenu.open) { event.preventDefault(); closeTabMenu(); return }
@@ -1506,6 +1909,11 @@ watch(() => ws.activeTab?.url, value => {
   // 新标签页的内部地址不显示给用户：地址栏留空，直接显示占位提示，输入即替换
   urlDraft.value = value && value !== 'about:blank' ? value : ''
 }, { immediate: true })
+// 应用页签激活时地址栏显示 shopilot://；切回浏览器页恢复当前 tab URL
+watch([() => props.appActive, () => props.activeApp], ([appActive, app]) => {
+  if (appActive) urlDraft.value = `shopilot://${app || 'overview'}`
+  else urlDraft.value = ws.activeTab?.url && ws.activeTab.url !== 'about:blank' ? ws.activeTab.url : ''
+}, { immediate: true })
 watch(() => confirmations.value.length, count => { if (count > 0) panelOpen.value = true })
 // 宿主不再随切页销毁（页面状态要留住），因此"回到浏览器页时重读设置"必须显式做：
 // 平台首页地址可能刚在设置中心被改过，靠旧的"重新挂载"刷新已经不成立。
@@ -1520,11 +1928,15 @@ watch(() => ws.displayedStoreId, () => { verifyItems.value = []; if (panel.value
 watch(() => panel.value, value => { if (value === 'env') void refreshEnvironment() })
 onMounted(async () => {
   const saved = await window.shopilot.settings.get('ui.rightPanelCollapsed')
-  if (saved.ok && saved.data?.value === true) panelOpen.value = false
+  // Chrome 默认收起右侧面板；只有用户显式保存过“展开”才恢复展开
+  panelOpen.value = saved.ok && saved.data?.value === false
+  const bookmarksSaved = await window.shopilot.settings.get('ui.bookmarksBarVisible')
+  if (bookmarksSaved.ok && bookmarksSaved.data?.value === false) bookmarksBarOpen.value = false
   window.addEventListener('keydown', onBrowserKeydown)
   window.addEventListener('keyup', onBrowserKeyup)
   window.addEventListener('keydown', onWindowKeydown)
   document.addEventListener('mousedown', onTabMenuOutside)
+  document.addEventListener('mousedown', onStoreMenuOutside)
   window.shopilot.on(EVENT_CHANNELS.BROWSER_TAB_CLOSE_REQUESTED, onTabCloseRequested)
   window.shopilot.on(EVENT_CHANNELS.SESSION_EXPIRED, onSessionExpired)
   // 焦点在店铺页面里时按键由主进程 before-input-event 转发（页面脚本吞不掉）
@@ -1547,6 +1959,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keyup', onBrowserKeyup)
   window.removeEventListener('keydown', onWindowKeydown)
   document.removeEventListener('mousedown', onTabMenuOutside)
+  document.removeEventListener('mousedown', onStoreMenuOutside)
   window.shopilot.off(EVENT_CHANNELS.BROWSER_TAB_CLOSE_REQUESTED, onTabCloseRequested)
   window.shopilot.off(EVENT_CHANNELS.SESSION_EXPIRED, onSessionExpired)
   window.shopilot.off(EVENT_CHANNELS.BROWSER_FIND_REQUESTED, onFindRequested)
@@ -1920,5 +2333,402 @@ onBeforeUnmount(() => {
     display: none;
   }
 }
+
+/* ================= Chrome 外壳（2026-11-29 P0） ================= */
+.chrome-shell {
+  padding: 0;
+  gap: 0;
+  background: #ffffff;
+  color: #202124;
+}
+.chrome-tabstrip {
+  flex: 0 0 auto;
+  height: 40px;
+  display: flex;
+  align-items: flex-end;
+  padding: 8px 150px 0 8px;
+  background: #dee1e6;
+  user-select: none;
+  -webkit-app-region: drag;
+}
+.chrome-tabstrip button,
+.chrome-tabstrip input,
+.chrome-tabstrip .chrome-store-menu {
+  -webkit-app-region: no-drag;
+}
+.chrome-store-chip-wrap { position: relative; flex: 0 0 auto; }
+.chrome-store-chip {
+  height: 26px;
+  margin: 0 6px 3px 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, .55);
+  color: #3c4043;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.chrome-store-chip:hover { background: rgba(255, 255, 255, .92); }
+.chrome-store-dot {
+  width: 17px; height: 17px; border-radius: 5px;
+  display: grid; place-items: center;
+  color: #fff; font-size: 9px; font-weight: 700; flex: 0 0 auto;
+}
+.chrome-store-dot.sm { width: 26px; height: 26px; border-radius: 7px; font-size: 10px; }
+.chrome-store-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.chrome-store-plat { color: #5f6368; font-size: 10px; }
+.chrome-store-menu {
+  position: absolute;
+  top: 30px; left: 0; z-index: 80;
+  width: 296px;
+  padding: 6px;
+  border: 1px solid #dadce0;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 16px 40px -14px rgba(32, 38, 50, .45);
+}
+.chrome-menu-label { padding: 6px 9px 5px; color: #5f6368; font-size: 10px; }
+.chrome-store-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #202124;
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.chrome-store-option:hover { background: rgba(60, 64, 67, .08); }
+.chrome-store-option.on { background: rgba(109, 74, 255, .10); }
+.chrome-store-option-copy { min-width: 0; flex: 1; }
+.chrome-store-option-copy b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 600; }
+.chrome-store-option-copy small { display: block; margin-top: 2px; color: #5f6368; font-size: 9.5px; }
+.chrome-store-check { color: #6d4aff; }
+.store-unread-badge {
+  display: inline-flex; height: 16px; min-width: 16px; align-items: center; justify-content: center;
+  margin-left: auto; padding: 0 5px; border-radius: 8px; background: #d93025; color: #fff;
+  font-size: 9px; font-weight: 600; line-height: 16px;
+}
+.chrome-store-menu-sep { height: 1px; margin: 5px 4px; background: #e8eaed; }
+.chrome-store-menu-link {
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #6d4aff;
+  font: inherit;
+  font-size: 10.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.chrome-store-menu-link:hover { background: rgba(109, 74, 255, .08); }
+
+.chrome-tabs {
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: calc(100% - 44px);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+.chrome-tab {
+  position: relative;
+  height: 32px;
+  min-width: 54px;
+  max-width: 236px;
+  flex: 0 1 210px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 11px;
+  border: 0;
+  border-radius: 9px 9px 0 0;
+  background: transparent;
+  color: #5f6368;
+  font: inherit;
+  font-size: 12px;
+  cursor: default;
+  overflow: hidden;
+}
+.chrome-tab::after {
+  content: "";
+  position: absolute;
+  right: 0; top: 9px; bottom: 9px;
+  width: 1px;
+  background: rgba(0, 0, 0, .12);
+}
+.chrome-tab:hover { background: rgba(255, 255, 255, .48); }
+.chrome-tab.active { background: #ffffff; color: #202124; z-index: 2; }
+.chrome-tab.active::after, .chrome-tab:hover::after, .chrome-tab.active + .chrome-tab::after { display: none; }
+.chrome-tab .browser-tab-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.chrome-tab .browser-tab-close { width: 17px; height: 17px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; color: #5f6368; opacity: 0; }
+.chrome-tab:hover .browser-tab-close, .chrome-tab.active .browser-tab-close { opacity: 1; }
+.chrome-tab .browser-tab-close:hover { background: rgba(60, 64, 67, .12); color: #202124; }
+.chrome-tab-favicon {
+  width: 16px; height: 16px; flex: 0 0 auto;
+  display: grid; place-items: center;
+  border-radius: 4px;
+  color: #fff; font-size: 9px; font-weight: 700;
+}
+.chrome-tab-favicon.shopilot { background: linear-gradient(145deg, #7c5cff, #4a2bd8); font-size: 8px; }
+.chrome-tab-add {
+  width: 28px; height: 28px; margin: 0 4px 1px 2px; flex: 0 0 auto;
+  display: grid; place-items: center;
+  border: 0; border-radius: 50%;
+  background: transparent; color: #3c4043; cursor: pointer;
+}
+.chrome-tab-add:hover { background: rgba(60, 64, 67, .10); }
+
+.chrome-toolbar {
+  flex: 0 0 auto;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  background: #ffffff;
+  border-bottom: 1px solid #e8eaed;
+  position: relative;
+}
+.chrome-icon-btn {
+  position: relative;
+  width: 32px; height: 32px; flex: 0 0 auto;
+  display: grid; place-items: center;
+  border: 0; border-radius: 50%;
+  background: transparent; color: #3c4043;
+  cursor: pointer;
+}
+.chrome-icon-btn:hover { background: rgba(60, 64, 67, .08); }
+.chrome-icon-btn:disabled { color: #80868b; opacity: .45; }
+.chrome-icon-btn.on { color: #6d4aff; }
+.chrome-icon-btn.star.on { color: #6d4aff; }
+.chrome-omnibox {
+  height: 34px;
+  flex: 1;
+  min-width: 160px;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 5px 0 10px;
+  border: 1px solid transparent;
+  border-radius: 18px;
+  background: #f1f3f4;
+  color: #202124;
+}
+.chrome-omnibox-wrap { position: relative; flex: 1; min-width: 160px; margin: 0 6px; display: flex; }
+.chrome-suggestions {
+  position: absolute;
+  top: 38px; left: 0; right: 0; z-index: 75;
+  max-height: 380px;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid #dadce0;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 16px 40px -14px rgba(32, 38, 50, .45);
+}
+.chrome-suggestion {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #202124;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.chrome-suggestion:hover { background: rgba(60, 64, 67, .08); }
+.cs-icon {
+  width: 24px; height: 24px; flex: 0 0 auto;
+  display: grid; place-items: center;
+  border-radius: 7px;
+  color: #fff; font-size: 9px; font-weight: 700;
+}
+.cs-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.cs-copy b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; }
+.cs-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #5f6368; font-size: 10px; }
+.cs-kind { flex: 0 0 auto; color: #80868b; font-size: 9.5px; }
+.chrome-ai-panel {
+  width: 380px;
+  flex: 0 0 auto;
+  min-height: 0;
+  display: flex;
+  border-left: 1px solid #dadce0;
+  background: #fff;
+}
+.chrome-ai-panel > * { flex: 1; min-width: 0; }
+@media (max-width: 1280px) { .chrome-ai-panel { width: 340px; } }
+.chrome-omnibox:focus-within { background: #fff; border-color: #6d4aff; box-shadow: 0 0 0 3px rgba(109, 74, 255, .10); }
+.chrome-site-chip { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; padding: 0; border: 0; border-radius: 5px; background: transparent; color: #5f6368; font: inherit; cursor: pointer; }
+.chrome-site-chip:hover { background: rgba(60, 64, 67, .08); }
+.chrome-site-popover {
+  position: absolute;
+  top: 38px;
+  left: 0;
+  z-index: 90;
+  width: 336px;
+  padding: 12px;
+  border: 1px solid #dadce0;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 16px 40px -14px rgba(32, 38, 50, .45);
+}
+.csp-head { display: flex; align-items: center; gap: 9px; }
+.csp-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.csp-copy b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #202124; font-size: 12.5px; }
+.csp-copy small { color: #5f6368; font-size: 10.5px; }
+.csp-secure { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; color: #188038; font-size: 10px; }
+.csp-grid { margin: 10px 0; padding: 9px 0; border-top: 1px solid #e8eaed; border-bottom: 1px solid #e8eaed; display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 6px 10px; font-size: 11px; }
+.csp-grid dt { color: #5f6368; }
+.csp-grid dd { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #202124; }
+.csp-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.csp-action { height: 28px; padding: 0 10px; border: 1px solid #dadce0; border-radius: 6px; background: #fff; color: #3c4043; font: inherit; font-size: 11px; cursor: pointer; }
+.csp-action:hover { background: rgba(60, 64, 67, .06); }
+.chrome-count-badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: #6d4aff;
+  color: #fff;
+  font-size: 8px;
+  font-weight: 700;
+  pointer-events: none;
+}
+.chrome-site-dot {
+  width: 17px; height: 17px; border-radius: 5px;
+  display: grid; place-items: center;
+  color: #fff; font-size: 9px; font-weight: 700;
+}
+.chrome-omnibox input {
+  min-width: 0; flex: 1;
+  border: 0; outline: 0; background: transparent;
+  color: #202124; font-size: 13px;
+}
+.chrome-omnibox .chrome-icon-btn { width: 26px; height: 26px; margin-left: auto; }
+.chrome-zoom { display: flex; align-items: center; gap: 1px; flex: 0 0 auto; color: #5f6368; font-size: 10px; }
+.chrome-zoom button { height: 24px; min-width: 22px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.chrome-zoom button:hover { background: rgba(60, 64, 67, .08); }
+.chrome-toolbar-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.chrome-bookmarks {
+  flex: 0 0 auto;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0 8px;
+  border-bottom: 1px solid #e8eaed;
+  background: #fff;
+  /* 溢出菜单要能盖住下方页面；横向仍靠条目收缩与省略号控制 */
+  overflow: visible;
+}
+.chrome-bookmark {
+  height: 24px;
+  min-width: 0;
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #3c4043;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chrome-bookmark:hover { background: rgba(60, 64, 67, .08); }
+.chrome-bookmark > span:last-child { min-width: 0; flex: 0 1 auto; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.chrome-bookmark-dot { width: 7px; height: 7px; border-radius: 2px; flex: 0 0 auto; }
+.chrome-bookmark-spacer { flex: 1 1 auto; }
+.chrome-bookmark-empty { padding: 0 8px; color: #80868b; font-size: 12px; }
+.chrome-bookmark-overflow { position: relative; flex: 0 0 auto; }
+.chrome-bookmark-more,
+.chrome-bookmark-manage {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #5f6368;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.chrome-bookmark-more { min-width: 26px; font-size: 14px; line-height: 1; }
+.chrome-bookmark-more:hover,
+.chrome-bookmark-manage:hover { background: rgba(60, 64, 67, .08); }
+.chrome-bookmarks-menu {
+  position: absolute;
+  top: 26px;
+  right: 0;
+  z-index: 80;
+  width: 248px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid #dadce0;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 16px 40px -14px rgba(32, 38, 50, .45);
+}
+.chrome-bookmark-context {
+  position: fixed;
+  z-index: 300;
+  min-width: 168px;
+  padding: 5px;
+  border: 1px solid #dadce0;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 16px 40px -14px rgba(32, 38, 50, .45);
+}
+.chrome-bookmark-context .chrome-menu-item,
+.chrome-bookmarks-menu .chrome-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #202124;
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.chrome-bookmark-context .chrome-menu-item:hover,
+.chrome-bookmarks-menu .chrome-menu-item:hover { background: rgba(60, 64, 67, .08); }
+.chrome-shell .dashboard-browser-body { flex: 1; gap: 0; background: #fff; }
+.chrome-shell .dashboard-browser-main { position: relative; }
+.chrome-shell .dashboard-browser-viewport { border: 0; border-radius: 0; box-shadow: none; }
+.chrome-app-host { position: absolute; inset: 0; overflow: auto; background: #fff; }
+.chrome-shell .dashboard-browser-panel { border-radius: 0; }
+.chrome-shell .panel-rail { display: none; }
 </style>
 

@@ -177,6 +177,14 @@ async function main() {
       return !!button
     `)
     await sleep(1200)
+    // Chrome 外壳默认收起右侧面板：先确认展开，再按旧选择器读环境页
+    await ui.eval(`
+      if (!document.querySelector('[data-test="right-panel"] [role="tab"]')) {
+        document.querySelector('[data-test="panel-toggle"]')?.click()
+      }
+      await new Promise(r => setTimeout(r, 500))
+      return true
+    `)
     const envTab = await ui.eval(`
       const tabs = [...document.querySelectorAll('[data-test="right-panel"] [role="tab"]')]
       const tab = tabs.find(item => item.textContent.trim().includes('环境'))

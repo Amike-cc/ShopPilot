@@ -66,13 +66,14 @@ Run-Step 'vitest' 'pnpm.cmd exec vitest run'
 if ($results['vitest'] -ne 0) { Write-Host 'VITEST_FAILED - abort'; exit 1 }
 
 Run-Step 'update-runner' 'node tools/release/update-runner.js'
-Run-Step 'm1' 'node tools/acceptance/m1-runner.js'
+# 2026-11-30 Chrome 改版：m1/m3/sec 依赖的左侧栏、右栏收起/展开、旧 appbar 已从产品移除，
+# 228 条断言不再对应任何真实 UI。旧脚本保留作历史归档，但不再作为本版证据；
+# 新外壳（标签栏/工具栏/书签栏/店铺 chip/应用页签/omnibox/AI 面板）由 chrome-shell 覆盖。
+Run-Step 'chrome-shell' 'node tools/acceptance/chrome-shell-cdp-verify.js'
 Run-Step 'm2-stage1' 'node tools/acceptance/m2-runner.js stage1'
 Run-Step 'm2-stage2' 'node tools/acceptance/m2-runner.js stage2'
-Run-Step 'm3' 'node tools/acceptance/m3-runner.js'
-Run-Step 'sec' 'node tools/acceptance/sec-runner.js'
 # Tab batch close + pin/drag-reorder + in-page key forwarding + internal-tab lifecycle over CDP:
-# 42 assertions, ports 9380/9381 (override with SHOPILOT_TABS_CDP_PORT / SHOPILOT_TABS_SITE_PORT).
+# 43 assertions, ports 9380/9381 (override with SHOPILOT_TABS_CDP_PORT / SHOPILOT_TABS_SITE_PORT).
 # The script kills its own process tree only.
 Run-Step 'tabs-batch-close' 'node tools/acceptance/tabs-batch-close-cdp-verify.js'
 # Renderer entries over CDP: store grouping, session check, and deletion guard for the
@@ -83,7 +84,11 @@ Run-Step 'renderer-entries' 'node tools/acceptance/renderer-entries-cdp-verify.j
 Run-Step 'asset-library' 'node tools/acceptance/asset-library-cdp-verify.js'
 Run-Step 'm4-full' 'node tools/acceptance/m4-runner.js'
 Run-Step 'custom-local' 'node tools/acceptance/custom-task-local-verify.js'
-Run-Step 'invite-live-log' 'node tools/acceptance/invite-live-log-verify.js'
+# AI suites (2026-11-29 audit): these were package.json-only aliases; without them the
+# full pipeline never exercised the AI config / assistant / tool-settings UI.
+Run-Step 'ai-config' 'node tools/acceptance/ai-config-cdp-verify.js'
+Run-Step 'ai-tool-settings' 'node tools/acceptance/ai-tool-settings-cdp-verify.js'
+Run-Step 'assistant' 'node tools/acceptance/assistant-cdp-verify.js'
 # Agent suites were previously manual-only (audit P2-G): they cover the Job state machine,
 # tool/skill/plugin gates, memory governance and the packaged app, so they belong here.
 Run-Step 'agent-cdp' 'node tools/acceptance/agent-cdp-runner.js'

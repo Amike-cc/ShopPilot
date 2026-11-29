@@ -38,15 +38,16 @@ import { registerCustomerServiceHandlers } from './ipc/customer-service-handlers
 import { scheduleStartupCheck } from './services/update-manager'
 import { installLockGate, startBackgroundServices } from './services/bg-services'
 import * as Security from './services/security-manager'
-import { setBrowserHostWindow, setBrowserViewsVisible, setStoreWarmCacheLimit, setTabKeepAliveLimit, emitToRenderer } from './browser/window-manager'
+import { setBrowserHostWindow, setBrowserViewsVisible, setStoreWarmCacheLimit, setTabKeepAliveLimit, emitToRenderer, closeStandaloneWindows } from './browser/window-manager'
 import { customerMessageMonitor } from './services/customer-message-monitor'
-import { clearProxyAuthTracking, applyDefaultSessionPermissions, registerCustomerServiceWebContents } from './browser/session-manager'
+import { clearProxyAuthTracking, applyDefaultSessionPermissions, registerCustomerServiceWebContents, getStoreSession } from './browser/session-manager'
 import { verifyStoreFingerprint, registerFingerprintTarget, unregisterFingerprintTarget } from './browser/fingerprint-injector'
 import { createStore, deleteStorePermanent, getStore, listStores } from './stores/store-manager'
 import { updateProfile } from './stores/profile-manager'
 import { assertNavigableUrl } from '@shared/navigation'
-import { openStoreBrowser, closeStoreBrowser, getStoreTabs, waitForTabWebContents } from './browser/window-manager'
-import { startSessionPersistence } from './services/session-persistence'
+import { openStoreBrowser, closeStoreBrowser, getStoreTabs, waitForTabWebContents, getOpenStoreIds } from './browser/window-manager'
+import { startSessionPersistence, stopSessionPersistence } from './services/session-persistence'
+import { stopScheduler } from './tasks/scheduler'
 import { latestBackupFileOnDisk, recoverDatabaseFromLatestBackup } from './services/backup-manager'
 import { migrateLegacyAgentMemoryFilesToRoot, migrateLegacyMemoryRoot } from './services/agent-memory'
 import * as TaskRunner from './tasks/task-runner'
@@ -160,7 +161,7 @@ function logCrash(kind: string, detail: string): void {
  * - overlay 高度与标签栏 .tab-strip（38px）对齐，右上角按钮压在右栏顶行上，
  *   渲染层已为 .panel-tabs / .panel-rail 预留避让空间。
  */
-const TITLEBAR_OVERLAY_HEIGHT = 38
+const TITLEBAR_OVERLAY_HEIGHT = 40
 
 /** 应用图标：优先使用 asar 外的 resources/icon.ico，确保 Windows 原生窗口/任务栏可读取。 */
 function resolveAppIcon(): string | undefined {
@@ -229,8 +230,8 @@ function createWindow(): void {
     autoHideMenuBar: true,
     titleBarStyle: 'hidden',
     titleBarOverlay: {
-      color: '#1a1a1a',       // 启动默认=欢迎页底色；渲染层挂载后按状态同步
-      symbolColor: '#d4d4d4',
+      color: '#dee1e6',       // Chrome 标签栏底色；渲染层挂载后按状态同步
+      symbolColor: '#5f6368',
       height: TITLEBAR_OVERLAY_HEIGHT
     },
     webPreferences: {
@@ -298,6 +299,11 @@ function createWindow(): void {
     if (storeId && params.partition === `${STORE_PARTITION_PREFIX}${storeId}`) {
       try {
         validPartition = !!getStore(storeId)
+        // 仅"店铺存在"还不够：Session 的权限收口/代理/UA/指纹/下载钩子都在
+        // getStoreSession → configureSession 里安装。若这里不先建好，渲染层脚本可以给
+        // 一家从未打开过的店铺挂 webview，Electron 会用默认 Session（权限默认放行、
+        // 不走店铺代理），随后 executeJavaScript 读已登录内容（2026-11-29 审查 P1）。
+        if (validPartition) getStoreSession(storeId)
       } catch {
         validPartition = false
       }
@@ -315,6 +321,9 @@ function createWindow(): void {
       )
       return
     }
+    // 收口 session 落点：webpreferences="partition=..." 可能在解析后覆盖 attach 参数里的
+    // partition（Electron 会应用 webPreferences），只校验 params.partition 会被绕过。
+    webPreferences.partition = params.partition
     pendingWebviewAttachments.push({ partition: String(params.partition), customerServiceStoreId })
     const attachment = pendingWebviewAttachments[pendingWebviewAttachments.length - 1]
     const token = randomUUID()
@@ -414,7 +423,9 @@ function createWindow(): void {
   const allowedDevOrigin = process.env.VITE_DEV_SERVER_URL
     ? (() => { try { return new URL(process.env.VITE_DEV_SERVER_URL as string).origin } catch { return null } })()
     : null
-  mainWindow.webContents.on('will-navigate', (event, url) => {
+  // 页面主动跳转与**服务端 30x 重定向**都要拦：主窗口渲染层持有完整 preload bridge，
+  // 只拦 will-navigate 时，一个 30x 就能把它带到远程页面（2026-11-29 审查）。
+  const guardMainWindowNavigation = (event: Electron.Event, url: string): void => {
     let allowed = false
     try {
       const u = new URL(url)
@@ -432,7 +443,9 @@ function createWindow(): void {
       event.preventDefault()
       logMain('warn', `main window: blocked navigation to ${url}`)
     }
-  })
+  }
+  mainWindow.webContents.on('will-navigate', guardMainWindowNavigation)
+  mainWindow.webContents.on('will-redirect', guardMainWindowNavigation)
   mainWindow.webContents.setWindowOpenHandler((details) => {
     logMain('warn', `main window: blocked window.open url=${details.url}`)
     return { action: 'deny' }
@@ -459,6 +472,12 @@ function createWindow(): void {
     // 否则用户关闭主窗口后应用可能仍驻留后台。先停监控并销毁隐藏窗口，
     // 再让普通的 window-all-closed/退出流程接管。
     try { customerMessageMonitor.stop() } catch { /* 关闭时幂等 */ }
+    // 后台工作页、独立窗口同样会阻止 window-all-closed：主窗口没了就一并收敛，
+    // 避免进程留在后台却没有任何 UI（2026-11-29 审查）。
+    try { closeStandaloneWindows() } catch { /* 关闭时幂等 */ }
+    for (const storeId of (() => { try { return getOpenStoreIds() } catch { return [] as string[] } })()) {
+      try { closeStoreBrowser(storeId) } catch { /* 关闭时幂等 */ }
+    }
   })
   // 窗口被关闭是"应用静默退出"最常见的原因（Windows 上 window-all-closed 即退出）：
   // 记下是谁关的、是否在退出流程中，事后可判
@@ -603,6 +622,8 @@ async function initialize(): Promise<void> {
       clearProxyAuthTracking()
       customerMessageMonitor.pauseForAppLock()
       setBrowserViewsVisible(false)
+      // 独立窗口不在主窗口 DOM 里，隐藏视图管不到；不关会留下"锁屏之上还能用的登录页"。
+      try { closeStandaloneWindows() } catch { /* 关闭失败不阻塞锁定 */ }
       emitToRenderer(EVENT_CHANNELS.SECURITY_LOCKED, { locked: true })
     })
     startBackgroundServices()
@@ -683,7 +704,7 @@ async function handleStartupFailure(error: any): Promise<void> {
       detail:
         `原因：${String(error?.message || error).slice(0, 300)}\n\n` +
         `检测到一份备份：\n${latest}\n\n` +
-        `选择「用备份恢复并重启」会用这份备份替换当前数据库（当前库会留在原处，不会被删除），然后自动重启。`,
+        `选择「用备份恢复并重启」会用这份备份替换当前数据库（当前库会另存为 shopilot.db.failed-<时间戳>，不会被删除），然后自动重启。`,
       buttons: ['用备份恢复并重启', '退出'],
       defaultId: 0,
       cancelId: 1,
@@ -692,8 +713,8 @@ async function handleStartupFailure(error: any): Promise<void> {
     if (choice === 0) {
       try {
         closeDatabase()
-        const { restoredFrom } = recoverDatabaseFromLatestBackup(getDatabasePath())
-        logMain('warn', `启动自愈：已用备份恢复数据库 ${restoredFrom}`)
+        const { restoredFrom, preservedFailedDb } = recoverDatabaseFromLatestBackup(getDatabasePath())
+        logMain('warn', `启动自愈：已用备份恢复数据库 ${restoredFrom}${preservedFailedDb ? `；故障库已另存 ${preservedFailedDb}` : ''}`)
         app.relaunch()
         app.exit(0)
         return
@@ -762,12 +783,23 @@ if (!gotTheLock) {
   app.quit()
 } else {
   app.on('second-instance', () => {
-    const wins = BrowserWindow.getAllWindows()
-    const main = wins.find((w: Electron.BrowserWindow) => !w.isDestroyed())
+    // 必须瞄准主窗口：客服监控用的是隐藏 BrowserWindow，`getAllWindows()` 里也有它。
+    // 旧实现取"第一个未销毁窗口"，若主窗口已关闭/尚未创建就会把一个 show:false 的隐藏页
+    // 显示出来——用户第二次双击图标，看到的是一个没有界面的空白窗口。
+    const main = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
     if (main) {
       if (main.isMinimized()) main.restore()
       main.show()
       main.focus()
+    } else {
+      // 主窗口不在时不要拿隐藏页顶替；先确认还有没有真实可见窗口。
+      const visible = BrowserWindow.getAllWindows().find((w: Electron.BrowserWindow) => !w.isDestroyed() && w.isVisible())
+      if (visible) {
+        if (visible.isMinimized()) visible.restore()
+        visible.focus()
+      } else {
+        logMain('warn', '检测到重复启动：主窗口不可用且没有可见窗口')
+      }
     }
     logMain('info', '检测到重复启动：已聚焦现有窗口')
   })
@@ -800,9 +832,11 @@ app.whenReady().then(async () => {
   }
 
   app.on('activate', () => {
-    // macOS 特定：点击 dock 图标时重新创建窗口
+    // macOS 特定：点击 dock 图标重新创建窗口
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow()
+      // 主窗口关闭时停过监控；重建窗口后必须恢复，否则客服消息不再刷新。
+      try { customerMessageMonitor.start() } catch { /* 未初始化时忽略 */ }
     }
   })
 })
@@ -826,6 +860,13 @@ app.on('window-all-closed', () => {
 //   · 改为：先请所有在跑的 run 收尾（协作式取消），库留到最后一步（will-quit）再关。
 app.on('before-quit', () => {
   logMain('warn', 'app lifecycle: before-quit（准备退出）')
+  // 先关"还会自己拉活"的入口：任务调度（每秒一拍）与 keep-alive 泵（1.5s）在退出窗口里
+  // 仍可能触发新 run；session-persistence 的 60s 快照定时器也不该继续跑。
+  try { stopScheduler() } catch (e: any) {
+    try { logMain('warn', '退出前停止任务调度失败: ' + String(e?.message || e)) } catch { /* ignore */ }
+  }
+  try { TaskRunner.stopEngine() } catch { /* 退出路径幂等 */ }
+  try { stopSessionPersistence() } catch { /* 退出路径幂等 */ }
   // 经营采集是长驻定时器 + 可能的在跑采集：先停调度并把它标记为 INTERRUPTED，
   // 否则库里会留下永不结束的 RUNNING，"是否还在采集"永远为真（§7.11）。
   // 放在关库之前（will-quit 才关库），这样这次状态写入能成功。

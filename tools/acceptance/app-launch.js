@@ -15,15 +15,25 @@ function resolveApp(root) {
   if (override && fs.existsSync(override)) return { executable: override, packaged: true }
   const packaged = path.join(root, 'release', 'win-unpacked', 'ShopPilot.exe')
   if (process.env.SHOPILOT_ACCEPTANCE_SOURCE !== '1' && fs.existsSync(packaged)) {
-    // 打包产物可能落后于 out/：验收会静默地跑旧代码（2026-10-17 实测：out 12:40、
-    // app.asar 11:32，m1 的失败项在旧包里根本不存在）。只警告不阻断——CI 上先 build 后打包。
+    // 打包产物必须不落后于 out/：否则验收静默跑旧代码，PASS 不能作为本版证据
+    // （2026-10-17 实测：out 12:40、app.asar 11:32，m1 的失败项在旧包里根本不存在；
+    //  2026-11-29 审查把它从"只警告"改成默认阻断，允许用环境变量显式接受旧包）。
+    let stale = false
     try {
       const outMain = path.join(root, 'apps', 'desktop', 'out', 'main', 'index.js')
       const asar = path.join(root, 'release', 'win-unpacked', 'resources', 'app.asar')
-      if (fs.existsSync(outMain) && fs.existsSync(asar) && fs.statSync(outMain).mtimeMs > fs.statSync(asar).mtimeMs + 1000) {
-        console.warn('[app-launch] 警告：out/ 比 release/win-unpacked 新，验收可能跑的是旧代码；先 pnpm build && electron-builder --dir')
+      stale = fs.existsSync(outMain) && fs.existsSync(asar) && fs.statSync(outMain).mtimeMs > fs.statSync(asar).mtimeMs + 1000
+    } catch {
+      // 文件时间读不到（权限/被杀软占用）时不阻断；只有"确认落后"才拒绝。
+      stale = false
+    }
+    if (stale) {
+      if (process.env.SHOPILOT_ACCEPTANCE_ALLOW_STALE === '1') {
+        console.warn('[app-launch] 警告：out/ 比 release/win-unpacked 新，按 SHOPILOT_ACCEPTANCE_ALLOW_STALE=1 继续跑旧包')
+      } else {
+        throw new Error('[app-launch] out/ 比 release/win-unpacked 新：验收会跑旧代码，拒绝作为本版证据。请先 `pnpm build` 再 `pnpm exec electron-builder --win --x64 --dir`；确需跑旧包请设 SHOPILOT_ACCEPTANCE_ALLOW_STALE=1')
       }
-    } catch { /* 仅提示，不影响启动 */ }
+    }
     return { executable: packaged, packaged: true }
   }
   return {

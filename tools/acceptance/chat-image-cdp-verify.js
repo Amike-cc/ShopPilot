@@ -445,6 +445,9 @@ async function main() {
     check('未发送草稿跨重载恢复（文本与参数）',
       restoredState.draft === '未发送草稿-验收',
       JSON.stringify({ draft: restoredState.draft }))
+    // 只把未捕获异常算失败；[warn] 可能是 Electron/依赖的已知告警，作为证据保留但不判失败。
+    const uncaught = consoleErrors.filter(item => item.startsWith('[exception]'))
+    check('页面运行期间没有未捕获异常', uncaught.length === 0, JSON.stringify(uncaught.slice(-3)))
     await ui.send('Page.captureScreenshot', { format: 'png' }).then(result => fs.writeFileSync(path.join(OUT, 'chat-image-restored.png'), Buffer.from(result.data, 'base64')))
     if (consoleErrors.length) console.log('页面告警:', JSON.stringify(consoleErrors.slice(-8), null, 1))
   } catch (error) {

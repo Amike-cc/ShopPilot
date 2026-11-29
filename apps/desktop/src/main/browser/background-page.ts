@@ -154,6 +154,12 @@ function registerTab(storeId: string, tabId: string, purpose: string, win: Brows
     event.preventDefault()
     logMain('warn', `[background-page] 页面主动跳转被拦截 store=${storeId} target=${String(url).slice(0, 200)}`)
   })
+  // 服务端 30x 不经过 will-navigate：同样要过协议白名单，否则后台页可被重定向到异常 scheme。
+  wc.on('will-redirect', (event, url) => {
+    if (isAllowedPageNavigation(url)) return
+    event.preventDefault()
+    logMain('warn', `[background-page] 页面重定向被拦截 store=${storeId} target=${String(url).slice(0, 200)}`)
+  })
   /**
    * 平台「详情」是 window.open 开新页。这里**不交给 Chromium 建原生窗口**，而是自己建一个
    * 同样隐藏的窗口并登记成 worker 标签页：任务引擎的 followTab 才能在 getStoreTabs 里

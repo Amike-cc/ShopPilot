@@ -172,6 +172,9 @@ export function registerBrowserHandlers(): void {
       // worker 页（后台工作页）的生命周期由主进程按用途统一释放，渲染层无权关闭
       const workerTab = WindowManager.getStoreTabs(parsed.data.storeId).find(t => t.id === parsed.data.tabId && t.worker === true)
       if (workerTab) return error(ERROR_CODES.INVALID_ARGUMENT.code, '后台运行页由系统管理，不允许关闭', requestId)
+      // 采集专用页同理：关掉它会把正在跑的采集/任务页抽走（批量关闭已保护，单页关闭也必须一致）
+      const internalTab = WindowManager.getStoreTabs(parsed.data.storeId).find(t => t.id === parsed.data.tabId && t.internal === true)
+      if (internalTab) return error(ERROR_CODES.INVALID_ARGUMENT.code, '采集专用页由系统管理，不允许关闭', requestId)
       WindowManager.closeTab(parsed.data.storeId, parsed.data.tabId)
       return success({ success: true }, requestId)
     } catch (err: any) {
@@ -238,6 +241,8 @@ export function registerBrowserHandlers(): void {
     const parsed = browserNavigateSchema.safeParse(input)
     if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '导航参数不合法', requestId)
     try {
+      const internalTab = WindowManager.getStoreTabs(parsed.data.storeId).find(t => t.id === parsed.data.tabId && t.internal === true)
+      if (internalTab) return error(ERROR_CODES.INVALID_ARGUMENT.code, '采集专用页由系统管理，不允许导航', requestId)
       WindowManager.navigateTab(parsed.data.storeId, parsed.data.tabId, parsed.data.url)
       return success({ success: true }, requestId)
     } catch (err: any) {
@@ -327,9 +332,9 @@ export function registerBrowserHandlers(): void {
     const parsed = browserStoreIdSchema.safeParse(input)
     if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, 'storeId 无效', requestId)
     try {
-      // worker 页（后台工作页）对渲染层不可见——这里是与 emitTabs/browser:state 同口径的
+      // worker / 采集专用页对渲染层标签栏不可见——这里是与 emitTabs/browser:state 同口径的
       // 第四个出口，漏过滤会让渲染层拿到 tabId 再借 tab:close/navigate 伤害后台任务
-      const tabs = WindowManager.getStoreTabs(parsed.data.storeId).filter(t => t.worker !== true).map(t => ({
+      const tabs = WindowManager.getStoreTabs(parsed.data.storeId).filter(t => t.worker !== true && t.internal !== true).map(t => ({
         id: t.id, url: t.url, title: t.title, isPinned: t.isPinned, orderIndex: t.orderIndex,
         guestAttached: t.guestAttached === true && !!t.webContents && !t.webContents.isDestroyed()
       }))
@@ -438,10 +443,14 @@ export function registerBrowserHandlers(): void {
     const storeId = String((raw as { storeId?: unknown })?.storeId ?? '').trim()
     if (!/^store_[0-9a-f]{8,64}$/i.test(storeId)) return error(ERROR_CODES.INVALID_ARGUMENT.code, '店铺标识不合法', requestId)
     try {
-      writeAudit('browser.partition.clean', 'success', { requestId: JSON.stringify({ storeId: storeId.slice(0, 8) }) })
       const result = await cleanStorePartition(storeId)
+      // 先执行再记成功：旧实现先写 success 审计，店铺不存在/清理失败也会留下"成功"证据。
+      writeAudit('browser.partition.clean', 'success', { requestId: JSON.stringify({ storeId: storeId.slice(0, 8) }) })
       return success(result, requestId)
-    } catch (e) { return ipcErrFromUnknown(e, requestId, { fallback: '分区清理失败' }) }
+    } catch (e) {
+      writeAudit('browser.partition.clean', 'failure', { requestId: JSON.stringify({ storeId: storeId.slice(0, 8) }) })
+      return ipcErrFromUnknown(e, requestId, { fallback: '分区清理失败' })
+    }
   })
 
 
@@ -466,6 +475,8 @@ export function registerBrowserHandlers(): void {
     const parsed = browserTabControlSchema.safeParse(input)
     if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '标签页导航参数不合法', requestId)
     try {
+      const internalTab = WindowManager.getStoreTabs(parsed.data.storeId).find(t => t.id === parsed.data.tabId && t.internal === true)
+      if (internalTab) return error(ERROR_CODES.INVALID_ARGUMENT.code, '采集专用页由系统管理，不允许控制', requestId)
       WindowManager.tabNavigationControl(parsed.data.storeId, parsed.data.tabId, parsed.data.action)
       return success({ success: true }, requestId)
     } catch (err: any) {

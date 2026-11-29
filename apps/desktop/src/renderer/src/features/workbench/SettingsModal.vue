@@ -6,6 +6,7 @@
  * （onlyTabs），底层功能页面保持挂载。内置模块的设置仍然写同一批 settings/ai 通道，
  * 不新增第二套配置源。
  */
+import { ref } from 'vue'
 import UnifiedSettingsPage from './UnifiedSettingsPage.vue'
 
 type SettingsTabKey = 'entry' | 'ai' | 'security' | 'extensions' | 'maintenance' | 'about'
@@ -19,23 +20,34 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{ close: [] }>()
+
+const settingsRef = ref<{ confirmLeave?: () => boolean } | null>(null)
+
+/**
+ * 浮层关闭前把「未保存修改」守卫接进来：点遮罩、右上角 × 原先直接 emit('close')，
+ * 会把设置页里尚未保存的 AI/平台入口草稿静默丢掉。
+ */
+function requestClose(): void {
+  if (settingsRef.value?.confirmLeave?.() === false) return
+  emit('close')
+}
 </script>
 
 <template>
   <!-- Teleport：设置浮层必须相对视口居中。工具页的页头/步骤条可能带 transform、
        backdrop-filter 或 overflow，这些都会成为 fixed 的包含块，让浮层被压缩成一条窄缝。 -->
   <Teleport to="body">
-    <div class="sm-overlay" @click.self="emit('close')">
+    <div class="sm-overlay" @click.self="requestClose">
       <section class="sm-card" role="dialog" aria-modal="true" :aria-label="title">
         <header class="sm-head">
           <div>
             <h2>{{ title }}</h2>
             <p>设置随功能保存在本机；关闭后回到当前页面，不会跳转到设置中心。</p>
           </div>
-          <button type="button" class="sm-close" aria-label="关闭设置" @click="emit('close')">×</button>
+          <button type="button" class="sm-close" aria-label="关闭设置" @click="requestClose">×</button>
         </header>
         <div class="sm-body">
-          <UnifiedSettingsPage :initial-tab="tab" :only-tabs="onlyTabs" :only-ai-sections="onlyAiSections" @close="emit('close')" />
+          <UnifiedSettingsPage ref="settingsRef" :initial-tab="tab" :only-tabs="onlyTabs" :only-ai-sections="onlyAiSections" @close="emit('close')" />
         </div>
       </section>
     </div>

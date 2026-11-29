@@ -149,9 +149,15 @@ export function registerTaskHandlers(): void {
   })
 
   // 店铺指标快照 - §5.11（供环境面板/概览页展示巡检聚合指标）
-  handle(IPC_CHANNELS.SNAPSHOT_LIST, async (_e: IpcMainInvokeEvent, input: { storeId: string; limit?: number }): Promise<IPCResult> => {
+  handle(IPC_CHANNELS.SNAPSHOT_LIST, async (_e: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
     const requestId = rid()
-    try { return ok(TaskStore.listSnapshots(input.storeId, input.limit), requestId) } catch (e: any) { return taskError(e, requestId) }
+    // limit 必须收口：负值在 SQLite 里等于"不加 LIMIT"，渲染层可以借此拉全表。
+    const parsed = z.object({
+      storeId: z.string().trim().min(1).max(128),
+      limit: z.number().int().min(1).max(500).optional()
+    }).strict().safeParse(input)
+    if (!parsed.success) return err(ERROR_CODES.INVALID_ARGUMENT.code, '快照查询参数不合法', requestId)
+    try { return ok(TaskStore.listSnapshots(parsed.data.storeId, parsed.data.limit), requestId) } catch (e: any) { return taskError(e, requestId) }
   })
 
   Runner.startEngine()

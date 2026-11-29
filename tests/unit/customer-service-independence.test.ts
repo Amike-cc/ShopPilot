@@ -36,7 +36,8 @@ describe('经营工作台与电商客服工作区边界', () => {
     expect(SURFACE).not.toContain('isCustomerServiceTab')
     // 标签循环只吃 ws.displayedTabs（index 用于 browser-tab-{n} 验收锚点）
     expect(SURFACE).toContain('v-for="(tab, tabIndex) in ws.displayedTabs"')
-    expect(DASHBOARD).toContain('data-test="workspace-tab-customer-service"')
+    expect(DASHBOARD).toContain('data-test="chrome-profile-customer-service"')
+    expect(DASHBOARD).toContain("emit('open-customer-service')")
   })
 
   it('客服工作区打开时，经营工作台不响应全局快捷键且不订阅旧 Agent 面板操作事件', () => {
@@ -63,12 +64,15 @@ describe('经营工作台与电商客服工作区边界', () => {
   })
 
   it('客服工作区打开时，长期挂载的店铺 WebView 会移出命中区域但不销毁', () => {
-    expect(DASHBOARD).toContain(':aria-hidden="!browserHostActive"')
-    expect(DASHBOARD).toContain('browserHostActive = computed(() => props.active && activePage.value === \'browser\'')
-    expect(DASHBOARD).toMatch(/dashboard-browser-host:not\(\.active\)[\s\S]*?transform:\s*translate3d\(-200vw, 0, 0\)/)
-    expect(DASHBOARD).toMatch(/dashboard-browser-host:not\(\.active\)[\s\S]*?opacity:\s*0[\s\S]*?pointer-events:\s*none/)
-    expect(DASHBOARD).not.toMatch(/dashboard-browser-host:not\(\.active\)[^{]*\{[^}]*display:\s*none/)
-    expect(DASHBOARD).not.toMatch(/dashboard-browser-host:not\(\.active\)[^{]*\{[^}]*visibility:\s*hidden/)
+    // Chrome 外壳：宿主始终挂载；应用页签/客服工作区只通过 CSS 隐藏，绝不 v-if 卸载
+    expect(DASHBOARD).toContain('class="dashboard-browser-host active"')
+    expect(DASHBOARD).toContain(':active="props.active"')
+    expect(DASHBOARD).not.toContain('v-if="browserHostMounted"')
+    expect(DASHBOARD).toMatch(/\.dashboard-shell\.workspace-hidden[\s\S]*?opacity:\s*0[\s\S]*?pointer-events:\s*none/)
+    expect(DASHBOARD).not.toMatch(/\.dashboard-shell\.workspace-hidden[^{]*\{[^}]*display:\s*none/)
+    expect(DASHBOARD).not.toMatch(/\.dashboard-shell\.workspace-hidden[^{]*\{[^}]*visibility:\s*hidden/)
+    // 应用页签激活时 webview 宿主只 v-show 隐藏，guest 与页面状态保留
+    expect(SURFACE).toContain('v-show="!appActive"')
   })
 
   it('客服 guest 的导航与弹窗由主进程收口，避免远程页面绕过应用窗口边界', () => {

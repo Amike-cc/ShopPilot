@@ -364,7 +364,11 @@ function clearFilters(): void {
   tagFilter.value = ''
 }
 
+/** 详情读取的请求序号：连续点开 A→B 时，A 的迟到响应不能覆盖 B 的详情/输入框。 */
+let detailRequestSeq = 0
+
 async function openDetail(item: AssetLibraryItem): Promise<void> {
+  const requestId = ++detailRequestSeq
   detailOpen.value = true
   detailLoading.value = true
   detailError.value = ''
@@ -373,19 +377,23 @@ async function openDetail(item: AssetLibraryItem): Promise<void> {
   editTags.value = item.tags.join('，')
   try {
     const result = await window.shopilot.assets.read(item.id)
+    if (requestId !== detailRequestSeq) return
     if (!result.ok) throw new Error(result.error.message)
     detail.value = result.data as AssetLibraryReadResult
     editName.value = detail.value.item.name
     editTags.value = detail.value.item.tags.join('，')
   } catch (error) {
+    if (requestId !== detailRequestSeq) return
     detailError.value = `读取原图失败：${error instanceof Error ? error.message : String(error)}`
   } finally {
-    detailLoading.value = false
+    if (requestId === detailRequestSeq) detailLoading.value = false
   }
 }
 
-function closeDetail(): void {
-  if (saving.value || deleting.value) return
+/** force=true 用于"删除成功后关闭"：此时 deleting 仍为 true，但确实该关。 */
+function closeDetail(force = false): void {
+  if (!force && (saving.value || deleting.value)) return
+  detailRequestSeq += 1
   detailOpen.value = false
   detail.value = null
   detailError.value = ''
@@ -420,7 +428,7 @@ async function removeDetail(): Promise<void> {
   try {
     const result = await window.shopilot.assets.remove(detail.value.item.id)
     if (!result.ok) throw new Error(result.error.message)
-    closeDetail()
+    closeDetail(true)
     await load()
     say('素材已删除')
   } catch (error) {

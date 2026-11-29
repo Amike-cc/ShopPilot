@@ -12,11 +12,17 @@ import * as DownloadManager from '../browser/download-manager'
 import * as StoreManager from '../stores/store-manager'
 import { randomUUID } from 'crypto'
 import { ipcOk as success, ipcFail as error } from './envelope'
+import { assertNavigableUrl } from '@shared/navigation'
 import { z } from 'zod'
 
 function generateRequestId(): string {
   return randomUUID()
 }
+const bookmarkCreateInputSchema = z.object({
+  storeId: z.string().trim().min(1).max(128).optional(),
+  title: z.string().trim().min(1).max(200),
+  url: z.string().trim().min(1).max(2048)
+}).strict()
 const downloadListInputSchema = z.object({ storeId: z.string().trim().min(1).max(200), limit: z.number().int().min(1).max(200).optional() }).strict()
 const downloadControlInputSchema = z.object({ downloadId: z.string().trim().min(1).max(200) }).strict()
 
@@ -76,11 +82,21 @@ export function registerBookmarkAndDownloadHandlers(): void {
   })
 
   // bookmark:create
-  handle(IPC_CHANNELS.BOOKMARK_CREATE, async (_event: IpcMainInvokeEvent, input: any): Promise<IPCResult> => {
+  handle(IPC_CHANNELS.BOOKMARK_CREATE, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
     const requestId = generateRequestId()
-    
+
     try {
-      const bookmark = BookmarkManager.createBookmark(input)
+      const parsed = bookmarkCreateInputSchema.safeParse(input)
+      if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '收藏参数不合法（标题/网址必填，且不能含未知字段）', requestId)
+      // 只接受可导航的 http(s)/about: 地址：javascript: / data: 等会被原样存库并在后续导航中误用。
+      let safeUrl: string
+      try { safeUrl = assertNavigableUrl(parsed.data.url) } catch {
+        return error(ERROR_CODES.NAVIGATION_BLOCKED.code, '收藏网址不能使用该协议', requestId)
+      }
+      if (parsed.data.storeId && !StoreManager.getStore(parsed.data.storeId)) {
+        return error(ERROR_CODES.STORE_NOT_FOUND.code, '店铺不存在', requestId)
+      }
+      const bookmark = BookmarkManager.createBookmark({ ...parsed.data, url: safeUrl })
       return success(bookmark, requestId)
     } catch (err: any) {
       return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)

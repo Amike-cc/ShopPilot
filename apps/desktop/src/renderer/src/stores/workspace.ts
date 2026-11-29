@@ -374,17 +374,23 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     async init() {
       this.subscribeEvents()
-      await this.refreshSecurity()
-      await this.refreshStores()
-      // 新消息提示音开关：启动就按设置应用（默认开），否则"关掉后重启又响了"
-      void initCustomerMessageSound()
-      // 回收站徽标（左栏底栏 / 收起后的窄轨角标）依赖 trashStores，必须启动就加载，
-      // 否则库里已有回收站店铺时徽标仍是空的（原先只在点开抽屉时才拉）。
-      await this.refreshTrash()
-      // 渲染层重载/崩溃恢复后主进程仍持有已打开的店铺视图，但事件是"发过就没了"，
-      // 必须主动补齐一次，否则左栏会显示"未打开"、点店铺只回欢迎页（页面却还在上面盖着）。
-      await this.hydrateBrowserState()
-      this.ready = true
+      try {
+        await this.refreshSecurity()
+        await this.refreshStores()
+        // 新消息提示音开关：启动就按设置应用（默认开），否则"关掉后重启又响了"
+        void initCustomerMessageSound()
+        // 回收站徽标（左栏底栏 / 收起后的窄轨角标）依赖 trashStores，必须启动就加载，
+        // 否则库里已有回收站店铺时徽标仍是空的（原先只在点开抽屉时才拉）。
+        await this.refreshTrash()
+        // 渲染层重载/崩溃恢复后主进程仍持有已打开的店铺视图，但事件是"发过就没了"，
+        // 必须主动补齐一次，否则左栏会显示"未打开"、点店铺只回欢迎页（页面却还在上面盖着）。
+        await this.hydrateBrowserState()
+      } catch (error) {
+        // 任何一步 IPC 拒绝都不能让 ready 永远为 false（界面会卡在"正在读取店铺…"）。
+        this.toast('工作区初始化失败：' + String((error as Error)?.message || error), 'error')
+      } finally {
+        this.ready = true
+      }
     },
 
     /**
@@ -462,7 +468,10 @@ export const useWorkspaceStore = defineStore('workspace', {
       const res = await window.shopilot.bookmark.list(sid || undefined)
       // 请求期间可能已经切到别的店铺：迟到的应答不能覆盖当前店铺的收藏
       if (this.displayedStoreId !== sid) return
-      if (res.ok) { this.bookmarks = res.data || []; this.bookmarksStoreId = sid }
+      // 失败时清空并标记当前店铺：保留上一家店的数组会让面板显示/操作错店的数据。
+      if (!res.ok) { this.bookmarks = []; this.bookmarksStoreId = sid; return }
+      this.bookmarks = res.data || []
+      this.bookmarksStoreId = sid
     },
 
     async refreshDownloads() {
@@ -470,7 +479,9 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (!sid) { this.downloads = []; this.downloadsStoreId = null; return }
       const res = await window.shopilot.download.list(sid, 50)
       if (this.displayedStoreId !== sid) return
-      if (res.ok) { this.downloads = res.data || []; this.downloadsStoreId = sid }
+      if (!res.ok) { this.downloads = []; this.downloadsStoreId = sid; return }
+      this.downloads = res.data || []
+      this.downloadsStoreId = sid
     },
 
     async refreshTrash() {
@@ -490,9 +501,16 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     async showStore(storeId: string) {
+      const previous = this.displayedStoreId
       this.displayedStoreId = storeId
       const res = await window.shopilot.browser.display(storeId)
-      if (!res.ok) this.toast('切换店铺失败: ' + res.error.message, 'error')
+      if (!res.ok) {
+        // 显示失败必须回滚：否则界面标记"已切到新店"，原生视图却还是旧店/空白，
+        // 再点同一张卡片也会因为 displayedStoreId 已相等而不重试（2026-11-29 审查）。
+        this.displayedStoreId = previous
+        this.toast('切换店铺失败: ' + res.error.message, 'error')
+        return
+      }
       await Promise.all([this.refreshBookmarks(), this.refreshDownloads()])
     },
 

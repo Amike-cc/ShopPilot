@@ -236,6 +236,28 @@ export function statusForFailureCode(code: string): SalesMetricsCollectionResult
  */
 const PAGE_READY_TIMEOUT_MS = 45 * 1000
 
+/**
+ * 本轮采集的兜底硬超时。
+ *
+ * 调度器对 `collect()` 的整体竞速是 180s，但它只丢结果、不取消底层 Promise：
+ * Adapter 一旦永远不 settle，服务自己的 inFlight 就永远不清，页面与渲染进程也永远不归还，
+ * 该店铺之后每一轮都返回 ALREADY_RUNNING（2026-11-29 审查）。这里在服务层再设一道
+ * 有界看门狗：到点按 COLLECTION_TIMEOUT 结束本轮，`finally` 照常归还页面并清 inFlight。
+ * 与调度器的 180s 对齐；用户显式给了更大预算时按预算 + 30s 放宽。
+ */
+function collectionWatchdogMs(budgetMs: number): number {
+  return Math.max(180_000, Number(budgetMs || 0) + 30_000)
+}
+
+function withCollectionDeadline<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let handle: NodeJS.Timeout | null = null
+  const timeout = new Promise<never>((_, reject) => {
+    handle = setTimeout(() => reject(new Error('COLLECTION_TIMEOUT')), timeoutMs)
+    if (typeof handle.unref === 'function') handle.unref()
+  })
+  return Promise.race([promise, timeout]).finally(() => { if (handle) clearTimeout(handle) })
+}
+
 const inFlight = new Map<string, Promise<SalesMetricsCollectionResult>>()
 
 export class SalesMetricsCollectionService {
@@ -352,8 +374,12 @@ export class SalesMetricsCollectionService {
         currentUrl: (() => { try { return String(webContents.getURL() || '') } catch { return '' } })(),
         timeoutMs: input.timeoutMs || MULTI_PERIOD_DEFAULT_BUDGET_MS
       }
-      const adapterResult = await adapter.collectSalesMetrics(context,
-        { periodType, periodStart: period.start, periodEnd: period.end, timeoutMs: input.timeoutMs || MULTI_PERIOD_DEFAULT_BUDGET_MS })
+      const budgetMs = input.timeoutMs || MULTI_PERIOD_DEFAULT_BUDGET_MS
+      const adapterResult = await withCollectionDeadline(
+        adapter.collectSalesMetrics(context,
+          { periodType, periodStart: period.start, periodEnd: period.end, timeoutMs: budgetMs }),
+        collectionWatchdogMs(budgetMs)
+      )
 
       result.status = adapterResult.status
       result.sourceType = adapterResult.sourceType

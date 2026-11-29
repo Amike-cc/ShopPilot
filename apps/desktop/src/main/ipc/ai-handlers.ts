@@ -59,6 +59,24 @@ function putSetting(key: string, value: unknown): void {
  */
 const inFlightImageRequests = new Map<string, AbortController>()
 
+/**
+ * 先到的取消（2026-11-29 验收实测的竞态）。
+ *
+ * 渲染层在发起 `generateImage` 后立刻就能看到「取消」按钮；用户点得够快时，
+ * `ai:image:cancel` 可能先于 generate handler 把 controller 注册进 map 到达，
+ * 旧实现直接回 `{cancelled:false}`，请求照跑到底（验收里 5 秒慢请求完整返回了图片）。
+ * 这里把"还没对应请求的 cancelKey"记下来，generate 注册 controller 时立即消费并 abort。
+ * 键有 TTL，避免用户在请求真正开始前取消后留下永久集合。
+ */
+const pendingImageCancels = new Set<string>()
+
+function rememberPendingCancel(cancelKey: string): void {
+  if (!cancelKey) return
+  pendingImageCancels.add(cancelKey)
+  const timer = setTimeout(() => pendingImageCancels.delete(cancelKey), 60_000)
+  if (typeof timer.unref === 'function') timer.unref()
+}
+
 export function registerAiHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.AI_CONFIG_GET, (event: IpcMainInvokeEvent): IPCResult => {
     try {
@@ -291,7 +309,11 @@ export function registerAiHandlers(): void {
       // model 字段不从渲染层透传；AiClient 会从设置中心读取唯一生图模型。
       const cancelKey = typeof input?.cancelKey === 'string' ? input.cancelKey.slice(0, 64) : ''
       const controller = new AbortController()
-      if (cancelKey) inFlightImageRequests.set(cancelKey, controller)
+      if (cancelKey) {
+        inFlightImageRequests.set(cancelKey, controller)
+        // 取消可能比本 handler 先到（见 pendingImageCancels 注释）：立刻中断，不发起付费请求。
+        if (pendingImageCancels.delete(cancelKey)) controller.abort()
+      }
       try {
         const result = await AiClient.generateImage({ prompt, size, n, sourceImages, signal: controller.signal })
         writeAudit('ai.generate', 'success', { requestId: auditRequestId(requestId, `${result.model}/${result.images.length}张`) })
@@ -322,7 +344,10 @@ export function registerAiHandlers(): void {
       assertTrusted(event)
       const cancelKey = typeof input?.cancelKey === 'string' ? input.cancelKey.slice(0, 64) : ''
       const controller = cancelKey ? inFlightImageRequests.get(cancelKey) : null
-      if (!controller) return success({ cancelled: false })
+      if (!controller) {
+        if (cancelKey) rememberPendingCancel(cancelKey)
+        return success({ cancelled: false, queued: Boolean(cancelKey) })
+      }
       inFlightImageRequests.delete(cancelKey)
       controller.abort()
       logMain('info', `[ai] 图片生成已由用户取消 key=${cancelKey.slice(0, 8)}…`)

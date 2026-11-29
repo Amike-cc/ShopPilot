@@ -493,6 +493,12 @@ export class SalesMetricsLedger {
         this.db.prepare(`UPDATE sales_collection_runs SET status = 'INTERRUPTED', finished_at = ?, reason_code = 'APP_RESTARTED',
           safe_message = '应用在上一次采集结束前退出，本次运行已标记为中断' WHERE run_id = ?`)
           .run(now, orphan.run_id)
+        // 计划行也要一起收敛：视图/健康汇总读的是 plans.last_status，只改运行记录
+        // 会让界面一直显示"采集中"（暂停的计划甚至永远不会再被一次完整运行刷新）。
+        this.db.prepare(`UPDATE sales_collection_plans SET last_status = 'INTERRUPTED', last_reason_code = 'APP_RESTARTED',
+          last_safe_message = '应用在上一次采集结束前退出，本店采集计划已标记为中断', updated_at = ?
+          WHERE store_id = ? AND last_status = 'RUNNING'`)
+          .run(now, orphan.store_id)
       }
       return orphans.length
     })

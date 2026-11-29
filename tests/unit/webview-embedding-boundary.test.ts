@@ -134,10 +134,12 @@ describe('主窗口 DOM <webview> 嵌入边界', () => {
     expect(SURFACE).not.toMatch(/for \(const tab of ws\.tabsByStore\[storeId\] \|\| \[\]\)/)
   })
 
-  it('guest 宿主在离开浏览器页时只隐藏不销毁（销毁会丢页面状态与登录流程）', () => {
-    expect(DASHBOARD_VIEW).toContain('browserHostMounted')
-    expect(DASHBOARD_VIEW).toContain('dashboard-browser-host')
-    expect(DASHBOARD_VIEW).toMatch(/dashboard-browser-host:not\(\.active\)\s*\{[^}]*opacity:\s*0/)
+  it('guest 宿主常驻主窗口，离开浏览器页只隐藏不销毁（销毁会丢页面状态与登录流程）', () => {
+    // Chrome 外壳：宿主始终挂载，应用页签只把 webview 视口 v-show 隐藏
+    expect(DASHBOARD_VIEW).toContain('class="dashboard-browser-host active"')
+    expect(DASHBOARD_VIEW).toContain('<DashboardBrowserSurface')
+    expect(DASHBOARD_VIEW).not.toContain('v-if="browserHostMounted"')
+    expect(SURFACE).toContain('v-show="!appActive"')
   })
 
   it('Vue 把 <webview> 当自定义元素编译（否则属性/事件绑定会被当成组件 props）', () => {

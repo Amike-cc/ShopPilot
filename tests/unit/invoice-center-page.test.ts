@@ -12,10 +12,11 @@ const DATA_PAGE = [
 const ACCEPTANCE = readFileSync(resolve('tools/acceptance/invoice-license-local-verify.js'), 'utf8')
 
 describe('发票中心独立页面入口', () => {
-  it('侧栏提供独立入口并映射到 invoices 页面', () => {
+  it('工作台入口提供独立入口并映射到 invoices 页面', () => {
     expect(DASHBOARD).toContain("{ key: 'invoices', label: '发票中心'")
-    expect(DASHBOARD).toContain("navigateTo(item.key as DashboardPage)")
-    expect(DASHBOARD).toContain("else if (page === 'invoices') activeNav.value = '发票中心'")
+    expect(DASHBOARD).toContain('chooseAppFromMenu(item.key)')
+    expect(DASHBOARD).toContain('navigateTo(key as DashboardPage)')
+    expect(DASHBOARD).toContain("invoices: '发票中心'")
     expect(DASHBOARD).toContain(':data-test="`nav-${item.key}`"')
   })
 

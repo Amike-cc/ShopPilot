@@ -1564,7 +1564,13 @@ export const migrations: Migration[] = [
       // 结果：商品在某家店发过一次之后**永远发不出去**，且界面骗用户说改了就能发。
       // 这里补上这一列：发布成功时写入当时的草稿 hash，预检据此判断是不是真的"白跑一趟"。
       // nullable：老数据没有这个值 → 预检按"放行"处理（不能因为缺数据就永久禁止发布）。
-      try { db.exec('ALTER TABLE product_platform_links ADD COLUMN draft_hash TEXT') } catch { /* 列已存在 */ }
+      // 用 PRAGMA 判断列是否存在，而不是 catch 一切：旧写法把磁盘满/只读/锁冲突
+      // 也当成"列已存在"，迁移仍记为 applied，库却永久缺列（2026-11-29 审查）。
+      // 表已被 v37 移除时不补列（迁移链顺序正常时不会走到这里，保留幂等）。
+      const tableExists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'product_platform_links'").get()
+      if (!tableExists) return
+      const columns = new Set((db.prepare('PRAGMA table_info(product_platform_links)').all() as Array<{ name: string }>).map(column => column.name))
+      if (!columns.has('draft_hash')) db.exec('ALTER TABLE product_platform_links ADD COLUMN draft_hash TEXT')
     },
     down: (db) => {
       try { db.exec('ALTER TABLE product_platform_links DROP COLUMN draft_hash') } catch { /* ignore */ }

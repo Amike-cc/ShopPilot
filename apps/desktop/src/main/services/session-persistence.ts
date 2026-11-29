@@ -414,6 +414,8 @@ export async function startSessionPersistence(storeIds: string[]): Promise<{ res
   if (wired) return { restored }
   wired = true
   snapshotTimer = setInterval(() => { void snapshotAll('定时') }, 60_000)
+  // 周期快照不负责保活：进程该退就退（退出前快照由下面的 before-quit 兜底）
+  if (typeof snapshotTimer.unref === 'function') snapshotTimer.unref()
   // 退出前快照：用 preventDefault 拦一次，等异步写盘完成再真退出。
   // 必须带超时兜底——快照若卡住（磁盘/杀软占用），用户会看到"点了退出却退不掉"。
   let quitting = false

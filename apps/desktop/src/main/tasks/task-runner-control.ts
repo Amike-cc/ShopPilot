@@ -153,7 +153,26 @@ export function listLiveRuns(): Array<{ runId: string; taskId: string; storeId: 
 export function startEngine(): void {
   reconcileOnStartup()
   onStoreBrowserOpened(() => schedulePump())
-  if (!getKeepAliveTimer()) setKeepAliveTimer(setInterval(schedulePump, 1500))
+  if (!getKeepAliveTimer()) {
+    const timer = setInterval(schedulePump, 1500)
+    if (typeof timer.unref === 'function') timer.unref()
+    setKeepAliveTimer(timer)
+  }
+}
+
+/**
+ * 引擎停机（退出流程）。
+ *
+ * 1.5s 的 keep-alive 泵此前从未被清理、也没有 unref：退出窗口里它仍可能把排队 run 拉起，
+ * 随后 will-quit 关库，留下"页面动作做了一半、库里没有终态"的运行。退出前先关泵，
+ * 调度器（每秒一拍）也由调用方一并停掉。
+ */
+export function stopEngine(): void {
+  const timer = getKeepAliveTimer()
+  if (timer) {
+    clearInterval(timer)
+    setKeepAliveTimer(null)
+  }
 }
 
 /**

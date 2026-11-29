@@ -692,7 +692,15 @@ export function borrowCollectionPage(storeId: string): {
     async waitForWebContents(timeoutMs = 15_000): Promise<Electron.WebContents | null> {
       if (released) return null
       if (!tabId) {
-        try { tabId = acquireCollectionTab(storeId) } catch { return null }
+        /**
+         * **自己的**内部标签页，不复用 `acquireCollectionTab`。
+         *
+         * 那张 map 被任务引擎长期占用（任务运行页在整轮执行期间一直拿着它，且不主动归还）。
+         * 经营采集若复用同一个 tab，会：① 把任务正在读的页面导航走；② 采集结束调
+         * `releaseCollectionTab` 把任务正在执行的页关掉（2026-11-29 审查确认的交叉干扰）。
+         * 采集本来每轮都是"新建 → 用完关闭"的冷路径，独立 tab 不增加常驻成本。
+         */
+        try { tabId = createTab(storeId, 'about:blank', { activate: false, internal: true }) } catch { return null }
       }
       try {
         return await waitForTabWebContents(storeId, tabId, timeoutMs)
@@ -704,7 +712,7 @@ export function borrowCollectionPage(storeId: string): {
       if (released) return
       released = true
       if (tabId) {
-        releaseCollectionTab(storeId, tabId)
+        try { closeTab(storeId, tabId) } catch { /* 标签页已经不在了 */ }
         tabId = null
       }
       releaseBorrowedStore()
@@ -1652,9 +1660,12 @@ export function openStandaloneWindow(storeId: string, tabId?: string): void {
     logMain('warn', `[fingerprint] 独立窗口注入注册失败 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
   }
 
-  // tab.url 建页时已过白名单；window.open 的 targetUrl 来自页面，必须再过一遍
+  // tab.url 建页时已过白名单；window.open 的 targetUrl 来自页面，必须再过一遍。
+  // 首次导航要等 Session 就绪：代理/UA/客户端提示都在异步配置里，先加载会漏真实出口。
   if (url) {
-    try { win.loadURL(assertNavigableUrl(url)).catch(() => { /* 错误由页面呈现 */ }) } catch { /* 非法地址保持空白窗口 */ }
+    void waitForSessionReady(storeId).then(() => {
+      try { win.loadURL(assertNavigableUrl(url)).catch(() => { /* 错误由页面呈现 */ }) } catch { /* 非法地址保持空白窗口 */ }
+    }).catch(() => { /* Session 未就绪：保持空白窗口，不静默加载错误出口 */ })
   }
   win.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
     try { win.loadURL(assertNavigableUrl(targetUrl)).catch(() => { /* 错误由页面呈现 */ }) } catch { /* 非法地址忽略 */ }
@@ -1697,6 +1708,26 @@ export function openStandaloneWindow(storeId: string, tabId?: string): void {
     if (current && current.size === 0) standaloneWindows.delete(storeId)
     scheduleAllStoreReaps()
   })
+}
+
+/**
+ * 应用锁定时关闭所有独立店铺窗口。
+ *
+ * 独立窗口不在主窗口的 DOM 里，`setBrowserViewsVisible(false)` 管不到它；不关的话，
+ * 锁屏之上仍留着一个已登录的店铺页，锁形同虚设（2026-11-29 审查）。锁定语义就是
+ * "收起敏感界面"，这里与隐藏店铺视图一致，直接关闭（解锁后用户可重新打开）。
+ */
+export function closeStandaloneWindows(): number {
+  let closed = 0
+  for (const [, windows] of standaloneWindows) {
+    for (const win of windows) {
+      try {
+        if (!win.isDestroyed()) { win.close(); closed += 1 }
+      } catch { /* 单窗口关闭失败不阻塞其它窗口 */ }
+    }
+  }
+  standaloneWindows.clear()
+  return closed
 }
 
 /** Agent 观察只允许读取当前店铺的活动 guest；不接收任意 WebContents。 */

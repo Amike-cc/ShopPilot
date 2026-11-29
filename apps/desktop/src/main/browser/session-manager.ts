@@ -14,6 +14,7 @@ import { recordDownload, registerDownloadItem, isItemPaused, updateDownloadState
 import { getProxyCredentials } from '../services/credential-store'
 import { writeAudit } from '../services/audit-logger'
 import { logMain } from '../services/logger'
+import { acceptanceHooksEnabled } from '../services/acceptance-gate'
 import {
   trackStoreSession, untrackStoreSession, snapshotStoreSession,
   trackCustomerServiceSession, untrackCustomerServiceSession, snapshotCustomerServiceSession,
@@ -556,9 +557,12 @@ async function configureSession(sess: Session, storeId: string): Promise<void> {
        * 测试环境用 SHOPILOT_TEST_IMAGE_SAVE_DIR 跳过原生弹窗，验收才能无人值守跑完。
        */
       const pickImageFolder = (): string => {
+        // 测试钩子必须过统一验收门禁（开发态或验收构建）；生产包即使被设置同名环境变量
+        // 也不能绕过原生目录对话框自动写盘（2026-11-29 审查）。
+        const hooks = acceptanceHooksEnabled()
         // 测试钩子：模拟用户点取消（验收检查“取消后不再下载/不落盘”）
-        if (String(process.env.SHOPILOT_TEST_IMAGE_SAVE_CANCEL || '').trim() === '1') return ''
-        const testDir = String(process.env.SHOPILOT_TEST_IMAGE_SAVE_DIR || '').trim()
+        if (hooks && String(process.env.SHOPILOT_TEST_IMAGE_SAVE_CANCEL || '').trim() === '1') return ''
+        const testDir = hooks ? String(process.env.SHOPILOT_TEST_IMAGE_SAVE_DIR || '').trim() : ''
         if (testDir) {
           mkdirSync(testDir, { recursive: true })
           return testDir
@@ -603,8 +607,9 @@ async function configureSession(sess: Session, storeId: string): Promise<void> {
        * 必须在 will-download 里同步 setSavePath。测试环境用 VIDEO_SAVE_* 跳过原生弹窗。
        */
       const pickBlobVideoFolder = (): string => {
-        if (String(process.env.SHOPILOT_TEST_VIDEO_SAVE_CANCEL || '').trim() === '1') return ''
-        const testDir = String(process.env.SHOPILOT_TEST_VIDEO_SAVE_DIR || '').trim()
+        const hooks = acceptanceHooksEnabled()
+        if (hooks && String(process.env.SHOPILOT_TEST_VIDEO_SAVE_CANCEL || '').trim() === '1') return ''
+        const testDir = hooks ? String(process.env.SHOPILOT_TEST_VIDEO_SAVE_DIR || '').trim() : ''
         if (testDir) {
           mkdirSync(testDir, { recursive: true })
           return testDir

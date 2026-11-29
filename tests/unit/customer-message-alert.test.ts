@@ -32,6 +32,7 @@ const MONITOR = read('apps/desktop/src/main/services/customer-message-monitor.ts
 const WORKSPACE = read('apps/desktop/src/renderer/src/stores/workspace.ts')
 const SOUND = read('apps/desktop/src/renderer/src/features/customer-service/customer-message-sound.ts')
 const DASHBOARD = read('apps/desktop/src/renderer/src/features/workbench/DashboardView.vue')
+const SURFACE = read('apps/desktop/src/renderer/src/features/workbench/DashboardBrowserSurface.vue')
 
 describe('decideCustomerAlert：什么时候提醒、提醒几次', () => {
   const now = 1_000_000
@@ -195,11 +196,11 @@ describe('界面侧：红点数据 + 提示音', () => {
   })
 })
 
-describe('侧栏红点：客服入口 + 对应店铺行', () => {
+describe('店铺菜单红点：客服入口 + 对应店铺行', () => {
   it('店铺行显示该店未读数，客服入口显示总数（都只在 >0 时出现）', () => {
-    expect(DASHBOARD).toContain('data-test="store-unread"')
-    // 打开中状态优先占位，未读红点顺延为 v-else-if；两者互斥不叠加
-    expect(DASHBOARD).toMatch(/v-else-if="\(ws\.customerUnread\[store\.id\] \|\| 0\) > 0"/)
+    expect(SURFACE).toContain('data-test="store-unread"')
+    // 店铺 chip 菜单里按店铺显示未读；没有打开中状态的占位，未读 >0 才渲染
+    expect(SURFACE).toMatch(/v-if="\(ws\.customerUnread\[row\.id\] \|\| 0\) > 0"/)
     expect(DASHBOARD).toContain('data-test="customer-service-unread"')
     expect(DASHBOARD).toMatch(/v-if="customerUnreadTotal > 0"/)
     // 超过 99 折叠显示，别把行撑坏
@@ -213,9 +214,9 @@ describe('侧栏红点：客服入口 + 对应店铺行', () => {
     expect(fn![0]).toContain('ws.customerUnread')
   })
 
-  it('红点样式存在且不改变行高（侧栏行不会被撑开）', () => {
+  it('红点样式存在且不改变行高（菜单行不会被撑开）', () => {
     expect(DASHBOARD).toMatch(/\.unread-badge \{[^}]*height: 16px/)
-    expect(DASHBOARD).toContain('.store-unread-badge')
+    expect(SURFACE).toContain('.store-unread-badge')
   })
 })
 

@@ -674,6 +674,19 @@ function requestClose(): void {
   if (!confirmDiscardDrafts()) return
   emit('close')
 }
+/**
+ * 离开前守卫（供外层浮层/侧栏导航调用）。
+ *
+ * 只靠页内的「关闭」与页签切换是不够的：设置页既可能作为工作台整页挂在
+ * DashboardView 里（侧栏导航会直接卸载组件），也可能被 SettingsModal 包成浮层
+ * （点遮罩或右上角 × 直接 emit('close')）。这些路径原先都绕过未保存确认，
+ * 与 0.9.51「有未保存修改会确认」的承诺不一致。外层在离开前调用本方法：
+ * 返回 false 表示用户取消，调用方必须留在原处。
+ */
+function confirmLeave(): boolean {
+  return confirmDiscardDrafts()
+}
+defineExpose({ confirmLeave })
 
 const resolvedEndpoint = computed(() => normalizeAiEndpoint(aiDraft.endpoint))
 const modelsUrl = computed(() => modelsUrlFromChat(aiDraft.endpoint) || '')

@@ -8,13 +8,16 @@ import { describe, expect, it } from 'vitest'
  * 新标签必须把焦点交回地址栏，常用快捷键必须真的在窗口/页面两条路径上绑定。
  */
 const surface = readFileSync('apps/desktop/src/renderer/src/features/workbench/DashboardBrowserSurface.vue', 'utf8')
+const dashboard = readFileSync('apps/desktop/src/renderer/src/features/workbench/DashboardView.vue', 'utf8')
 const core = readFileSync('apps/desktop/src/main/browser/window-browser-core.ts', 'utf8')
 const channels = readFileSync('packages/shared/src/contracts/ipc.ts', 'utf8')
 
 describe('浏览器：地址栏与收藏', () => {
-  it('地址栏聚焦即全选，支持 Ctrl+L 回到地址栏', () => {
+  it('地址栏聚焦即全选并展开联想，支持 Ctrl+L 回到地址栏', () => {
     expect(surface).toContain('ref="urlInput"')
-    expect(surface).toContain('@focus="selectAddress"')
+    expect(surface).toContain('@focus="onAddressFocus"')
+    expect(surface).toContain('selectAddress(event)')
+    expect(surface).toContain('suggestionsOpen.value = true')
     expect(surface).toContain('input.select()')
     expect(surface).toContain("if (key === 'l'")
     expect(surface).toContain('focusAddress()')
@@ -28,11 +31,14 @@ describe('浏览器：地址栏与收藏', () => {
     expect(surface).toContain('currentBookmarked')
   })
 
-  it('新标签页打开后地址栏直接可输入', () => {
+  it('新标签页打开后地址栏直接可输入（Chrome 内部页签）', () => {
     expect(surface).toContain('data-test="browser-new-tab"')
-    expect(surface).toContain('async function newTabAndFocus()')
-    expect(surface).toContain('await ws.newTab()')
-    expect(surface).toContain('focusAddress()')
+    expect(surface).toContain('function newTabAndFocus()')
+    expect(surface).toContain("emit('new-tab')")
+    // 新标签页由外壳打开为 shopilot 内部页签，并把焦点交给顶部地址栏
+    expect(dashboard).toContain('function openNewTab()')
+    expect(dashboard).toContain("chromeAppTabKeys.value.push('newtab')")
+    expect(dashboard).toContain("querySelector<HTMLInputElement>('[data-test=\"browser-url-input\"]')")
   })
 })
 
@@ -51,7 +57,7 @@ describe('浏览器：快捷键与标签操作', () => {
   it('中键关标签、双击标签栏空白新建标签、滚轮横滚标签栏', () => {
     expect(surface).toContain('@auxclick="onTabAuxClick(tab, $event)"')
     expect(surface).toContain('if (event.button !== 1) return')
-    expect(surface).toContain('@dblclick.self="newTabAndFocus"')
+    expect(surface).toContain('@dblclick.self="$emit(\'new-tab\')"')
     expect(surface).toContain('@wheel="onTabsWheel"')
     expect(surface).toContain('el.scrollLeft += event.deltaY')
   })
@@ -121,5 +127,82 @@ describe('浏览器：核心导航能力', () => {
   it('页面要求后台开标签时不抢当前页；仍走同一条 createTab', () => {
     expect(core).toContain("activate: disposition !== 'background-tab'")
     expect(core).toContain('disposition=${String(disposition)}')
+  })
+})
+
+/**
+ * 2026-11-30 Chrome 布局 P2：
+ * omnibox 联想、书签栏完整交互、AI 右侧面板。都只锁接线与语义，
+ * 真实交互由 capture-live-chrome.mjs / 验收脚本回归。
+ */
+describe('Chrome 外壳：omnibox / 书签栏 / AI 侧面板', () => {
+  it('omnibox 联想覆盖店铺/收藏/应用/网址搜索，并可直接执行', () => {
+    expect(surface).toContain('data-test="omnibox-suggestions"')
+    expect(surface).toContain("data-test=\"'omnibox-suggestion-' + item.kind\"")
+    expect(surface).toContain('const suggestions = computed<OmniSuggestion[]>')
+    expect(surface).toContain('resolveBrowserAddress(query)')
+    expect(surface).toContain('for (const row of switchableStores.value)')
+    expect(surface).toContain('for (const bookmark of ws.bookmarks)')
+    expect(surface).toContain('for (const app of props.appTabs || [])')
+    expect(surface).toContain('function runSuggestion(item: OmniSuggestion)')
+    expect(surface).toContain("if (item.storeId) { chooseStore(item.storeId); return }")
+    expect(surface).toContain("if (item.appKey) { emit('navigate-app', item.appKey); return }")
+    // 选中联想后必须收起，避免遮挡页面
+    const run = surface.slice(surface.indexOf('function runSuggestion'), surface.indexOf('/** 店铺 chip'))
+    expect(run).toContain('suggestionsOpen.value = false')
+  })
+
+  it('书签栏支持 Ctrl+Shift+B 显隐、持久化、» 溢出菜单与右键删除', () => {
+    expect(surface).toContain('data-test="chrome-bookmarks"')
+    expect(surface).toContain('data-test="bookmarks-more"')
+    expect(surface).toContain('data-test="bookmarks-overflow-menu"')
+    expect(surface).toContain('data-test="bookmark-context-menu"')
+    expect(surface).toContain('data-test="bookmark-delete"')
+    expect(surface).toContain('function toggleBookmarksBar()')
+    expect(surface).toContain("window.shopilot.settings.set('ui.bookmarksBarVisible', bookmarksBarOpen.value)")
+    expect(surface).toContain("window.shopilot.settings.get('ui.bookmarksBarVisible')")
+    // Chrome 语义：Ctrl+Shift+B 管书签栏，不再兼作右侧栏开关
+    expect(surface).toContain("event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'b'")
+    expect(surface).toMatch(/key\.toLowerCase\(\) === 'b'\) \{ event\.preventDefault\(\); toggleBookmarksBar\(\)/)
+    expect(surface).toContain('window.shopilot.bookmark.delete(bookmarkId)')
+    expect(surface).toContain('await ws.refreshBookmarks()')
+    // 溢出项与右键菜单互斥关闭，避免叠在页面上
+    expect(surface).toContain('bookmarksOverflowOpen.value = false')
+    expect(surface).toContain('bookmarkMenu.open = false')
+  })
+
+  it('AI 按钮打开右侧面板，复用 AgentDrawer 且初始化助手', () => {
+    expect(surface).toContain('data-test="chrome-ai-panel"')
+    expect(surface).toContain('data-test="chrome-ai-side-panel"')
+    expect(surface).toContain('<AgentDrawer title="AI 电商助手" @close="aiPanelOpen = false" />')
+    expect(surface).toContain('function toggleAiPanel(): void')
+    expect(surface).toContain('agent.initialize()')
+    // AI 面板打开时不要再叠右侧店铺栏
+    expect(surface).toContain('v-if="panelOpen && !appActive && !aiPanelOpen"')
+    expect(surface).toContain('v-else-if="!appActive && !aiPanelOpen"')
+  })
+
+  it('站点信息弹层展示会话分区/登录态/代理，并可跳到环境与店铺管理', () => {
+    expect(surface).toContain('data-test="chrome-site-info"')
+    expect(surface).toContain('data-test="chrome-site-popover"')
+    expect(surface).toContain('function toggleSiteInfo()')
+    // 打开时刷新一次环境（登录态与代理绑定不是常驻数据）
+    expect(surface).toContain('if (siteInfoOpen.value) void refreshEnvironment()')
+    expect(surface).toContain('const siteProxyLabel = computed')
+    expect(surface).toContain('persist:store_${store.id}')
+    expect(surface).toContain("openPanel('env')")
+    expect(surface).toContain("emit('open-store-manager')")
+    // 点弹层外或 Esc 都要收起，避免盖住店铺页
+    expect(surface).toContain('siteInfoOpen.value = false')
+    expect(surface).toMatch(/onStoreMenuOutside[\s\S]*?siteInfoOpen\.value = false/)
+  })
+
+  it('工具栏下载入口显示进行中数量并打开下载面板', () => {
+    expect(surface).toContain('data-test="chrome-downloads"')
+    expect(surface).toContain('const activeDownloadCount = computed')
+    expect(surface).toContain("['in_progress', 'progressing', 'paused']")
+    expect(surface).toContain('function toggleDownloadsPanel(): void')
+    expect(surface).toContain("openPanel('downloads')")
+    expect(surface).toContain('chrome-count-badge')
   })
 })

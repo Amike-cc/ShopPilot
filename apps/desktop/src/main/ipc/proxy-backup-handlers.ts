@@ -11,6 +11,8 @@ import { shopSessionStatusInputSchema } from '@shared/schemas/shop-session'
 import * as ProxyManager from '../browser/proxy-manager'
 import * as BackupManager from '../services/backup-manager'
 import * as ShopSessionManager from '../browser/shop-session-manager'
+import * as TaskRunner from '../tasks/task-runner'
+import { stopSalesMetricsScheduler } from '../sales-metrics/sales-metrics-scheduler'
 import { emitToRenderer } from '../browser/window-manager'
 import { randomUUID } from 'crypto'
 import { z } from 'zod'
@@ -219,6 +221,13 @@ export function registerProxyAndBackupHandlers(): void {
   handle(IPC_CHANNELS.BACKUP_RESTORE, async (_e: IpcMainInvokeEvent, input: { backupId: string }): Promise<IPCResult> => {
     const requestId = rid()
     try {
+      // 恢复会整体替换数据库：正在跑的任务可能在换库后继续对页面做副作用，而它的
+      // run/step 写入已经指向不存在的行（ghost run）。有活动运行就明确拒绝，让用户先停。
+      if (TaskRunner.listLiveRuns().length > 0) {
+        return err('BACKUP_RESTORE_BUSY', '有任务正在运行，请先在任务中心停止/等待结束后再恢复备份', requestId)
+      }
+      // 经营采集是只读的，但仍先停调度，避免换库瞬间又有新一轮采集开始写台账。
+      try { stopSalesMetricsScheduler() } catch { /* 未启动时幂等 */ }
       return ok(await BackupManager.restoreBackup(input.backupId), requestId)
     } catch (e: any) {
       return backupError(e, requestId)

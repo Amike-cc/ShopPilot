@@ -146,7 +146,9 @@ async function main() {
       if (!el) return null
       let factor = null
       try { factor = el.getZoomFactor() } catch { factor = null }
-      return { url: String(el.getURL() || ''), factor }
+      const url = String(el.getURL() || '')
+      // 刚 attach 时 getURL() 还是空串；URL 未落地前继续等，别把空 URL 当成“已挂载”
+      return url ? { url, factor } : null
     `, { label: 'webview attach' })
     check('店铺页面已挂载为真实 webview', !!pageReady && pageReady.url.includes(`:${SITE}`), json(pageReady))
     // 查找/缩放都依赖页面已经加载完：URL 落地不等于 DOM 就绪，先等 isLoading 变 false
@@ -278,7 +280,7 @@ async function main() {
 
     // 新标签 → 地址栏导航 → 关闭 → Ctrl+Shift+T 恢复
     const beforeTabs = await ui.eval(`return document.querySelectorAll('[data-test^="browser-tab-"]').length`)
-    await ui.eval(`document.querySelector('[data-test="browser-new-tab"]').click(); await new Promise(r => setTimeout(r, 700)); return true`)
+    await ui.eval(`document.querySelector('[data-test="browser-new-store-tab"]').click(); await new Promise(r => setTimeout(r, 700)); return true`)
     const newTabReady = await waitFor(`return document.querySelectorAll('[data-test^="browser-tab-"]').length === ${beforeTabs + 1} ? { ok: true } : null`, { label: 'new tab' })
     check('新标签页按钮打开第二个标签', Boolean(newTabReady?.ok))
 
@@ -387,7 +389,7 @@ async function main() {
     check('在原标签写入输入内容与运行时标记', seeded.value === 'keep-me' && String(seeded.marker).startsWith('alive-'), json(seeded))
 
     // 新标签走地址栏到第二页，再切回原标签
-    await ui.eval(`document.querySelector('[data-test="browser-new-tab"]').click(); await new Promise(r => setTimeout(r, 600)); return true`)
+    await ui.eval(`document.querySelector('[data-test="browser-new-store-tab"]').click(); await new Promise(r => setTimeout(r, 600)); return true`)
     await ui.eval(`
       const input = document.querySelector('[data-test="browser-url-input"]')
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set

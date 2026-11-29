@@ -7,287 +7,99 @@
          2026-11 重构：由深色侧栏改为浅色统一风。导航分三组（主控 / 运营 / 工具），
          店铺列表独立成区并支持搜索（>6 家时出现），底部只留设置与回收站。
          收起态从"只有 4 个按钮"改为完整图标轨道——收起后仍能切页，不必先展开。 -->
-    <aside class="dashboard-sidebar sidebar" :class="['sb', { collapsed: leftSidebarCollapsed, 'mobile-open': mobileNavOpen }]" data-test="sidebar" aria-label="ShopPilot 主导航">
-      <div v-if="leftSidebarCollapsed && !mobileNavOpen" class="sb-rail sidebar-rail">
-        <button type="button" class="ui-icon-btn" data-test="sidebar-expand" title="展开左侧栏（Ctrl+Shift+E）" @click="setLeftSidebarOpen(true)">
-          <AppIcon name="expand" :size="16" />
-        </button>
-        <div class="sb-rail-sep" aria-hidden="true"></div>
-        <button
-          v-for="item in visibleNavItems"
-          :key="item.key"
-          type="button"
-          class="ui-icon-btn sb-rail-btn"
-          :class="{ on: activeNav === item.label }"
-          :data-test="`nav-${item.key}`"
-          :title="item.label"
-          @click="handleNav(item)"
-        >
-          <AppIcon :name="item.icon" :size="17" />
-        </button>
-        <div class="sb-rail-sep" aria-hidden="true"></div>
-        <button type="button" class="ui-icon-btn sb-rail-btn btn-new" data-test="rail-new" title="添加店铺" @click="openStoreCreate">
-          <AppIcon name="plus" :size="17" />
-        </button>
-        <button type="button" class="ui-icon-btn sb-rail-btn" data-test="rail-trash" title="回收站" @click="openTrash">
-          <AppIcon name="trash" :size="17" />
-          <span v-if="ws.trashStores.length" class="rail-badge" data-test="rail-trash-badge"></span>
-        </button>
-        <button type="button" class="ui-icon-btn sb-rail-btn" data-test="rail-settings" title="设置中心" @click="navigateTo('settings')">
-          <AppIcon name="settings" :size="17" />
-        </button>
-      </div>
-
-      <template v-else>
-        <div class="sb-brand">
-          <img class="sb-mark" :src="brandMark" alt="" aria-hidden="true" />
-          <div class="sb-brand-copy">
-            <strong>ShopPilot</strong>
-            <span>多平台经营工作台</span>
-          </div>
-          <button
-            type="button"
-            class="ui-icon-btn sb-collapse"
-            data-test="sidebar-collapse"
-            title="收起左侧栏（Ctrl+Shift+E）"
-            @click="setLeftSidebarOpen(false)"
-          >
-            <AppIcon name="collapse" :size="15" />
+    <div class="dashboard-browser-host active" data-test="dashboard-browser-host">
+    <DashboardBrowserSurface
+      :active="props.active"
+      :app-active="chromeAppActive"
+      :active-app="activePage"
+      :app-tabs="chromeAppTabs"
+      @navigate-app="openAppTab"
+      @navigate-browser="showBrowserPage"
+      @close-app-tab="closeAppTab"
+      @new-tab="openNewTab"
+      @open-store="openStoreFromPage"
+      @open-url="openUrlFromChrome"
+      @open-store-manager="navigateTo('stores')"
+      @add-store="openStoreCreate"
+      @open-settings="openSettingsTab"
+    >
+      <template #toolbar-actions>
+        <div class="chrome-apps-wrap">
+          <button type="button" class="chrome-tool-btn" data-test="chrome-apps-btn" title="应用" @click.stop="appLauncherOpen = !appLauncherOpen">
+            <AppIcon name="apps" :size="18" />
           </button>
-        </div>
-
-        <nav class="sb-nav" aria-label="主功能导航">
-          <div v-for="group in navGroups" :key="group.key" class="sb-group">
-            <div v-if="group.title" class="sb-group-title">{{ group.title }}</div>
+          <div v-show="appLauncherOpen" class="chrome-popover chrome-apps-menu" data-test="chrome-apps-menu" @click.stop>
+            <div class="chrome-popover-label">工作台</div>
             <button
-              v-for="item in group.items"
+              v-for="item in visibleNavItems"
               :key="item.key"
               type="button"
-              :class="['sb-item', 'dashboard-nav-item', { active: activeNav === item.label }]"
+              class="chrome-menu-item dashboard-nav-item"
               :data-test="`nav-${item.key}`"
-              :aria-current="activeNav === item.label ? 'page' : undefined"
-              @click="handleNav(item)"
+              @click="chooseAppFromMenu(item.key)"
             >
-              <AppIcon :name="item.icon" :size="16" />
-              <span class="sb-item-label">{{ item.label }}</span>
+              <AppIcon :name="item.icon" :size="15" /><span>{{ item.label }}</span>
             </button>
-          </div>
-        </nav>
-
-        <div class="sb-stores">
-          <div class="sb-stores-head">
-            <span class="sb-stores-title">我的店铺</span>
-            <span class="ui-badge">{{ ws.stores.length }}</span>
-            <button type="button" class="ui-icon-btn sb-add btn-new" title="添加店铺" aria-label="添加店铺" @click="openStoreCreate">
-              <AppIcon name="plus" :size="15" />
+            <div class="chrome-popover-sep"></div>
+            <button type="button" class="chrome-menu-item" data-test="settings-open-btn" @click="chooseAppFromMenu('settings')">
+              <AppIcon name="settings" :size="15" /><span>设置中心</span>
             </button>
-          </div>
-          <label v-if="ws.stores.length > 6" class="sb-search">
-            <AppIcon name="search" :size="13" />
-            <input v-model="storeQuery" placeholder="搜索店铺" aria-label="搜索店铺">
-          </label>
-          <div class="sb-store-list">
-            <div v-if="!ws.ready" class="sb-hint">正在读取店铺…</div>
-            <div v-else-if="!ws.stores.length" class="sb-empty">
-              <div class="sb-empty-icon" aria-hidden="true"><AppIcon name="store" :size="20" /></div>
-              <span>还没有店铺</span>
-              <button type="button" class="ui-btn ui-btn--secondary ui-btn--sm" @click="openStoreCreate">
-                <AppIcon name="plus" :size="13" />添加店铺
-              </button>
-              <button type="button" class="sb-link" @click="navigateTo('stores')">去店铺管理看看</button>
-            </div>
-            <template v-else>
-              <button
-                v-for="store in visibleStores"
-                :key="store.id"
-                type="button"
-                :class="['sb-store', 'store-card', { displayed: ws.displayedStoreId === store.id }]"
-                data-test="store-card"
-                :data-store-id="store.id"
-                :title="`${store.platform} · ${statusLabel(store.status)} · 最近活动 ${storeLastActiveLabel(store.lastActiveAt)}`"
-                @click="openStoreFromPage(store.id)"
-                @contextmenu.prevent="openStoreContext(store, $event)"
-              >
-                <PlatformIcon :name="store.platform" :size="16" />
-                <span class="sb-store-name">{{ store.name }}</span>
-                <span
-                  v-if="ws.openingStoreId === store.id"
-                  class="sb-store-opening"
-                >打开中…</span>
-                <span
-                  v-else-if="(ws.customerUnread[store.id] || 0) > 0"
-                  class="ui-badge ui-badge--danger unread-badge store-unread-badge"
-                  data-test="store-unread"
-                  :title="`客服未读 ${ws.customerUnread[store.id]} 条`"
-                >{{ ws.customerUnread[store.id] > 99 ? '99+' : ws.customerUnread[store.id] }}</span>
-                <span v-else-if="statusClass(store.status) !== 'online'" :class="['sb-store-warn', statusClass(store.status)]">{{ statusLabel(store.status) }}</span>
-                <!-- 正常只留一个状态点；异常才用文字说出来（安静时安静，出错时显眼） -->
-                <i v-if="statusClass(store.status) === 'online'" :class="['ui-dot', statusClass(store.status)]" :title="statusLabel(store.status)" aria-hidden="true"></i>
-                <!-- .store-action 是验收脚本用来"打开这家店"的锚点（custom-task / m1 系列），
-                     保持 22×22 的真实尺寸与可点击：不能只留一个装饰图标。 -->
-                <span
-                  class="store-action"
-                  role="button"
-                  tabindex="-1"
-                  :title="`打开 ${store.name}`"
-                  aria-label="打开浏览器"
-                  @click.stop="openStoreFromPage(store.id)"
-                ><AppIcon name="arrow-right" :size="13" /></span>
-              </button>
-              <div v-if="!visibleStores.length" class="sb-hint">没有匹配「{{ storeQuery }}」的店铺</div>
-            </template>
           </div>
         </div>
-
-        <div class="sb-foot">
-          <button
-            type="button"
-            :class="['sb-item', 'sb-settings', { active: activeNav === '设置中心' }]"
-            data-test="settings-open-btn"
-            @click="navigateTo('settings')"
-          >
-            <AppIcon name="settings" :size="16" />
-            <span class="sb-item-label">设置</span>
+        <button type="button" class="chrome-tool-btn" data-test="command-open" title="搜索功能与店铺（Ctrl+K）" @click="openCommandPalette">
+          <AppIcon name="search" :size="17" />
+        </button>
+        <div class="chrome-notice-wrap">
+          <button type="button" class="chrome-tool-btn" data-test="notification-bell" :aria-expanded="notificationOpen" title="通知" @click="notificationOpen = !notificationOpen">
+            <AppIcon name="bell" :size="17" />
+            <i v-if="notificationCount" class="chrome-tool-dot"></i>
           </button>
-          <button type="button" class="ui-icon-btn sb-trash" data-test="trash-open" title="回收站" aria-label="回收站" @click="openTrash">
-            <AppIcon name="trash" :size="16" />
-            <span v-if="ws.trashStores.length" class="sb-trash-count">{{ ws.trashStores.length }}</span>
-          </button>
+          <div v-if="notificationOpen" class="chrome-popover chrome-notice-menu" data-test="notification-center" role="dialog" aria-label="通知中心">
+            <header class="notification-head"><strong>通知</strong><span>{{ notificationCount }} 条</span></header>
+            <div v-if="!notifications.length" class="notification-empty" data-test="notification-empty">暂无通知。客服未读会出现在这里。</div>
+            <button
+              v-for="item in notifications"
+              :key="item.id"
+              type="button"
+              class="notification-item"
+              :class="'tone-' + item.tone"
+              :data-test="'notification-item-' + item.id"
+              @click="runNotification(item)"
+            >
+              <strong>{{ item.title }}</strong>
+              <span>{{ item.detail }}</span>
+            </button>
+          </div>
+        </div>
+        <div class="chrome-profile-wrap">
+          <button type="button" class="chrome-profile" data-test="chrome-profile" title="账户与店铺" @click.stop="profileOpen = !profileOpen">{{ profileInitial }}</button>
+          <div v-show="profileOpen" class="chrome-popover chrome-profile-menu" data-test="chrome-profile-menu" @click.stop>
+            <div class="chrome-profile-head"><strong>{{ ws.stores.length }} 家店铺</strong><span>本地工作区</span></div>
+            <button type="button" class="chrome-menu-item" data-test="chrome-profile-customer-service" @click="profileAction('customer-service')">
+              <AppIcon name="user" :size="15" /><span>电商客服</span><b v-if="customerUnreadTotal > 0" data-test="customer-service-unread">{{ customerUnreadTotal > 99 ? '99+' : customerUnreadTotal }}</b>
+            </button>
+            <button type="button" class="chrome-menu-item" data-test="rail-new" @click="profileAction('add-store')"><AppIcon name="plus" :size="15" /><span>添加店铺</span></button>
+            <button type="button" class="chrome-menu-item" data-test="trash-open" @click="profileAction('trash')"><AppIcon name="trash" :size="15" /><span>回收站</span></button>
+            <div class="chrome-popover-sep"></div>
+            <button type="button" class="chrome-menu-item" @click="profileAction('settings')"><AppIcon name="settings" :size="15" /><span>设置中心</span></button>
+            <button type="button" class="chrome-menu-item" @click="profileAction('apps')"><AppIcon name="apps" :size="15" /><span>应用商城</span></button>
+          </div>
         </div>
       </template>
-    </aside>
 
-    <button
-      v-if="mobileNavOpen"
-      type="button"
-      class="mobile-sidebar-backdrop"
-      data-test="mobile-sidebar-backdrop"
-      aria-label="关闭导航菜单"
-      @click="mobileNavOpen = false"
-    ></button>
-
-    <main class="dashboard-main">
-      <header class="dashboard-toolbar">
-        <button
-          type="button"
-          class="mobile-nav-toggle"
-          data-test="mobile-nav-toggle"
-          :aria-expanded="mobileNavOpen"
-          :aria-label="mobileNavOpen ? '关闭导航菜单' : '打开导航菜单'"
-          title="导航菜单"
-          @click="toggleMobileNav"
-        >
-          <span></span><span></span><span></span>
-        </button>
-
-        <div class="appbar-crumb" aria-label="当前位置">
-          <span>工作台</span>
-          <AppIcon name="chevron-right" :size="12" />
-          <strong>{{ pageTitle }}</strong>
-        </div>
-
-        <div class="workspace-switch" role="tablist" aria-label="工作区切换">
-          <button
-            type="button"
-            class="on"
-            data-test="workspace-tab-workbench"
-            role="tab"
-            aria-selected="true"
-            tabindex="0"
-            title="当前工作台"
-            @pointerdown.stop
-            @mousedown.stop
-            @click.stop
-          >工作台</button>
-          <button
-            type="button"
-            data-test="workspace-tab-customer-service"
-            role="tab"
-            aria-selected="false"
-            tabindex="0"
-            title="打开电商客服工作区（登录与工作台同步）"
-            @pointerdown.stop
-            @mousedown.stop
-            @click.stop="emit('open-customer-service')"
-          >
-            电商客服
-            <span
-              v-if="customerUnreadTotal > 0"
-              class="ui-badge ui-badge--danger"
-              data-test="customer-service-unread"
-              :title="`客服未读 ${customerUnreadTotal} 条`"
-            >{{ customerUnreadTotal > 99 ? '99+' : customerUnreadTotal }}</span>
-          </button>
-        </div>
-
-        <div class="appbar-actions">
-          <button type="button" class="appbar-search" data-test="command-open" title="搜索功能与店铺（Ctrl+K）" @click="openCommandPalette">
-            <AppIcon name="search" :size="14" />
-            <span>搜索</span>
-            <kbd class="ui-kbd">Ctrl K</kbd>
-          </button>
-          <!-- 原来是"看起来能点、点了只弹一句提示"的日期按钮；时钟是事实展示，不该伪装成菜单 -->
-          <time class="appbar-clock" :datetime="nowLabel" title="时间取自本机系统时钟">{{ nowLabel }}</time>
-          <div class="notification-anchor">
-            <button
-              type="button"
-              class="ui-icon-btn"
-              data-test="notification-bell"
-              :aria-expanded="notificationOpen"
-              title="通知"
-              aria-label="通知"
-              @click="notificationOpen = !notificationOpen"
-            >
-              <AppIcon name="bell" :size="17" />
-              <i v-if="notificationCount" class="notification-dot" :aria-label="`有 ${notificationCount} 条通知`"></i>
-            </button>
-            <div v-if="notificationOpen" class="notification-center ui-menu" data-test="notification-center" role="dialog" aria-label="通知中心">
-              <header class="notification-head"><strong>通知</strong><span>{{ notificationCount }} 条</span></header>
-              <div v-if="!notifications.length" class="notification-empty" data-test="notification-empty">
-                暂无通知。客服未读会出现在这里。
-              </div>
-              <button
-                v-for="item in notifications"
-                :key="item.id"
-                type="button"
-                class="notification-item"
-                :class="'tone-' + item.tone"
-                :data-test="'notification-item-' + item.id"
-                @click="runNotification(item)"
-              >
-                <strong>{{ item.title }}</strong>
-                <span>{{ item.detail }}</span>
-              </button>
-            </div>
-          </div>
-          <span class="appbar-avatar" title="ShopPilot Pro · 本地账号">SP</span>
-        </div>
-      </header>
-
-      <!-- 店铺 guest 宿主：只要还有店铺处于打开状态就持续挂载，切到别的页面时只隐藏不销毁。
-           销毁会连带销毁 webview 元素（也就是 guest 渲染进程），重开会丢掉页面状态、登录流程
-           中间步骤与已选的达人分页；隐藏则只影响可见性与命中，页面继续活着。 -->
-      <div
-        v-if="browserHostMounted"
-        :class="['dashboard-browser-host', { active: browserHostActive }]"
-        :aria-hidden="!browserHostActive"
-        data-test="dashboard-browser-host"
-      >
-        <DashboardBrowserSurface
-          :active="browserHostActive"
-          @open-settings="openSettingsTab"
+      <template #app-content>
+        <NewTabPage
+          v-if="activePage === 'newtab'"
+          @open-store="openStoreFromPage"
+          @navigate="navigateFromNewTab"
+          @command="openCommandPalette"
+          @add-store="openStoreCreate"
         />
-      </div>
-      <!-- 页面链与 guest 宿主**并存**：宿主由 CSS（.dashboard-browser-host:not(.active)）
-           移出布局流隐藏（guest 保活），只有 browserHostActive 时才接管主区域。
-           曾经把页面链写成宿主后面的 v-else-if，导致"有店铺打开时所有页面都不渲染"
-           （2026-10-19 集成验收实报）。 -->
-      <template v-if="!browserHostActive">
-        <UnifiedStorePage v-if="activePage === 'stores'" @open-store="openStoreFromPage" />
+        <UnifiedStorePage v-else-if="activePage === 'stores'" @open-store="openStoreFromPage" />
         <UnifiedDataPage v-else-if="activePage === 'analytics'" mode="analytics" @open-store="openStoreFromPage" />
         <UnifiedDataPage v-else-if="activePage === 'invoices'" mode="invoices" @open-store="openStoreFromPage" />
         <UnifiedDataPage v-else-if="activePage === 'tax'" mode="tax" @open-store="openStoreFromPage" />
-        <UnifiedSettingsPage v-else-if="activePage === 'settings'" :initial-tab="settingsTab" @close="closeSettings" />
+        <UnifiedSettingsPage v-else-if="activePage === 'settings'" ref="settingsPageRef" :initial-tab="settingsTab" @close="closeSettings" />
         <UnifiedChatImagePage v-else-if="activePage === 'chat-image'" @go-home="navigateTo('overview')" @busy-change="chatImageBusy = $event" />
         <UnifiedProductMainImagePage v-else-if="activePage === 'product-main'" @go-home="navigateTo('overview')" @busy-change="productMainBusy = $event" />
         <UnifiedAssetLibraryPage v-else-if="activePage === 'assets'" @go-home="navigateTo('overview')" @use-as-reference="navigateTo('chat-image')" />
@@ -304,7 +116,9 @@
           @refresh-invoice-todo="loadInvoiceTodo"
         />
       </template>
-    </main>
+    </DashboardBrowserSurface>
+    </div>
+
 
     <!-- 店铺右键菜单 -->
     <div
@@ -493,11 +307,6 @@
         <div v-else class="command-empty">没有匹配的功能或店铺</div>
       </section>
     </div>
-
-    <AgentDock
-      v-if="hasNativeBridge && isModuleInstalled('ai-assistant') && activePage !== 'assistant'"
-      :locked="ws.appLocked"
-    />
   </section>
 </template>
 
@@ -505,7 +314,6 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import PlatformIcon from '../../components/PlatformIcon.vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
-import AgentDock from '../agent/AgentDock.vue'
 import DashboardBrowserSurface from './DashboardBrowserSurface.vue'
 // 首屏按需加载：这些页面级重资产（数据中心/设置）只在用户真正
 // 切到对应页签时才拉取对应 chunk，首屏 JS 不再把它们打进来。组件名与 props/emits 用法不变。
@@ -517,16 +325,14 @@ const UnifiedProductMainImagePage = defineAsyncComponent(() => import('./Unified
 const UnifiedAssetLibraryPage = defineAsyncComponent(() => import('./UnifiedAssetLibraryPage.vue'))
 const UnifiedAssistantPage = defineAsyncComponent(() => import('./UnifiedAssistantPage.vue'))
 const UnifiedAppsPage = defineAsyncComponent(() => import('./UnifiedAppsPage.vue'))
+const NewTabPage = defineAsyncComponent(() => import('./NewTabPage.vue'))
 import DashboardOverviewPage from './components/DashboardOverviewPage.vue'
 import { waitForWorkspaceReady } from './use-dashboard-overview'
 import { ensureAppModulesLoaded, isModuleInstalled, type OptionalModuleKey } from './use-app-modules'
 import { buildWorkbenchNotifications, type WorkbenchNotificationItem } from './notification-center'
-import { storeLastActiveLabel } from './store-activity'
 import { useAgentStore } from '../../stores/agent'
 import { useWorkspaceStore, type StoreRow } from '../../stores/workspace'
-import brandMark from '../../assets/brand/shopilot-mark.svg'
 import { EVENT_CHANNELS } from '@shared/contracts/ipc'
-import { storeStatusLabel } from '@shared/enums/store-status'
 
 type LoadState = 'loading' | 'ready' | 'empty' | 'error'
 
@@ -573,28 +379,11 @@ const visibleNavItems = computed(() => navItems.filter((item) => {
   return !moduleKey || isModuleInstalled(moduleKey)
 }))
 void ensureAppModulesLoaded()
-/** 侧栏导航分组：主控台 / 运营 / AI 工具（每个工具独立入口）/ 工具 */
-const navGroups = computed(() => [
-  { key: 'main', title: '', items: visibleNavItems.value.filter(item => ['经营总览', '店铺管理'].includes(item.label)) },
-  { key: 'ops', title: '运营', items: visibleNavItems.value.filter(item => ['数据分析', '发票中心', '涉税信息'].includes(item.label)) },
-  { key: 'ai', title: 'AI 工具', items: visibleNavItems.value.filter(item => ['AI 电商助手', '对话生图', '商品主图', '素材库'].includes(item.label)) },
-  { key: 'tools', title: '工具', items: visibleNavItems.value.filter(item => ['应用商城'].includes(item.label)) }
-].filter(group => group.items.length > 0))
-/** 店铺搜索：只在店铺多到列表要滚的时候出现，少店铺时不占一行 */
-const storeQuery = ref('')
-const visibleStores = computed(() => {
-  // 归档 = 不参与日常切换：侧栏与"在用店铺"都不再列出，店铺管理里可在「已归档」恢复。
-  const active = ws.stores.filter(store => store.status !== 'archived')
-  const keyword = storeQuery.value.trim().toLowerCase()
-  if (!keyword) return active
-  return active.filter(store => `${store.name} ${store.platform}`.toLowerCase().includes(keyword))
-})
 const PAGE_TITLES: Record<string, string> = {
   overview: '经营总览', browser: '店铺工作台', stores: '店铺管理',
   assistant: 'AI 电商助手', analytics: '数据分析', invoices: '发票中心', tax: '涉税信息', apps: '应用商城', settings: '设置中心',
-  'chat-image': '对话生图', 'product-main': '商品主图', assets: '素材库'
+  'chat-image': '对话生图', 'product-main': '商品主图', assets: '素材库', newtab: '新标签页'
 }
-const pageTitle = computed(() => PAGE_TITLES[activePage.value] || '经营总览')
 /**
  * 客服未读总数（2026-10-16「实时检测店铺消息」）：侧栏客服入口红点用。
  * 只累加真读到的正数——读不到的店按 0 算，绝不虚报（口径与 @shared/customer-message-alert 一致）。
@@ -610,7 +399,7 @@ function tickClock() {
   const pad = (n: number) => String(n).padStart(2, '0')
   nowLabel.value = `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
-type DashboardPage = 'overview' | 'browser' | 'stores' | 'analytics' | 'apps' | 'settings' | 'invoices' | 'tax' | 'assistant' | 'chat-image' | 'product-main' | 'assets'
+type DashboardPage = 'overview' | 'browser' | 'stores' | 'analytics' | 'apps' | 'settings' | 'invoices' | 'tax' | 'assistant' | 'chat-image' | 'product-main' | 'assets' | 'newtab'
 type SettingsTab = 'entry' | 'ai' | 'security' | 'extensions' | 'maintenance' | 'about'
 const activePage = ref<DashboardPage>('overview')
 /** 对话生图生成中：消息与结果只在页面内存里，切走会丢。 */
@@ -620,10 +409,17 @@ const productMainBusy = ref(false)
 const settingsReturnPage = ref<DashboardPage>('overview')
 const settingsReturnStoreId = ref<string | null>(null)
 const settingsTab = ref<SettingsTab>('entry')
-/** 有店铺处于打开状态 → guest 宿主常驻（页面状态不因切页丢失）。 */
-const browserHostMounted = computed(() => ws.openStoreIds.length > 0)
-/** 宿主是否真的显示给用户：在浏览器页且确实显示着某家店铺。 */
-const browserHostActive = computed(() => props.active && activePage.value === 'browser' && !!ws.displayedStoreId)
+/** Chrome 应用页签：经营总览/数据/发票/AI 工具/商城/设置都以内部页签存在。 */
+const chromeAppTabKeys = ref<DashboardPage[]>(['overview'])
+const chromeAppTabs = computed(() => chromeAppTabKeys.value.map(key => ({ key, label: PAGE_TITLES[key] || key })))
+/** 当前显示的是否为应用页签（webview 宿主隐藏但保持挂载）。 */
+const chromeAppActive = computed(() => props.active && activePage.value !== 'browser')
+const appLauncherOpen = ref(false)
+const profileOpen = ref(false)
+const profileInitial = computed(() => {
+  const current = ws.stores.find(item => item.id === ws.displayedStoreId) || ws.stores.find(item => item.status !== 'archived')
+  return (current?.name || 'S').slice(0, 1)
+})
 const storeContext = reactive({ open: false, x: 0, y: 0, store: null as StoreRow | null })
 const renameDialog = reactive({ open: false, value: '' })
 const copyConfigDialog = reactive({ open: false, sourceId: '', sourceName: '', targets: [] as string[] })
@@ -635,12 +431,11 @@ const availablePlatforms = (((window as Window & { shopilot?: Window['shopilot']
 const leftSidebarCollapsed = ref(false)
 /** 窄屏时把完整导航作为抽屉打开；桌面宽度下按钮与状态不会参与布局。 */
 const mobileNavOpen = ref(false)
-function toggleMobileNav() {
-  mobileNavOpen.value = !mobileNavOpen.value
-  // 侧栏收起偏好只适合桌面常驻布局；移动抽屉打开时必须恢复内容，否则只会显示空轨道。
-  if (mobileNavOpen.value && leftSidebarCollapsed.value) leftSidebarCollapsed.value = false
-}
-const hasNativeBridge = typeof window !== 'undefined' && !!(window as Window & { shopilot?: Window['shopilot'] }).shopilot
+/**
+ * 设置页整页模式的离开守卫。侧栏导航会直接卸载 UnifiedSettingsPage，
+ * 不经过它的「关闭」按钮；未保存的 AI/平台入口草稿必须在这里拦一次。
+ */
+const settingsPageRef = ref<{ confirmLeave?: () => boolean } | null>(null)
 const globalQuery = ref('')
 const commandOpen = ref(false)
 const commandInput = ref<HTMLInputElement | null>(null)
@@ -676,11 +471,6 @@ const pendingInvoices = computed((): PendingInvoiceItem[] => invoiceTodoRows.val
   })).slice(0, 3))
 
 
-function statusClass(status: string) { return status === 'online' ? 'online' : ['needs_login', 'proxy_error'].includes(status) ? 'warning' : 'offline' }
-// P2-2（2026-10-15 审查）：原先只判 online/needs_login/launching，proxy_error/archived/incomplete
-// 全部落「离线」——同一店铺在不同页显示互相矛盾的文案。统一走 shared 的单一映射。
-function statusLabel(status: string) { return storeStatusLabel(status) }
-
 async function loadInvoiceTodo() {
   if (!isModuleInstalled('invoices')) { invoiceTodoRows.value = []; invoiceTodoState.value = 'empty'; return }
   invoiceTodoState.value = 'loading'
@@ -698,10 +488,6 @@ async function loadInvoiceTodo() {
   }
 }
 function showNotice(message: string) { notice.value = message; if (noticeTimer) window.clearTimeout(noticeTimer); noticeTimer = window.setTimeout(() => { notice.value = '' }, 3600) }
-function handleNav(item: { key: string }) {
-  mobileNavOpen.value = false
-  navigateTo(item.key as DashboardPage)
-}
 /**
  * 生图页面正在请求接口时拦截离开：结果只在当前页面内存里，
  * 切页会卸载组件、丢掉已经拿到的图片与文案。
@@ -719,7 +505,14 @@ function preventBusyAiStudioExit() {
   }
   return false
 }
+function canLeaveSettings(): boolean {
+  if (activePage.value !== 'settings') return true
+  return settingsPageRef.value?.confirmLeave?.() !== false
+}
 function navigateTo(page: DashboardPage) {
+  // 离开设置页前先过它的未保存修改守卫（侧栏/命令面板/应用商城/店铺卡片都走这里）。
+  // 用户取消时保持原页，不能先卸载组件再回滚。
+  if (page !== 'settings' && !canLeaveSettings()) return
   const moduleKey = OPTIONAL_PAGE_MODULE[page]
   if (moduleKey && !isModuleInstalled(moduleKey)) {
     showNotice(`「${PAGE_TITLES[page] || '该功能'}」未安装，可在应用商城下载安装`)
@@ -734,35 +527,81 @@ function navigateTo(page: DashboardPage) {
     settingsReturnPage.value = activePage.value
     settingsReturnStoreId.value = ws.displayedStoreId
   }
-  if (page === 'settings') {
-    activePage.value = page
-    activeNav.value = '设置中心'
-    // 进设置**摘除视图**（display(null)）而不是只置遮挡标志 `setViewsObscured(true)`：
-    // 标志是粘性的——只要有一条回到浏览器页的路径忘了复位（实测左栏店铺卡片那条就忘了），
-    // 就变成"地址栏与标签都在、中栏全白"，用户只能靠碰运气打开某个弹层或重启恢复
-    // （2026-09-28 审查确认）。摘除是自解释的：视图不在就没有遮挡；
-    // 返回时 closeSettings 会重新 openStore 把它挂回来（settingsReturnStoreId 已记住）。
-    if (ws.displayedStoreId) {
-      ws.displayedStoreId = null
-      void window.shopilot.browser.display(null)
-    }
+  if (page === 'browser') {
+    activePage.value = 'browser'
+    activeNav.value = '经营总览'
+    // 没有显示店铺时补一次（例如从应用页签点“回到浏览器”）
+    if (!ws.displayedStoreId && ws.openStoreIds.length) void ws.showStore(ws.openStoreIds[0])
     return
   }
-  if (ws.displayedStoreId && page !== 'browser') {
-    ws.displayedStoreId = null
-    void window.shopilot.browser.display(null)
-  }
+  // 应用页作为内部页签：不摘除 displayedStoreId。webview 宿主保持挂载，
+  // 只由外壳用 CSS 隐藏，这样切回浏览器页时页面状态、表单与滚动位置都还在。
+  if (!chromeAppTabKeys.value.includes(page)) chromeAppTabKeys.value.push(page)
   activePage.value = page
-  if (page === 'overview') activeNav.value = '经营总览'
-  else if (page === 'stores') activeNav.value = '店铺管理'
-  else if (page === 'assistant') activeNav.value = 'AI 电商助手'
-  else if (page === 'analytics') activeNav.value = '数据分析'
-  else if (page === 'invoices') activeNav.value = '发票中心'
-  else if (page === 'tax') activeNav.value = '涉税信息'
-  else if (page === 'apps') activeNav.value = '应用商城'
-  else if (page === 'chat-image') activeNav.value = '对话生图'
-  else if (page === 'product-main') activeNav.value = '商品主图'
-  else if (page === 'assets') activeNav.value = '素材库'
+  activeNav.value = PAGE_TITLES[page] || '经营总览'
+}
+function openAppTab(key: string): void {
+  navigateTo(key as DashboardPage)
+}
+function showBrowserPage(): void {
+  activePage.value = 'browser'
+  activeNav.value = '经营总览'
+  if (!ws.displayedStoreId && ws.openStoreIds.length) void ws.showStore(ws.openStoreIds[0])
+}
+function navigateFromNewTab(key: string): void {
+  navigateTo(key as DashboardPage)
+}
+function openNewTab(): void {
+  if (!chromeAppTabKeys.value.includes('newtab')) chromeAppTabKeys.value.push('newtab')
+  activePage.value = 'newtab'
+  activeNav.value = '新标签页'
+  // Chrome 语义：新标签页打开后焦点直接在地址栏，输入网址/搜索词即可开始
+  void nextTick(() => {
+    const input = document.querySelector<HTMLInputElement>('[data-test="browser-url-input"]')
+    input?.focus()
+    input?.select()
+  })
+}
+function closeAppTab(key: string): void {
+  if (key === 'settings' && !canLeaveSettings()) return
+  if (key === activePage.value && preventBusyAiStudioExit()) return
+  const index = chromeAppTabKeys.value.indexOf(key as DashboardPage)
+  chromeAppTabKeys.value = chromeAppTabKeys.value.filter(item => item !== key)
+  if (activePage.value !== key) return
+  const fallback = chromeAppTabKeys.value[Math.max(0, index - 1)]
+    || (ws.displayedStoreId || ws.openStoreIds.length ? 'browser' : 'newtab')
+  if (fallback === 'newtab' && !chromeAppTabKeys.value.includes('newtab')) chromeAppTabKeys.value.push('newtab')
+  activePage.value = fallback as DashboardPage
+  activeNav.value = PAGE_TITLES[fallback] || '经营总览'
+}
+function chooseAppFromMenu(key: string): void {
+  appLauncherOpen.value = false
+  navigateTo(key as DashboardPage)
+}
+function profileAction(action: 'customer-service' | 'add-store' | 'trash' | 'settings' | 'apps'): void {
+  profileOpen.value = false
+  if (action === 'customer-service') { emit('open-customer-service'); return }
+  if (action === 'add-store') { openStoreCreate(); return }
+  if (action === 'trash') { openTrash(); return }
+  if (action === 'settings') { navigateTo('settings'); return }
+  navigateTo('apps')
+}
+/** 应用页签的地址栏输入/书签点击：切回浏览器页并在当前店铺导航（没有店铺时先打开一家）。 */
+async function openUrlFromChrome(url: string): Promise<void> {
+  activePage.value = 'browser'
+  activeNav.value = '经营总览'
+  if (!ws.displayedStoreId) {
+    const storeId = ws.openStoreIds[0] || ws.stores.find(item => item.status !== 'archived')?.id
+    if (!storeId) {
+      showNotice('还没有可用店铺，先添加一家店铺再访问网页')
+      navigateTo('stores')
+      return
+    }
+    if (ws.openStoreIds.includes(storeId)) await ws.showStore(storeId)
+    else await ws.openStore(storeId)
+  }
+  await nextTick()
+  await ws.navigate(url)
 }
 /** 设置中心页签白名单：环境面板等入口只允许跳到已知页签，未知值回落到默认「平台入口」 */
 const SETTINGS_TABS: SettingsTab[] = ['entry', 'ai', 'security', 'extensions', 'maintenance', 'about']
@@ -770,24 +609,22 @@ function openSettingsTab(tab?: string) {
   settingsTab.value = (SETTINGS_TABS as string[]).includes(tab || '') ? (tab as SettingsTab) : 'entry'
   navigateTo('settings')
 }
-async function closeSettings() {
-  const returnPage = settingsReturnPage.value
-  const storeId = settingsReturnStoreId.value
+function closeSettings() {
+  const returnPage = settingsReturnPage.value === 'settings' ? 'overview' : settingsReturnPage.value
   settingsReturnPage.value = 'overview'
   settingsReturnStoreId.value = null
-  if (returnPage === 'browser' && storeId) {
-    activePage.value = 'browser'
-    activeNav.value = '经营总览'
-    await nextTick()
-    await window.shopilot.browser.setViewsObscured(false)
-    await ws.openStore(storeId)
-    emit('open-store', storeId)
-    return
-  }
-  navigateTo('overview')
+  chromeAppTabKeys.value = chromeAppTabKeys.value.filter(key => key !== 'settings')
+  // 返回原来的应用页签；原页签已被关掉时回总览，避免关设置后落到空白
+  const target: DashboardPage = returnPage !== 'browser' && chromeAppTabKeys.value.includes(returnPage)
+    ? returnPage
+    : (returnPage === 'browser' && (ws.displayedStoreId || ws.openStoreIds.length) ? 'browser' : 'overview')
+  if (target !== 'browser' && !chromeAppTabKeys.value.includes(target)) chromeAppTabKeys.value.push(target)
+  activePage.value = target
+  activeNav.value = PAGE_TITLES[target] || '经营总览'
 }
 async function openStoreFromPage(storeId: string) {
   if (preventBusyAiStudioExit()) return
+  if (!canLeaveSettings()) return
   mobileNavOpen.value = false
   // 从"设置页进入的店铺"不算设置页业务：把返回目标清掉，否则之后点关闭设置会把用户拽回旧状态
   settingsReturnPage.value = 'overview'
@@ -836,13 +673,6 @@ async function confirmPurge(store: StoreRow) {
   confirmDialog.message = `彻底删除「${store.name}」后不可恢复，将清除其环境、下载记录与缓存。`
   confirmDialog.action = async () => { await ws.purgeStore(store.id) }
   confirmDialog.open = true
-}
-function openStoreContext(store: StoreRow, event: MouseEvent) {
-  storeContext.store = store
-  const width = 252; const height = 306
-  storeContext.x = Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8))
-  storeContext.y = Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8))
-  storeContext.open = true
 }
 function closeStoreContext() { storeContext.open = false }
 async function storeContextAction(kind: 'toggle' | 'standalone' | 'rename' | 'readname' | 'copycfg' | 'copyid' | 'trash') {
@@ -977,6 +807,12 @@ function onDocumentMouseDown(event: MouseEvent) {
   if (notificationOpen.value && !target?.closest('[data-test="notification-center"]') && !target?.closest('[data-test="notification-bell"]')) {
     notificationOpen.value = false
   }
+  if (appLauncherOpen.value && !target?.closest('[data-test="chrome-apps-btn"]') && !target?.closest('[data-test="chrome-apps-menu"]')) {
+    appLauncherOpen.value = false
+  }
+  if (profileOpen.value && !target?.closest('[data-test="chrome-profile"]') && !target?.closest('[data-test="chrome-profile-menu"]')) {
+    profileOpen.value = false
+  }
 }
 watch(() => [storeContext.open, storeContext.x, storeContext.y], () => { void syncStoreContextOcclusion() })
 watch(() => ws.trashOpen, open => {
@@ -998,15 +834,20 @@ watch([() => ws.displayedStoreId, () => ws.displaySource], ([storeId, source]) =
   // 客服工作区显示时，经营工作台虽然保持挂载，但不跟随后台/Agent 的店铺显示事件改页。
   if (!props.active) return
   if (storeId && source === 'main' && activePage.value !== 'browser') {
-    if (preventBusyAiStudioExit()) {
-      // 主进程的原生店铺视图覆盖在渲染层上；生成未结束时收起它，保留生图页面。
-      ws.displayedStoreId = null
-      const bridge = (window as Window & { shopilot?: Window['shopilot'] }).shopilot
-      if (bridge) void bridge.browser.display(null)
+    // 设置页有未保存草稿时不许被外部显示事件顶掉。webview 宿主只是被应用页遮住，
+    // 不再摘除 displayedStoreId（摘除会连带卸载所有店铺页签）。
+    if (!canLeaveSettings()) {
+      showNotice('设置页有未保存的修改，已暂时保留当前页面；保存或放弃后再切换。')
       return
     }
+    if (preventBusyAiStudioExit()) return
     activePage.value = 'browser'
     activeNav.value = '经营总览'
+  }
+  // 最后一个标签/店铺关闭后 displayedStoreId 变 null：切到新标签页/总览，避免空白中栏。
+  if (!storeId && activePage.value === 'browser') {
+    openAppTab('overview')
+    void loadInvoiceTodo()
   }
 })
 
@@ -2003,4 +1844,65 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKeydown); docume
 .mobile-nav-toggle:hover {
   background: var(--ui-surface-sunken);
 }
+
+/* ===== Chrome 外壳槽位（工具按钮 / 应用菜单 / 通知 / 头像菜单） ===== */
+.dashboard-shell { display: flex; flex-direction: column; min-height: 0; }
+.dashboard-shell > .dashboard-browser-surface { flex: 1; min-height: 0; }
+.chrome-apps-wrap, .chrome-notice-wrap, .chrome-profile-wrap { position: relative; display: flex; align-items: center; }
+.chrome-tool-btn {
+  position: relative;
+  width: 32px; height: 32px;
+  display: grid; place-items: center;
+  border: 0; border-radius: 50%;
+  background: transparent; color: #3c4043;
+  cursor: pointer;
+}
+.chrome-tool-btn:hover { background: rgba(60, 64, 67, .08); }
+.chrome-tool-dot {
+  position: absolute; top: 7px; right: 7px;
+  width: 7px; height: 7px; border-radius: 50%;
+  background: #d93025; border: 2px solid #fff;
+}
+.chrome-popover {
+  position: absolute; top: 36px; right: 0; z-index: 90;
+  min-width: 210px;
+  padding: 6px;
+  border: 1px solid #dadce0;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 16px 40px -14px rgba(32, 38, 50, .45);
+}
+.chrome-apps-menu { width: 236px; }
+.chrome-profile-menu { width: 252px; }
+.chrome-notice-menu { width: 320px; max-height: 420px; overflow: auto; }
+.chrome-popover-label { padding: 6px 9px 5px; color: #5f6368; font-size: 10px; }
+.chrome-popover-sep { height: 1px; margin: 5px 4px; background: #e8eaed; }
+.chrome-menu-item {
+  width: 100%;
+  display: flex; align-items: center; gap: 9px;
+  padding: 8px 9px;
+  border: 0; border-radius: 7px;
+  background: transparent; color: #202124;
+  font: inherit; font-size: 12px; text-align: left;
+  cursor: pointer;
+}
+.chrome-menu-item:hover { background: rgba(60, 64, 67, .08); }
+.chrome-menu-item b {
+  margin-left: auto; min-width: 18px; padding: 1px 6px;
+  border-radius: 9px; background: #d93025; color: #fff;
+  font-size: 9px; font-weight: 600; text-align: center;
+}
+.chrome-profile {
+  width: 28px; height: 28px; margin-left: 5px;
+  display: grid; place-items: center;
+  border: 0; border-radius: 50%;
+  background: linear-gradient(145deg, #7c5cff, #4a2bd8);
+  color: #fff; font-size: 10px; font-weight: 700;
+  cursor: pointer;
+}
+.chrome-profile-head { display: flex; flex-direction: column; gap: 2px; padding: 7px 9px 8px; }
+.chrome-profile-head strong { font-size: 12px; }
+.chrome-profile-head span { color: #5f6368; font-size: 10px; }
+.chrome-notice-menu .notification-head { padding: 6px 8px 8px; }
+.chrome-notice-menu .notification-item { width: 100%; border: 0; background: transparent; text-align: left; }
 </style>

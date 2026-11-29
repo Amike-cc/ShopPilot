@@ -16,17 +16,19 @@ const http = require('http')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
-const { childEnv } = require('./app-launch')
+const { resolveApp, appArgs, childEnv } = require('./app-launch')
 
 const ROOT = path.resolve(__dirname, '../..')
 const PORT = Number(process.env.SHOPILOT_AI_CONFIG_CDP_PORT || 9400)
 const AI_PORT = Number(process.env.SHOPILOT_AI_CONFIG_AI_PORT || 9401)
-const RUNTIME = process.env.SHOPILOT_RUNTIME_EXE || 'D:\\ShopPilot-runtime\\electron.exe'
+/** 实际发出的请求（不止看界面文案）：用于证明"测试连接/获取模型"真的打到了接口。 */
+const aiRequests = []
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 const aiServer = http.createServer(async (req, res) => {
   // 只读 GET，不需要请求体；仍把流读完，避免连接被半开请求占住。
   for await (const _chunk of req) { /* drain */ }
+  aiRequests.push({ method: String(req.method || ''), url: String(req.url || '') })
   if (req.url.startsWith('/v1/models')) {
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ object: 'list', data: [{ id: 'fixture-chat' }, { id: 'fixture-chat-pro' }, { id: 'fixture-image' }] }))
@@ -89,7 +91,9 @@ async function findUi(timeoutMs = 40000) {
   while (Date.now() - start < timeoutMs) {
     try {
       const list = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
-      const target = list.find(item => item.type === 'page' && item.url.includes('index.html'))
+      // 只认本地 UI 页：店铺页面也可能是 .../index.html（如 chat-merchant/index.html#/），
+      // 按 index.html 模糊匹配会偶发连到 guest 上，测的就不是设置页了。
+      const target = list.find(item => item.type === 'page' && /^file:\/\/.*\/renderer\/index\.html/.test(String(item.url || '')))
       if (target) {
         const cdp = new CDP(target.webSocketDebuggerUrl)
         await cdp.ready
@@ -128,8 +132,8 @@ async function main() {
   await new Promise(resolve => aiServer.listen(AI_PORT, '127.0.0.1', resolve))
   const userData = path.join(os.tmpdir(), 'shopilot-ai-config-' + Date.now())
   fs.mkdirSync(userData, { recursive: true })
-  if (!fs.existsSync(RUNTIME)) throw new Error(`找不到验收运行时：${RUNTIME}`)
-  const child = spawn(RUNTIME, [ROOT, '--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userData}`], {
+  const appInfo = resolveApp(ROOT)
+  const child = spawn(appInfo.executable, appArgs(ROOT, appInfo, { port: PORT, userData }), {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: childEnv({ NODE_ENV: 'production', SHOPILOT_ACCEPTANCE: '1', SHOPILOT_DISABLE_CDP_FP: '1' })
   })
@@ -210,6 +214,8 @@ async function main() {
     await ui.eval(`document.querySelector('[data-test="ai-test"]')?.click(); return true`)
     const testOk = await waitFor(ui, `document.querySelector('[data-test="ai-msg"]')?.innerText.includes('连接成功')`, 15000)
     check('文本接口测试成功并显示模型与耗时', testOk === true, await ui.eval(`return document.querySelector('[data-test="ai-msg"]')?.innerText || ''`))
+    // 不只看界面文案：假端点必须真的收到 /chat/completions 请求，否则"硬编码成功文案"也能过。
+    check('文本测试真的打到了 /chat/completions', aiRequests.some(item => item.method === 'POST' && item.url.startsWith('/v1/chat/completions')), JSON.stringify(aiRequests.slice(-4)))
 
     await ui.eval(`const s=document.querySelector('[data-test="image-ai-provider"]'); s.value='openai'; s.dispatchEvent(new Event('change',{bubbles:true})); await new Promise(r => setTimeout(r, 200)); return true`)
     const presetImageEndpoint = await ui.eval(`return document.querySelector('[data-test="image-ai-endpoint"]')?.value || ''`)
@@ -232,9 +238,14 @@ async function main() {
     await ui.eval(`document.querySelector('[data-test="image-ai-models-btn"]')?.click(); return true`)
     const imageModelsReady = await waitFor(ui, `!!document.querySelector('[data-test="image-ai-model-filter"]')`, 15000)
     check('获取生图模型列表可用', imageModelsReady === true)
+    const modelRequestsBeforeImageTest = aiRequests.filter(item => item.method === 'GET' && item.url.startsWith('/v1/models')).length
     await ui.eval(`document.querySelector('[data-test="image-ai-test"]')?.click(); return true`)
     const imageTestOk = await waitFor(ui, `document.querySelector('[data-test="image-ai-config"]')?.innerText.includes('生图接口可用')`, 15000)
     check('生图接口测试成功（只读 /models）', imageTestOk === true)
+    check('生图测试真的发出了 GET /models（未调用付费生图端点）',
+      aiRequests.filter(item => item.method === 'GET' && item.url.startsWith('/v1/models')).length > modelRequestsBeforeImageTest &&
+      !aiRequests.some(item => item.method === 'POST' && item.url.includes('/images/')),
+      JSON.stringify(aiRequests.slice(-4)))
 
     // 未保存修改离开确认：先拒绝、再同意，并确认草稿回滚到已保存值
     await ui.eval(setInputExpr('[data-test="ai-endpoint"]', 'http://127.0.0.1:' + AI_PORT + '/v1/changed'))
@@ -246,6 +257,25 @@ async function main() {
     await ui.eval(`document.querySelector('[data-test="settings-tab-ai"]')?.click(); await new Promise(r => setTimeout(r, 500)); return true`)
     const rolledBack = await ui.eval(`return document.querySelector('[data-test="ai-endpoint"]')?.value || ''`)
     check('确认离开后 AI 草稿回滚到已保存值', moved && rolledBack === 'http://127.0.0.1:' + AI_PORT + '/v1', rolledBack)
+
+    /*
+     * 侧栏导航离开：设置页作为整页挂在 DashboardView 里，点侧栏会直接卸载组件，
+     * 不经过页内「关闭」。0.9.51 的草稿保护在这里是漏的，本版补了外层守卫。
+     */
+    await ui.eval(setInputExpr('[data-test="ai-endpoint"]', 'http://127.0.0.1:' + AI_PORT + '/v1/sidebar'))
+    await ui.eval(`window.confirm = () => false; document.querySelector('[data-test="nav-overview"]')?.click(); await new Promise(r => setTimeout(r, 400)); return true`)
+    const stayedAfterSidebar = await ui.eval(`return {
+      stillSettings: !!document.querySelector('[data-test="settings-ai"]'),
+      endpoint: document.querySelector('[data-test="ai-endpoint"]')?.value || ''
+    }`)
+    check('侧栏导航离开时拒绝确认会留在设置页且草稿保留',
+      stayedAfterSidebar.stillSettings === true && stayedAfterSidebar.endpoint.endsWith('/v1/sidebar'), JSON.stringify(stayedAfterSidebar))
+
+    await ui.eval(`window.confirm = () => true; document.querySelector('[data-test="nav-overview"]')?.click(); await new Promise(r => setTimeout(r, 600)); return true`)
+    check('确认后侧栏导航可以离开设置页', await ui.eval(`return !document.querySelector('[data-test="settings-ai"]')`) === true)
+    await ui.eval(`document.querySelector('[data-test="settings-open-btn"]')?.click(); await new Promise(r => setTimeout(r, 300)); document.querySelector('[data-test="settings-tab-ai"]')?.click(); await new Promise(r => setTimeout(r, 700)); return true`)
+    const reopenedEndpoint = await ui.eval(`return document.querySelector('[data-test="ai-endpoint"]')?.value || ''`)
+    check('重新进入设置页显示已保存值（侧栏离开的草稿已回滚）', reopenedEndpoint === 'http://127.0.0.1:' + AI_PORT + '/v1', reopenedEndpoint)
 
     try {
       const shot = await ui.send('Page.captureScreenshot', { format: 'png' })

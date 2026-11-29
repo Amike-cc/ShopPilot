@@ -23,7 +23,9 @@ import { app } from 'electron'
 import { existsSync, readdirSync, rmSync } from 'fs'
 import { join } from 'path'
 import { getDatabase } from '../db/database'
+import { storeIdFromPartitionDir } from '../browser/partition-usage'
 import { writeAudit } from './audit-logger'
+import { logMain } from './logger'
 
 export interface RetentionPolicy {
   enabled: boolean
@@ -115,16 +117,23 @@ function pruneArtifacts(policy: RetentionPolicy): number {
   if (!rows.length) return 0
 
   const clear = db.prepare('UPDATE task_step_results SET artifact_path = NULL, artifact_sha256 = NULL WHERE artifact_path = ?')
-  let removed = 0
+  // 先删盘、再开事务清列：
+  //  · 旧实现把 rmSync 放进写事务，5000 个文件的磁盘 I/O 会让整个库卡在写锁上；
+  //  · 旧实现即使删除失败也清空 artifact_path，文件从此没有任何行引用（永远回收不了）。
+  // 现在只清"文件已不存在/删除成功"的行；失败的路径保留，下一轮维护重试。
+  const removable: string[] = []
+  for (const row of rows) {
+    const path = String(row.path)
+    try {
+      if (existsSync(path)) rmSync(path, { force: true })
+      removable.push(path)
+    } catch { /* 被占用/权限不足：保留路径，下一轮再试 */ }
+  }
+  if (!removable.length) return 0
   db.transaction(() => {
-    for (const row of rows) {
-      const path = String(row.path)
-      try { if (existsSync(path)) rmSync(path, { force: true }) } catch { /* 文件被占用/已删都不影响置 NULL */ }
-      clear.run(path)
-      removed++
-    }
+    for (const path of removable) clear.run(path)
   })()
-  return removed
+  return removable.length
 }
 
 /**
@@ -178,9 +187,11 @@ export function pruneOrphanStorePartitions(): number {
     )
     let removed = 0
     for (const name of readdirSync(partRoot)) {
-      const m = /^store_store_(.+)$/.exec(name)
-      if (!m) continue
-      if (known.has(m[1])) continue
+      const storeId = storeIdFromPartitionDir(name)
+      if (!storeId) continue
+      // storeIdFromPartitionDir 已剥掉一个 `store_` 前缀：目录 store_store_<hex> → store_<hex>，
+      // 与库里的 stores.id 同口径。比较的必须是这个完整 ID（2026-11-29 审查的 P0）。
+      if (known.has(storeId)) continue
       try {
         rmSync(join(partRoot, name), { recursive: true, force: true })
         removed++
@@ -228,20 +239,32 @@ export function runRetention(): RetentionResult {
 
   running = true
   const result: RetentionResult = { ...empty }
+  /**
+   * 单步失败只跳过该步：旧实现里任何一张表报错（例如列名写错）都会被外层 catch 接住，
+   * 导致**其后所有表**永远不清理。现在每一步独立兜底，错误进日志但不拖累后续。
+   */
+  const step = <T>(label: string, fn: () => T, fallback: T): T => {
+    try { return fn() } catch (error: any) {
+      try { logMain('warn', `[retention] ${label} 清理失败（跳过本项）：${String(error?.message || error).slice(0, 200)}`) } catch { /* ignore */ }
+      return fallback
+    }
+  }
   try {
-    result.orphanPartitions = pruneOrphanStorePartitions()
-    result.artifactFiles = pruneArtifacts(policy)
-    result.snapshots = pruneSnapshots(policy)
-    result.runs = pruneByAge('task_runs', 'created_at', policy.historyKeepDays, policy.batchLimit)
-    result.jobEvents = pruneByAge('agent_job_events', 'created_at', policy.historyKeepDays, policy.batchLimit)
-    result.memoryEvents = pruneByAge('agent_memory_events', 'created_at', policy.historyKeepDays, policy.batchLimit)
-    result.usage = pruneByAge('agent_usage', 'created_at', policy.usageKeepDays, policy.batchLimit)
-    result.auditLogs = pruneByAge('audit_logs', 'created_at', policy.auditKeepDays, policy.batchLimit)
+    result.orphanPartitions = step('孤儿分区', () => pruneOrphanStorePartitions(), 0)
+    result.artifactFiles = step('截图工件', () => pruneArtifacts(policy), 0)
+    result.snapshots = step('快照', () => pruneSnapshots(policy), 0)
+    // task_runs 没有 created_at（只有 started_at）。列名写错时 SQL 抛错，外层 catch 会把
+    // **后面所有表**的清理一起跳过——2026-11-29 审查实测：审计日志/用量/销售证据从未被清理。
+    result.runs = step('任务运行记录', () => pruneByAge('task_runs', 'started_at', policy.historyKeepDays, policy.batchLimit), 0)
+    result.jobEvents = step('Agent Job 事件', () => pruneByAge('agent_job_events', 'created_at', policy.historyKeepDays, policy.batchLimit), 0)
+    result.memoryEvents = step('Agent 记忆事件', () => pruneByAge('agent_memory_events', 'created_at', policy.historyKeepDays, policy.batchLimit), 0)
+    result.usage = step('模型用量', () => pruneByAge('agent_usage', 'created_at', policy.usageKeepDays, policy.batchLimit), 0)
+    result.auditLogs = step('审计日志', () => pruneByAge('audit_logs', 'created_at', policy.auditKeepDays, policy.batchLimit), 0)
     // 经营采集台账：每店每 10 分钟一条，是**新出现的只增不减**写入源（一天 144 条/店）。
     // 运行记录保留期短于任务历史（它是排障材料，不是业务数据），脱敏证据更短。
     // 只删「已结束」的运行：留在 RUNNING 的行由启动收敛处理，删掉会丢诊断线索。
-    result.salesRuns = pruneSalesRuns(policy)
-    result.salesRawEvidence = pruneByAge('sales_metrics_raw', 'captured_at', policy.salesRawKeepDays, policy.batchLimit)
+    result.salesRuns = step('经营采集运行记录', () => pruneSalesRuns(policy), 0)
+    result.salesRawEvidence = step('经营采集证据', () => pruneByAge('sales_metrics_raw', 'captured_at', policy.salesRawKeepDays, policy.batchLimit), 0)
 
     const total = result.artifactFiles + result.snapshots + result.runs + result.jobEvents +
       result.memoryEvents + result.auditLogs + result.usage + result.orphanPartitions +

@@ -251,7 +251,8 @@
               <!-- 历史恢复时原图可能已被删：如实说"图没了"，别给破图 -->
               <div v-else-if="result.assetMissing" class="pm-result-missing" data-test="product-main-asset-missing">
                 <strong>这张结果的原图不可用</strong>
-                <p>素材库记录缺失或原图已被删除，可以按原参数重新生成。</p>
+                <p v-if="canRetry">素材库记录缺失或原图已被删除，可以按原参数重新生成。</p>
+                <p v-else>素材库记录缺失或原图已被删除；重启后商品实拍图不会保留，请重新上传后再生成。</p>
                 <button v-if="canRetry" type="button" @click="retry">按原参数重新生成</button>
               </div>
               <div v-else class="pm-result-loading" data-test="product-main-asset-loading">正在从素材库读取原图…</div>

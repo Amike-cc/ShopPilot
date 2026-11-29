@@ -47,3 +47,19 @@ export function partitionDirName(partition: string): string | null {
   const name = partition.slice('persist:'.length).trim()
   return name ? name : null
 }
+
+/**
+ * 磁盘分区目录名 → 店铺 ID。
+ *
+ * 目录名 = partition 去掉 `persist:` = `store_` + storeId；而 storeId 自己又以
+ * `store_` 开头（`store_<hex>`），所以目录实际长成 `store_store_<hex>`。
+ * 2026-11-29 审查：孤儿清理曾用 `/^store_store_(.+)$/` 只取到 `<hex>`，与库里的
+ * `store_<hex>` 永不相等 → 每次维护都把**在用店铺**的分区当孤儿删除（登录态、
+ * localStorage、IndexedDB 全丢）。映射必须只剥掉一个 `store_` 前缀。
+ * 非店铺分区（不再以 `store_store_` 开头）一律返回 null，绝不误删。
+ */
+export function storeIdFromPartitionDir(name: string): string | null {
+  const dir = String(name || '')
+  if (!dir.startsWith('store_store_')) return null
+  return dir.slice('store_'.length)
+}

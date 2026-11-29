@@ -167,14 +167,17 @@ async function main() {
     await sleep(2500)
     ui.close()
     ui = await connectUi()
+    // Chrome 外壳没有左侧店铺轨道：先进入「店铺管理」应用页，再从店铺卡片打开工作区。
+    await ui.eval(`document.querySelector('[data-test="nav-stores"]')?.click(); return true`)
+    await waitFor(ui, `return !!document.querySelector('[data-test="unified-store-page"]')`)
     await waitFor(ui, `return document.querySelectorAll('[data-test="store-card"]').length === 2`)
-    await clickAt(ui, `[data-test="store-card"][data-store-id="${storeA}"] .store-action`)
+    await clickAt(ui, `[data-test="store-card"][data-store-id="${storeA}"] [data-test="store-open-workspace"]`)
     await waitFor(ui, `return document.querySelector('.dashboard-browser-webview.active')?.getAttribute('data-store-id') === ${JSON.stringify(storeA)}`, 12000)
     await sleep(500)
     const before = await ui.eval(`
       const host = document.querySelector('[data-test="dashboard-browser-host"]');
       const webview = document.querySelector('.dashboard-browser-webview.active');
-      const button = document.querySelector('[data-test="workspace-tab-customer-service"]');
+      const button = document.querySelector('[data-test="chrome-profile"]');
       return {
         customerWebviewCount: document.querySelectorAll('.customer-service-webview').length,
         host: host ? { className: host.className, opacity: getComputedStyle(host).opacity, pointerEvents: getComputedStyle(host).pointerEvents, rect: host.getBoundingClientRect().toJSON() } : null,
@@ -208,7 +211,9 @@ async function main() {
       sameSite: 'Lax'
     })
     if (!cookieWrite.success) throw new Error('could not write the temporary same-store session probe cookie')
-    const customerButtonPoint = await clickAt(ui, '[data-test="workspace-tab-customer-service"]')
+    const customerButtonPoint = await clickAt(ui, '[data-test="chrome-profile"]')
+    await sleep(200)
+    await clickAt(ui, '[data-test="chrome-profile-customer-service"]')
     await waitFor(ui, `return document.querySelector('[data-test="customer-service-workspace"]')?.classList.contains('workspace-hidden') === false`, 5000)
     await clickAt(ui, `.customer-service-store[data-store-id="${storeA}"]`)
     const service = await ui.eval(`
@@ -302,7 +307,7 @@ async function main() {
     if (!switchedToB) throw new Error('switching to the second shop did not mount one isolated customer-service WebView')
     // The platform may redirect the guest to its login URL before CDP is
     // queried, so match the actual customer-service WebView by platform host.
-    const storeBTarget = await waitForTarget(item => item.type === 'webview' && item.url.includes('mms.pinduoduo.com'))
+    const storeBTarget = await waitForTarget(item => (item.type === 'webview' || item.type === 'page') && item.url.includes('mms.pinduoduo.com'))
     storeBCdp = new Cdp(storeBTarget.webSocketDebuggerUrl)
     const storeBCookieNames = await getCookieNames(storeBCdp)
     const crossStoreLoginIsolated = !storeBCookieNames.has(sharedCookieName)
@@ -321,12 +326,14 @@ async function main() {
     const after = await ui.eval(`
       const host = document.querySelector('[data-test="dashboard-browser-host"]');
       const webview = document.querySelector('.dashboard-browser-webview.active');
-      return { serviceHidden: document.querySelector('[data-test="customer-service-workspace"]')?.classList.contains('workspace-hidden'), host: host?.className, webview: webview?.className, webviewCount: document.querySelectorAll('.dashboard-browser-webview').length };
+      return { serviceHidden: document.querySelector('[data-test="customer-service-workspace"]')?.classList.contains('workspace-hidden'), host: host?.className, hostOpacity: host ? getComputedStyle(host).opacity : '', hostPointerEvents: host ? getComputedStyle(host).pointerEvents : '', webview: webview?.className, webviewCount: document.querySelectorAll('.dashboard-browser-webview').length };
     `)
     console.log(JSON.stringify({ siteUrl, created, before, customerButtonPoint, service, initialStoreState, sharedCookieName, cookieWrite, sameStoreLoginShared, crossStoreLoginIsolated, navigationCheck, workbenchNavigationUrl, workbenchNavigationResult, workbenchNavigationAllowed, switchedToB, switchedBackToA, backPoint, after }, null, 2))
     if (service.backHit?.test !== 'customer-service-back-commerce') throw new Error('customer-service back button is not the top hit target')
     if (before.customerWebviewCount !== 0) throw new Error('customer-service webview was created before opening the workspace')
-    if (!service.host?.className.includes('dashboard-browser-host') || service.host.className.includes(' active')) throw new Error('browser host remained active while customer service was open')
+    // Chrome 外壳下宿主常驻且 class 恒为 active（不再靠卸载避让），真正的"离开命中区"
+    // 由 workspace-hidden 的 opacity/pointer-events 表达；这里按计算样式断言。
+    if (!service.host?.className.includes('dashboard-browser-host') || (service.host.opacity !== '0' && service.host.pointerEvents !== 'none')) throw new Error('browser host remained visible while customer service was open')
     if (service.activeStoreId !== storeA || service.activePartition !== `persist:store_${storeA}` || service.customerWebviewCount !== 1) throw new Error('the first customer-service page did not share exactly its shop partition')
     if (initialStoreState.partition !== `persist:store_${storeA}`) throw new Error('the first customer-service guest partition does not match its workbench shop partition')
     if (!sameStoreLoginShared) throw new Error('a cookie written through the workbench session was not visible in its customer-service session')
@@ -335,7 +342,7 @@ async function main() {
     if (!workbenchNavigationAllowed) throw new Error('the customer-service navigation guard blocked normal workbench navigation in the shared session')
     if (switchedToB.storeId !== storeB || switchedToB.partition !== `persist:store_${storeB}` || !switchedToB.heading?.includes('客服切换探针拼多多')) throw new Error('the second customer-service page leaked or reused the first shop state')
     if (switchedBackToA.storeId !== storeA || switchedBackToA.partition !== `persist:store_${storeA}` || switchedBackToA.url !== initialStoreRoute) throw new Error('switching back did not restore the first shop route and partition')
-    if (!after.serviceHidden || !after.host.includes(' active') || !after.webview?.includes('active')) throw new Error('workbench was not restored after return')
+    if (!after.serviceHidden || after.hostOpacity === '0' || after.hostPointerEvents === 'none' || !after.webview?.includes('active')) throw new Error('workbench was not restored after return')
     console.log('CUSTOMER_SERVICE_SWITCH_LOCAL_ALL_PASSED')
   } finally {
     if (ui) ui.close()

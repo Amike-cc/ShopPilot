@@ -2,13 +2,16 @@ import { describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => {
   const inserted: unknown[][] = []
+  type FakeStatement = { all: () => unknown[]; run: (...values: unknown[]) => { changes: number } }
   const db = {
-    prepare: vi.fn(() => ({
-      all: vi.fn(() => []),
-      run: vi.fn((...values: unknown[]) => { inserted.push(values); return { changes: 1 } })
+    // 显式标注入参/返回：否则 vi.fn 会把 listStores 推成 () => never[]、prepare 推成无参，
+    // 测试里再用 mockReturnValue/mockImplementation 覆盖就会报 TS 类型错（typecheck:tests 挂在 Release 门槛）。
+    prepare: vi.fn((_sql: string): FakeStatement => ({
+      all: () => [],
+      run: (...values: unknown[]) => { inserted.push(values); return { changes: 1 } }
     }))
   }
-  return { inserted, db, getStore: vi.fn(), listStores: vi.fn(() => []), emit: vi.fn() }
+  return { inserted, db, getStore: vi.fn(), listStores: vi.fn((): Array<{ id: string; platform: string }> => []), emit: vi.fn() }
 })
 
 vi.mock('electron', () => ({}))

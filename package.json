@@ -1,11 +1,11 @@
 {
   "name": "shopilot",
-  "version": "0.9.51",
+  "version": "0.9.52",
   "description": "ShopPilot - 电商店铺浏览器工作台",
   "private": true,
   "packageManager": "pnpm@10.34.7",
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.13.0"
   },
   "pnpm": {
     "overrides": {
@@ -31,7 +31,7 @@
     "dist:acceptance": "node tools/acceptance/build-acceptance.mjs",
     "release:manifest": "node tools/release/release-manifest.js",
     "release:publish": "node tools/release/publish-release.js",
-    "release:full": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run dist && node tools/release/release-manifest.js && node tools/release/publish-release.js",
+    "release:full": "pnpm run typecheck && pnpm run typecheck:tests && pnpm run lint:ci && pnpm run test && pnpm run dist && node tools/release/release-manifest.js && node tools/release/publish-release.js",
     "lint": "eslint .",
     "lint:ci": "eslint . --max-warnings 1145",
     "test": "vitest run",
@@ -46,6 +46,8 @@
     "test:core-fixes": "node tools/acceptance/core-fixes-cdp-verify.js",
     "test:assistant": "node tools/acceptance/assistant-cdp-verify.js",
     "test:ai-config": "node tools/acceptance/ai-config-cdp-verify.js",
+    "test:ai-tool-settings": "node tools/acceptance/ai-tool-settings-cdp-verify.js",
+    "test:invoice-license": "node tools/acceptance/invoice-license-local-verify.js",
     "test:store-management": "node tools/acceptance/store-management-cdp-verify.js",
     "test:store-purge": "node tools/acceptance/store-purge-cdp-verify.js",
     "test:plugin-update": "node tools/acceptance/plugin-update-cdp-verify.js",
@@ -57,7 +59,8 @@
     "test:product-image-pdd": "node tools/acceptance/product-image-pdd-verify.js",
     "test:product-image-pdd-mobile": "node tools/acceptance/product-image-pdd-mobile-verify.js",
     "test:product-image-cancel": "node tools/acceptance/product-image-cancel-verify.js",
-    "test:store-import": "node tools/acceptance/store-import-cdp-verify.js"
+    "test:store-import": "node tools/acceptance/store-import-cdp-verify.js",
+    "test:chrome-shell": "node tools/acceptance/chrome-shell-cdp-verify.js"
   },
   "dependencies": {
     "better-sqlite3": "13.0.3",

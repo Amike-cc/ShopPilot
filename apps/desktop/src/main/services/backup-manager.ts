@@ -118,7 +118,9 @@ function mapBackupRow(r: any): BackupRecord {
 export async function createBackup(label?: string): Promise<BackupRecord> {
   const db = getDatabase()
   const id = `backup_${randomBytes(10).toString('hex')}`
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+  // 毫秒级时间戳：同一秒内连续两次备份（手动 + 恢复前快照）不能落到同一个文件，
+  // 否则后一次失败清理会删掉前一次的备份文件而元数据行还在。
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 23)
   const dir = backupsDir()
   const safeLabel = sanitizeBackupLabel(label)
   const filePath = join(dir, `shopilot-${stamp}${safeLabel ? '-' + safeLabel : ''}.db`)
@@ -331,28 +333,52 @@ function backupRetentionKeep(): number {
 }
 
 /**
- * 最新的备份文件（**直接扫盘**，不查库）。
+ * 磁盘上的备份文件，按文件名时间戳从新到旧。
  *
- * 为什么不能查 `backups` 表：这个函数是给"库已经打不开"的场景用的——那时
- * `initDatabase()` 都抛错了，任何查库的路径都不可用。用文件名里的 ISO 时间戳排序
- * （`shopilot-YYYY-MM-DDTHH-mm-ss[-label].db`），`pre-restore` 是后拍的所以天生最新。
+ * 启动自愈必须能"跳过损坏的最新备份、继续试下一份"——只探测最新一份时，一份坏文件
+ * 就等于放弃所有可用备份（2026-11-29 审查）。
  */
-export function latestBackupFileOnDisk(): string | null {
+export function backupFilesOnDisk(): string[] {
   try {
     const dir = backupsDir()
     const files = require('fs').readdirSync(dir) as string[]
-    const candidates = files
+    return files
       .filter((f) => /^shopilot-.*\.db$/.test(f))
       .map((f) => {
-        const m = /^shopilot-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2})/.exec(f)
+        const m = /^shopilot-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(?:-\d{3})?)/.exec(f)
         return { file: join(dir, f), stamp: m ? m[1] : '' }
       })
       .sort((a, b) => (a.stamp < b.stamp ? 1 : -1))
-    const newest = candidates.find((c) => existsSync(c.file))
-    return newest ? newest.file : null
+      .map((c) => c.file)
+      .filter((file) => existsSync(file))
   } catch {
-    return null
+    return []
   }
+}
+
+/** 最新的备份文件（**直接扫盘**，不查库）。 */
+export function latestBackupFileOnDisk(): string | null {
+  return backupFilesOnDisk()[0] || null
+}
+
+/**
+ * 启动自愈换库前，把打不开的当前库原样挪到一旁（db / -wal / -shm 一起）。
+ *
+ * 为什么必须留：启动失败提示写着「当前库会留在原处，不会被删除」，但旧实现直接用备份
+ * rename 覆盖，等于把用户故障库里的数据永久抹掉。真正该做的是另存一份供事后修复，
+ * 再用备份启动。挪不动就抛错——宁可恢复失败，也不能在"承诺保留"的文案下丢库。
+ */
+function preserveFailedDatabase(dbPath: string): string | null {
+  if (!existsSync(dbPath)) return null
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+  const target = `${dbPath}.failed-${stamp}`
+  renameSync(dbPath, target)
+  for (const ext of ['-wal', '-shm']) {
+    try {
+      if (existsSync(dbPath + ext)) renameSync(dbPath + ext, target + ext)
+    } catch { /* 单独文件挪不动不阻塞主库已挪走的事实 */ }
+  }
+  return target
 }
 
 /**
@@ -365,20 +391,26 @@ export function latestBackupFileOnDisk(): string | null {
  *
  * 注意：调用方负责"换库前先关闭现有连接"，并在成功后重新 `initDatabase()`。
  */
-export function recoverDatabaseFromLatestBackup(dbPath: string): { restoredFrom: string } {
-  const file = latestBackupFileOnDisk()
-  if (!file) throw new Error('BACKUP_NOT_FOUND')
-  // 换之前先用流式哈希与 integrity_check 验证，别把损坏的备份换成主库
+export function recoverDatabaseFromLatestBackup(dbPath: string): { restoredFrom: string; preservedFailedDb: string | null } {
+  const candidates = backupFilesOnDisk()
+  if (!candidates.length) throw new Error('BACKUP_NOT_FOUND')
+  // 换之前先用流式哈希与 integrity_check 验证，别把损坏的备份换成主库；
+  // 最新一份坏了就继续试更旧的，不能因为一份坏文件放弃全部备份。
   const Database = require('better-sqlite3')
-  const probe = new Database(file, { readonly: true })
-  try {
-    const integrity = probe.pragma('integrity_check', { simple: true })
-    if (integrity !== 'ok') throw new Error('BACKUP_INTEGRITY_FAILED')
-  } finally {
-    probe.close()
+  let source: string | null = null
+  for (const file of candidates) {
+    let probe: any = null
+    try {
+      probe = new Database(file, { readonly: true })
+      if (probe.pragma('integrity_check', { simple: true }) === 'ok') { source = file; break }
+    } catch { /* 这一份打不开，试下一份 */ } finally {
+      try { probe?.close() } catch { /* 关闭失败不影响继续探测 */ }
+    }
   }
-  atomicReplaceDb(file, dbPath)
-  return { restoredFrom: file }
+  if (!source) throw new Error('BACKUP_INTEGRITY_FAILED')
+  const preservedFailedDb = preserveFailedDatabase(dbPath)
+  atomicReplaceDb(source, dbPath)
+  return { restoredFrom: source, preservedFailedDb }
 }
 
 /**

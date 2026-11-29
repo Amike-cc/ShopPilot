@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import {
   PRODUCT_MAIN_MAX_RESULTS,
   PRODUCT_MAIN_MAX_SOURCES,
@@ -121,7 +121,11 @@ export function useProductMainImage() {
   let lastRequest: ProductMainRequest | null = null
   let historyLoaded = false
   let persistTimer: ReturnType<typeof setTimeout> | null = null
-  let activeCancelKey = ''
+  /**
+   * 必须是 ref：`cancelable` 是 computed，而 busy 在"取 key 之前"就置 true（防双击）。
+   * 非响应式 key 会让计算属性先读到空值且不再重算，取消按钮永远不出现（2026-11-29 验收实测）。
+   */
+  const activeCancelKey = ref('')
   let cancelRequested = false
 
   const model = computed(() => config.value?.imageModel || '')
@@ -131,7 +135,7 @@ export function useProductMainImage() {
   const styleLabel = computed(() => productMainStyleLabel(style.value))
   const goalLabel = computed(() => productMainGoalLabel(goal.value))
   const canRetry = computed(() => Boolean(lastRequest) && !busy.value)
-  const cancelable = computed(() => busy.value && Boolean(activeCancelKey))
+  const cancelable = computed(() => busy.value && Boolean(activeCancelKey.value))
 
   function id(prefix: string): string {
     seq += 1
@@ -416,9 +420,13 @@ export function useProductMainImage() {
       inputError.value = '请先上传至少 1 张商品实拍图'
       return
     }
+    // 从入口检查到 runGeneration 内部 busy=true 之间隔着 reloadConfig 的异步窗口：
+    // 快速双击/回车会在这里再次通过 busy 检查，发两次付费请求。先占位，失败路径复位。
+    busy.value = true
     await reloadConfig()
     if (!configured.value) {
       configError.value = '生图接口未配置或凭据不完整，请点右上角「模型设置」补齐后再试。'
+      busy.value = false
       return
     }
 
@@ -437,7 +445,7 @@ export function useProductMainImage() {
       sources: sources.value.slice()
     }
     const sourceImages = toSourceImages(request)
-    if (!sourceImages) return
+    if (!sourceImages) { busy.value = false; return }
     await runGeneration(request, sourceImages, '正在生成商品主图…')
   }
 
@@ -456,7 +464,7 @@ export function useProductMainImage() {
     busy.value = true
     phase.value = phaseText
     const cancelKey = `pm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-    activeCancelKey = cancelKey
+    activeCancelKey.value = cancelKey
     cancelRequested = false
     try {
       const result = await window.shopilot.ai.generateImage({
@@ -505,7 +513,7 @@ export function useProductMainImage() {
       error.value = e instanceof Error ? e.message : String(e)
       say(`生成失败：${error.value}`, true)
     } finally {
-      if (activeCancelKey === cancelKey) activeCancelKey = ''
+      if (activeCancelKey.value === cancelKey) activeCancelKey.value = ''
       busy.value = false
       phase.value = ''
     }
@@ -524,7 +532,7 @@ export function useProductMainImage() {
   }
 
   async function cancel(): Promise<void> {
-    const key = activeCancelKey
+    const key = activeCancelKey.value
     if (!busy.value || !key) return
     cancelRequested = true
     phase.value = '正在取消…'
@@ -551,6 +559,11 @@ export function useProductMainImage() {
       say(`保存失败：${e instanceof Error ? e.message : String(e)}`, true)
     }
   }
+
+  // 页面卸载后不要再把延迟写入触发的 IPC 打到已销毁的组件上下文上（防抖定时器要清掉）。
+  onBeforeUnmount(() => {
+    if (persistTimer) { clearTimeout(persistTimer); persistTimer = null }
+  })
 
   return {
     productName,

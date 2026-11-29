@@ -215,10 +215,13 @@
             </label>
             <span v-if="references.length" class="ci-ref-count">{{ references.length }}/{{ CHAT_IMAGE_MAX_REFERENCES }} 参考图</span>
             <span class="ci-bar-spacer"></span>
-            <button v-if="busy" type="button" class="ci-send-round cancel" data-test="chat-image-cancel" :disabled="!cancelable" :title="cancelable ? '取消本次生成' : '正在收尾'" @click="cancel">
+            <!-- 只有"真的可取消"（请求已开始、cancelKey 已拿到）才显示取消键：
+                 准备阶段（读配置/校验参考图）busy 已为 true，但此时点取消没有任何对象，
+                 显示一个禁用按钮只会让用户以为"点了没反应"（2026-11-29 验收实测）。 -->
+            <button v-if="cancelable" type="button" class="ci-send-round cancel" data-test="chat-image-cancel" title="取消本次生成" @click="cancel">
               <AppIcon name="close" :size="15" />
             </button>
-            <button v-else type="button" class="ci-send-round" data-test="chat-image-send" :disabled="!draft.trim() || !configured" title="发送（Enter / Ctrl+Enter；Shift+Enter 换行）" aria-label="发送" @click="sendMessage">
+            <button v-else type="button" class="ci-send-round" data-test="chat-image-send" :disabled="busy || !draft.trim() || !configured" :title="busy ? '正在准备本次生成…' : '发送（Enter / Ctrl+Enter；Shift+Enter 换行）'" aria-label="发送" @click="sendMessage">
               <AppIcon name="arrow-up" :size="16" />
             </button>
           </div>

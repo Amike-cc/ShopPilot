@@ -48,8 +48,15 @@ export const useAgentStore = defineStore('agent', {
   },
 
   actions: {
-    async initialize() {
-      if (!initializePromise) {
+    /** 设置浮层关闭后重读"是否已配置 Key"：否则刚保存完仍显示「待配置 AI」。 */
+    async refreshAiConfigured() {
+      try {
+        const ai = await window.shopilot.ai.configGet()
+        this.aiConfigured = !!(ai.ok && ai.data?.hasKey)
+      } catch { /* 读失败保持原状态，不把已配置误报成未配置 */ }
+    },
+
+    async initialize() {      if (!initializePromise) {
         const loading = (async () => {
           if (!this.uiLoaded) {
             const result = await window.shopilot.agent.uiGet()
@@ -61,8 +68,13 @@ export const useAgentStore = defineStore('agent', {
                 text: item.summary,
                 at: item.at
               }))
+              this.uiLoaded = true
+            } else {
+              // 读失败时**不**标记 uiLoaded：否则下一次 addMessage/setOrbPosition 会拿默认
+              // state 覆盖磁盘上的历史会话（一次瞬时失败 → 记录被清空）。界面照常可用，
+              // 只是本轮不持久化；下次进入页面会重新尝试读取。
+              this.uiLoaded = false
             }
-            this.uiLoaded = true
           }
           if (this.aiConfigured === null) {
             try {
@@ -81,6 +93,9 @@ export const useAgentStore = defineStore('agent', {
           if (initializePromise === loading) initializePromise = null
           throw error
         }
+        // UI 状态没读到（瞬时失败）不算初始化完成：下次进入页面要能重试，
+        // 不能因为 Promise 已缓存就永远不再读。
+        if (!this.uiLoaded) initializePromise = null
       } else await initializePromise
     },
 

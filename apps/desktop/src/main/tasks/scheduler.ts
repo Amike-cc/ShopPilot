@@ -17,6 +17,8 @@ const fireEveryMs = new Map<string, number>()
 export function startScheduler(): void {
   if (timer) return
   timer = setInterval(tick, 1000)
+  // 常驻节拍不能单独把进程留在后台（退出流程仍会显式 stopScheduler）
+  if (typeof timer.unref === 'function') timer.unref()
 }
 
 export function stopScheduler(): void {

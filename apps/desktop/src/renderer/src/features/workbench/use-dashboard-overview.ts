@@ -578,6 +578,8 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
   watch([period, selectedPlatform], () => { void loadCollectedMetrics() })
   // 采集每 10 分钟一轮：停在总览页时定时刷新一次，用户不用手动点"刷新数据"
   let collectedTimer: number | undefined
+/** 组件是否已卸载：await 之后的收尾（定时器/事件订阅）据此放弃。 */
+let disposed = false
   function scheduleCollectedRefresh() {
     if (collectedTimer) window.clearInterval(collectedTimer)
     collectedTimer = window.setInterval(() => { if (!document.hidden) void loadCollectedMetrics() }, 5 * 60 * 1000)
@@ -592,6 +594,8 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
 
   onMounted(async () => {
     await loadDashboardData()
+    // 数据加载是异步的：组件可能在等待期间已卸载，此时再挂定时器/订阅就会泄漏到页面之外。
+    if (disposed) return
     scheduleCollectedRefresh()
     // Vite 预览页没有 Electron preload，事件订阅会抛错（与拆分前一致：预览模式下不订阅）。
     if (!window.shopilot) return
@@ -599,6 +603,7 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
     stopStoreWatch = watch(() => ws.stores.map(store => `${store.id}:${store.status}`).join('|'), () => { void loadSnapshots(); void loadCollectedMetrics() })
   })
   onBeforeUnmount(() => {
+    disposed = true
     if (window.shopilot) window.shopilot.off(EVENT_CHANNELS.SALES_METRICS_RUN_FINISHED, onCollectedRunFinished)
     stopStoreWatch?.()
     if (collectedTimer) window.clearInterval(collectedTimer)

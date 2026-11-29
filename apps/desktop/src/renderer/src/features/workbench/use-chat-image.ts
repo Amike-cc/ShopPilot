@@ -46,6 +46,11 @@ export interface ChatImageMessage {
   at: number
   /** 用户这一轮附带的参考图（用于回显；可能多张） */
   references?: ChatImageAttachment[]
+  /**
+   * 这一轮附带的参考图张数。会话持久化只存文字/参数（base64 太大），
+   * 恢复后靠它判断"原参数重试"是否缺少参考图，而不是静默按纯文字重发。
+   */
+  referenceCount?: number
   params?: ChatImageRequestParams
   /**
    * 产生这条结果的提示词原文（助手消息）。
@@ -82,6 +87,7 @@ interface StoredMessage {
   canceled?: boolean
   error?: string
   errorCode?: string
+  referenceCount?: number
   images?: StoredImage[]
 }
 
@@ -128,6 +134,11 @@ function errorCodeOf(error: unknown): string {
   return match?.[1] || ''
 }
 
+/** 这一轮实际带了几张参考图：内存里优先，恢复出来的消息只有计数。 */
+function referenceCountOf(message: ChatImageMessage): number {
+  return message.references?.length ?? message.referenceCount ?? 0
+}
+
 export function useChatImage() {
   const messages = ref<ChatImageMessage[]>([])
   const draft = ref('')
@@ -152,7 +163,12 @@ export function useChatImage() {
   let persistTimer: ReturnType<typeof setTimeout> | null = null
   let draftTimer: ReturnType<typeof setTimeout> | null = null
   let elapsedTimer: ReturnType<typeof setInterval> | null = null
-  let activeCancelKey = ''
+  /**
+   * 当前可取消请求的 key。必须是 ref：`cancelable` 是 computed，若 key 是非响应式变量，
+   * 只有 busy 变化时才重算——而 busy 现在在"取 key 之前"就置 true（防双击），
+   * 计算属性会先读到空 key 且不再重算，取消按钮就永远不出现（2026-11-29 验收实测）。
+   */
+  const activeCancelKey = ref('')
   let cancelRequested = false
 
   const model = computed(() => config.value?.imageModel || '')
@@ -196,6 +212,7 @@ export function useChatImage() {
         ...(message.canceled ? { canceled: true } : {}),
         ...(message.error ? { error: message.error } : {}),
         ...(message.errorCode ? { errorCode: message.errorCode } : {}),
+        ...(referenceCountOf(message) ? { referenceCount: referenceCountOf(message) } : {}),
         ...(message.images?.length
           ? { images: message.images.map(image => ({ assetId: image.assetId, model: image.model, elapsedMs: image.elapsedMs })) }
           : {})
@@ -295,6 +312,7 @@ export function useChatImage() {
         ...(message.canceled ? { canceled: true } : {}),
         ...(message.error ? { error: String(message.error) } : {}),
         ...(message.errorCode ? { errorCode: String(message.errorCode) } : {}),
+        ...(Number(message.referenceCount) > 0 ? { referenceCount: Number(message.referenceCount) } : {}),
         images: (message.images || []).map(image => ({
           url: '',
           model: String(image.model || '—'),
@@ -412,9 +430,13 @@ export function useChatImage() {
     if (!text || busy.value) return
     notice.value = ''
     noticeIsError.value = false
+    // 先占位再 await：入口检查与下方 busy=true 之间隔着两次网络/IPC 往返，
+    // 快速双击或回车会重复通过检查，发两次付费生图（2026-11-29 审查）。
+    busy.value = true
     await reloadConfig()
     if (!configured.value) {
       configError.value = '生图接口未配置或凭据不完整，请点右上角「模型设置」补齐后再试。'
+      busy.value = false
       return
     }
 
@@ -428,6 +450,7 @@ export function useChatImage() {
       const source = chatImageSourceFromDataUrl(attachment.dataUrl, attachment.name)
       if (!source) {
         say(`第 ${index + 1} 张参考图数据无效，请重新上传`, true)
+        busy.value = false
         return
       }
       sourceImages.push(source)
@@ -441,7 +464,8 @@ export function useChatImage() {
         role: 'user',
         text,
         at: Date.now(),
-        references: attachments.map(item => ({ ...item }))
+        references: attachments.map(item => ({ ...item })),
+        referenceCount: attachments.length
       })
       draft.value = ''
       references.value = []
@@ -453,7 +477,7 @@ export function useChatImage() {
     activePrompt.value = text
     startElapsed()
     const cancelKey = `ci-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-    activeCancelKey = cancelKey
+    activeCancelKey.value = cancelKey
     cancelRequested = false
     try {
       const result = await window.shopilot.ai.generateImage({
@@ -474,6 +498,7 @@ export function useChatImage() {
             at: Date.now(),
             prompt: text,
             references: attachments.map(item => ({ ...item })),
+            referenceCount: attachments.length,
             params: {
               model: String(requestedModel || '—'),
               ratio: requestedRatio,
@@ -507,6 +532,7 @@ export function useChatImage() {
         at: Date.now(),
         prompt: text,
         references: attachments.map(item => ({ ...item })),
+        referenceCount: attachments.length,
         params: {
           model: String(data.model || requestedModel || '—'),
           ratio: requestedRatio,
@@ -527,6 +553,7 @@ export function useChatImage() {
         at: Date.now(),
         prompt: text,
         references: attachments.map(item => ({ ...item })),
+        referenceCount: attachments.length,
         params: {
           model: String(requestedModel || '—'),
           ratio: requestedRatio,
@@ -538,7 +565,7 @@ export function useChatImage() {
       })
       schedulePersist()
     } finally {
-      if (activeCancelKey === cancelKey) activeCancelKey = ''
+      if (activeCancelKey.value === cancelKey) activeCancelKey.value = ''
       busy.value = false
       phase.value = ''
       activePrompt.value = ''
@@ -547,7 +574,7 @@ export function useChatImage() {
   }
 
   async function cancel(): Promise<void> {
-    const key = activeCancelKey
+    const key = activeCancelKey.value
     if (!busy.value || !key) return
     cancelRequested = true
     phase.value = '正在取消…'
@@ -558,7 +585,7 @@ export function useChatImage() {
     }
   }
 
-  const cancelable = computed(() => busy.value && Boolean(activeCancelKey))
+  const cancelable = computed(() => busy.value && Boolean(activeCancelKey.value))
 
   async function send(): Promise<void> {
     await submit(draft.value)
@@ -571,6 +598,14 @@ export function useChatImage() {
     const text = String(target.prompt || (target.role === 'user' ? target.text : '') || '').trim()
     if (!text) {
       say('这条消息没有记录提示词，无法重试；请重新描述一次', true)
+      return
+    }
+    /**
+     * 会话持久化不存参考图（base64 太大）。恢复后点「按原参数重试」若静默按纯文字重发，
+     * 出来的图与用户当初参考的商品无关、还会产生费用。缺参考图时明确要求重新添加。
+     */
+    if ((target.referenceCount || 0) > 0 && !(target.references?.length)) {
+      say('这条记录的参考图没有被保存（会话只持久化文字与参数）。请重新添加参考图后再试，避免生成与原图无关的结果。', true)
       return
     }
     await submit(text, {

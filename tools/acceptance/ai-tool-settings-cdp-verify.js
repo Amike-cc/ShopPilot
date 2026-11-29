@@ -198,6 +198,33 @@ async function main() {
     check('「获取生图模型」能拉到列表并出现可选模型（mock 返回 2 个）',
       models.found && models.note.includes('已获取 2 个生图模型') && models.options >= 3, JSON.stringify(models))
 
+    /*
+     * 浮层关闭守卫：点右上角 × / 点遮罩会直接 emit('close')，
+     * 0.9.51 在这里绕过了未保存确认；本版补上外层守卫。
+     */
+    const modalGuard = await ui.eval(`
+      const el = document.querySelector('[data-test="image-ai-endpoint"]')
+      if (!el) return { setup: false }
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(el, 'http://127.0.0.1:${MOCK_PORT}/v1/dirty')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      await new Promise(r => setTimeout(r, 150))
+      window.confirm = () => false
+      document.querySelector('.sm-card .sm-close').click()
+      await new Promise(r => setTimeout(r, 300))
+      const stayed = {
+        modal: Boolean(document.querySelector('.sm-card')),
+        endpoint: document.querySelector('[data-test="image-ai-endpoint"]')?.value || ''
+      }
+      window.confirm = () => true
+      document.querySelector('.sm-overlay').click()
+      await new Promise(r => setTimeout(r, 900))
+      return { setup: true, stayed, closedByOverlay: !document.querySelector('.sm-card') }
+    `)
+    check('浮层关闭时未保存修改会确认，取消则留在浮层且草稿保留',
+      modalGuard.setup && modalGuard.stayed.modal === true && modalGuard.stayed.endpoint.endsWith('/v1/dirty'), JSON.stringify(modalGuard))
+    check('确认后点击遮罩可以关闭浮层', modalGuard.setup && modalGuard.closedByOverlay === true, JSON.stringify(modalGuard))
+
     const closed = await ui.eval(`
       const closeBtn = document.querySelector('.sm-card .sm-close')
       if (closeBtn) closeBtn.click()

@@ -8,10 +8,11 @@ const APPS_PAGE = readFileSync(resolve('apps/desktop/src/renderer/src/features/w
 const ACCEPTANCE = readFileSync(resolve('tools/acceptance/tax-report-real-verify.mjs'), 'utf8')
 
 describe('涉税信息独立页面与功能模块', () => {
-  it('侧栏入口、路由映射和页面标题独立于发票中心', () => {
+  it('工作台入口、路由映射和页面标题独立于发票中心', () => {
     expect(DASHBOARD).toContain("{ key: 'tax', label: '涉税信息'")
-    expect(DASHBOARD).toContain("navigateTo(item.key as DashboardPage)")
-    expect(DASHBOARD).toContain("else if (page === 'tax') activeNav.value = '涉税信息'")
+    expect(DASHBOARD).toContain('chooseAppFromMenu(item.key)')
+    expect(DASHBOARD).toContain('navigateTo(key as DashboardPage)')
+    expect(DASHBOARD).toContain("tax: '涉税信息'")
     expect(DASHBOARD).toContain('activePage === \'tax\'')
     expect(DASHBOARD).toContain('mode="tax"')
     expect(DATA_PAGE).toContain("type DataMode = 'analytics' | 'invoices' | 'tax'")

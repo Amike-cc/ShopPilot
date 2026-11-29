@@ -6,7 +6,7 @@
         <h1>AI 电商助手</h1>
         <p>按经营诊断、商品文案、客服话术、活动策划、数据分析等场景给出可执行建议；可显式带入店铺名称与平台作为背景。助手只提供文字建议，不读取平台数据，也不执行任何操作。</p>
       </div>
-      <AiToolSettings title="AI 电商助手 · 模型设置" :sections="['text']" />
+      <AiToolSettings title="AI 电商助手 · 模型设置" :sections="['text']" @closed="agent.refreshAiConfigured()" />
     </header>
     <div class="assistant-page-panel">
       <AgentDrawer embedded title="AI 电商助手" />

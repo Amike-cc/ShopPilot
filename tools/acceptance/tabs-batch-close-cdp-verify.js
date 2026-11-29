@@ -352,10 +352,9 @@ async function main() {
         reopenedAfterZero.stateCount === 1 && reopenedAfterZero.visibleMainTabs === 1,
       json(reopenedAfterZero))
 
-    // ---------- 4) 边界：关到 0 个 = 浏览器整体关闭（既有语义：标签数 0 → 店铺浏览器收起） ----------
-    // 关掉最后一个标签后 surface 会随 browserHostMounted=false 卸载，快捷键监听随之消失；
-    // 所以"0 个标签再按快捷键"不可达，正确断言是：浏览器宿主消失、应用无残留确认框、无崩溃。
-    // 自动创建的首页算第一张，这里再补一张即可覆盖“从 0 恢复后继续新建”路径。
+    // ---------- 4) 边界：关到 0 个 = 标签清零 ----------
+    // Chrome 外壳下宿主常驻（切应用页只隐藏、不卸载），所以"整体收起"已不是当前语义；
+    // 正确断言是：标签清零、无残留确认框、应用不崩溃（宿主与 webview 仍可恢复）。
     for (let i = 0; i < 1; i++) {
       await ui_(`return await window.shopilot.browser.tab.create(${json(aId)}, 'http://127.0.0.1:${SITE}/?z=${i}')`)
     }
@@ -368,12 +367,12 @@ async function main() {
       await new Promise(r => setTimeout(r, 600))
       return {
         title,
-        hostGone: !document.querySelector('[data-test="dashboard-browser-host"]'),
+        hostMounted: !!document.querySelector('[data-test="dashboard-browser-host"]'),
         confirmGone: !document.querySelector('[data-test="tabs-close-confirm"]')
       }
     `)
-    check('只剩 2 个时 Ctrl+Shift+W 确认关闭 → 标签清零、浏览器整体收起、无残留确认框',
-      /关闭全部的 2 个标签页/.test(closeToZero.title) && closeToZero.hostGone === true && closeToZero.confirmGone === true,
+    check('只剩 2 个时 Ctrl+Shift+W 确认关闭 → 标签清零、宿主常驻、无残留确认框',
+      /关闭全部的 2 个标签页/.test(closeToZero.title) && closeToZero.hostMounted === true && closeToZero.confirmGone === true,
       json(closeToZero))
 
     // ---------- 5) 快捷键：Ctrl+Shift+W 关闭全部 / Ctrl+Alt+W 关闭其他（都要确认） ----------
@@ -436,27 +435,18 @@ async function main() {
     //
     // 这条链路在渲染层那侧带 `if (!props.active || ...) return` 守卫（DashboardBrowserSurface
     // 的 onTabCloseRequested），而渲染层自己的 onBrowserKeydown **没有**这个守卫——所以：
-    //   · 必须先把浏览器表面**真的激活**（走用户路径：店铺管理 → 打开工作区），再注入真实按键；
-    //   · 绝不能用「给渲染层 dispatchEvent」绕过守卫，否则 props.active 判断被挪错位置时本套仍全绿，
-    //     而用户按快捷键会静默失效（主进程已 preventDefault，连默认行为都拿不到）。
+    //   · 先确保处于浏览器视图（Chrome 外壳下宿主常驻，点店铺页签即可回到浏览器页）；
+    //   · 绝不能用「给渲染层 dispatchEvent」绕过 props.active 守卫，否则主进程转发链路失效时本套仍全绿。
     const activated = await ui_(`
-      const nav = [...document.querySelectorAll('.dashboard-nav-item')].find(el => (el.textContent || '').includes('店铺管理'))
-      if (!nav) return { ok: false, why: 'no-nav' }
-      nav.click()
-      await new Promise(r => setTimeout(r, 600))
-      const card = [...document.querySelectorAll('article.unified-store-card')].find(el => (el.textContent || '').includes('标签验收A'))
-      if (!card) return { ok: false, why: 'no-card' }
-      const open = [...card.querySelectorAll('button')].find(b => (b.textContent || '').includes('打开工作区'))
-      if (!open) return { ok: false, why: 'no-open-button' }
-      open.click()
-      const deadline = Date.now() + 12000
-      while (Date.now() < deadline) {
-        const host = document.querySelector('[data-test="dashboard-browser-host"]')
-        if (host && host.classList.contains('active')) return { ok: true, active: true }
-        await new Promise(r => setTimeout(r, 220))
-      }
       const host = document.querySelector('[data-test="dashboard-browser-host"]')
-      return { ok: false, why: 'host-not-active', present: !!host, active: host ? host.classList.contains('active') : null }
+      const tab = document.querySelector('.chrome-tab[data-tab-id]')
+      if (tab) tab.click()
+      await new Promise(r => setTimeout(r, 500))
+      return {
+        ok: !!host && host.classList.contains('active') && !!document.querySelector('[data-test="dashboard-browser-viewport"]'),
+        active: !!host && host.classList.contains('active'),
+        tabClicked: !!tab
+      }
     `)
     check('浏览器表面真实激活（props.active 为真，页面内快捷键链路的前置条件）',
       activated.ok === true && activated.active === true, json(activated))
@@ -771,12 +761,31 @@ async function main() {
       await sleep(250)
     }
     check('内部采集只执行本地页面读取路径并结束', finishedRun?.status === 'succeeded', json(finishedRun))
-    if (cInternalTab) await ui_(`return await window.shopilot.browser.tab.close(${json(cId)}, ${json(cInternalTab.id)})`)
-    const cStateAfterInternalClose = await ui_(`
+    // 采集专用页（internal）是系统管理的运行页：IPC 明确拒绝用户单页关闭，
+    // 正确清理入口是关闭整个店铺浏览器（任务运行页按店缓存复用，不能随手关掉）。
+    const internalClose = cInternalTab ? await ui_(`
+      const refused = await window.shopilot.browser.tab.close(${json(cId)}, ${json(cInternalTab.id)})
       const state = await window.shopilot.browser.state()
-      return state.ok && !state.data.stores.some(item => item.storeId === ${json(cId)})
-    `)
-    check('关闭内部标签后 C 店空 browserState 正常清理', cStateAfterInternalClose === true, String(cStateAfterInternalClose))
+      const store = state.ok ? state.data.stores.find(item => item.storeId === ${json(cId)}) : null
+      return {
+        refused: refused.ok === false && /系统管理|不允许关闭/.test(refused.error?.message || ''),
+        retained: !!store && (store.tabs || []).some(tab => tab.internal === true)
+      }
+    `) : { refused: false, retained: false }
+    check('采集专用页拒绝用户单页关闭并保持登记（系统管理模式）',
+      internalClose.refused === true && internalClose.retained === true,
+      json(internalClose))
+
+    await ui_(`return await window.shopilot.browser.close(${json(cId)})`)
+    let cStateAfterInternalClose = false
+    for (let i = 0; i < 20 && !cStateAfterInternalClose; i++) {
+      cStateAfterInternalClose = await ui_(`
+        const state = await window.shopilot.browser.state()
+        return state.ok && !state.data.stores.some(item => item.storeId === ${json(cId)})
+      `)
+      if (!cStateAfterInternalClose) await sleep(150)
+    }
+    check('关闭店铺浏览器后 C 店 browserState 正常清理', cStateAfterInternalClose === true, String(cStateAfterInternalClose))
 
   } finally {
     try { ui?.close() } catch { /* ignore */ }
