@@ -46,7 +46,7 @@ export interface Tab {
   orderIndex: number
   /**
    * 最近一次成为活动标签的时间（进程内 LRU 依据）。
-   * 不落库：重启后由活动页重新记一次即可；后台标签保活是"这一次使用"的内存策略。
+   * 同时写入 tabs.last_active_at：关闭店铺再回来时用它决定恢复后激活哪一张。
    */
   lastActiveAt?: number
   /**

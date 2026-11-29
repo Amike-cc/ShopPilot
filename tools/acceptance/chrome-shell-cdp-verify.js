@@ -378,6 +378,12 @@ async function main() {
       json(ai))
 
     // ---------- 10. 店铺 chip 切店 ----------
+    // 先给 A 店多开一张标签：切走再切回时，标签必须全部保留，活动页按原 URL 重新加载。
+    await ui.eval(`
+      await window.shopilot.browser.tab.create(${json(created.a)}, 'http://127.0.0.1:${SITE}/mock?preserve=1')
+      await new Promise(r => setTimeout(r, 1000))
+      return true
+    `)
     const switchStore = await ui.eval(`
       document.querySelector('[data-test="chrome-store-chip"]')?.click()
       await new Promise(r => setTimeout(r, 250))
@@ -393,6 +399,40 @@ async function main() {
     check('店铺 chip 菜单可切换到另一家店，标签栏跟随',
       switchStore.options === 2 && switchStore.targetId !== '' && switchStore.chip === '柚子货货' && switchStore.displayed === created.b,
       json(switchStore))
+
+    const restoredTabs = await ui.eval(`
+      document.querySelector('[data-test="chrome-store-chip"]')?.click()
+      await new Promise(r => setTimeout(r, 250))
+      document.querySelector('[data-test="store-card"][data-store-id="${created.a}"]')?.click()
+      await new Promise(r => setTimeout(r, 1500))
+      const state = await window.shopilot.browser.state()
+      const store = state.ok ? state.data.stores.find(item => item.storeId === ${json(created.a)}) : null
+      const tabs = (store?.tabs || []).filter(tab => tab.internal !== true).sort((a, b) => a.orderIndex - b.orderIndex)
+      const active = tabs.find(tab => tab.id === store?.activeTabId)
+      let domUrl = ''
+      for (let i = 0; i < 30; i++) {
+        const el = document.querySelector('.dashboard-browser-webview.active')
+        try { domUrl = el?.getURL?.() || '' } catch { domUrl = '' }
+        if (domUrl.includes('preserve=1')) break
+        await new Promise(r => setTimeout(r, 200))
+      }
+      return {
+        displayed: state.ok ? state.data.displayedStoreId : '',
+        count: tabs.length,
+        urls: tabs.map(tab => tab.url),
+        activeUrl: active?.url || '',
+        activeGuest: active?.guestAttached === true,
+        domUrl,
+        tabBar: [...document.querySelectorAll('.chrome-tab[data-tab-id]')].map(tab => tab.getAttribute('data-tab-id'))
+      }
+    `, 20000)
+    check('切回店铺恢复全部标签，并按原 URL 重新加载活动页',
+      restoredTabs.displayed === created.a && restoredTabs.count === 2 &&
+        restoredTabs.urls.some(url => String(url).includes('preserve=1')) &&
+        String(restoredTabs.activeUrl).includes('preserve=1') &&
+        String(restoredTabs.domUrl).includes('preserve=1') &&
+        restoredTabs.tabBar.length === 2,
+      json(restoredTabs))
 
     // ---------- 11. 设置页签打开/关闭 ----------
     const settings = await ui.eval(`

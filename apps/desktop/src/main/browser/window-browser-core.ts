@@ -31,6 +31,7 @@ import { logMain } from '../services/logger'
 import { isStoreDownloadActive } from './download-manager'
 import { planTabClose } from './tab-close-plan'
 import { selectKeepAliveTabIds } from './tab-keep-alive'
+import { restoreTabsFromRows } from './tab-restore'
 import { peekClosedTab, popClosedTab, pushClosedTab, shouldRememberClosedTab } from './closed-tab-stack'
 import type { ClosedTabEntry } from './closed-tab-stack'
 import {
@@ -393,7 +394,7 @@ export function openStoreBrowser(storeId: string, opts: { display?: boolean; sou
       if (currentStatus === StoreStatus.OFFLINE || currentStatus === StoreStatus.INCOMPLETE || currentStatus === StoreStatus.PROXY_ERROR) {
         updateStoreStatus(storeId, StoreStatus.LAUNCHING)
       }
-      createFreshStoreTab(storeId)
+      openInitialStoreTabs(storeId)
       // 打开浏览器只代表 Session 已建立，不能据此推断平台已登录——但**同样不能据此断言未登录**。
       // 只有平台适配器给出明确证据才会切换为 online / needs_login（见 markBrowserWindowState）。
       markBrowserWindowState(storeId)
@@ -524,7 +525,9 @@ function effectiveViewport(): ViewportBounds {
 }
 
 /**
- * 关闭店铺浏览器：销毁其全部标签页 view，并清理标签元数据（下次开店创建干净首页）。
+ * 关闭店铺浏览器：销毁其全部标签页 view 与内存状态，但**保留 tabs 表里的标签行**。
+ * 下次打开同一店铺会按这些行恢复标签并重新加载页面（2026-11-30 用户要求）。
+ * 店铺被彻底删除时由 tabs.store_id 的 ON DELETE CASCADE 清理。
  */
 export function closeStoreBrowser(storeId: string): void {
   clearStoreReapTimer(storeId)
@@ -545,9 +548,8 @@ export function closeStoreBrowser(storeId: string): void {
   const state = browserStates.get(storeId)
   if (!state) return
 
-  // 不再为"下次恢复"保存标签（2026-10-16 用户要求：离开即关、回来保持干净）：
-  // 直接清掉本店标签行，免得留一堆永远不会被恢复的陈旧 URL。
-  getDatabase().prepare('DELETE FROM tabs WHERE store_id = ?').run(storeId)
+  // 不再 DELETE tabs：标签行是下次打开时恢复标签的唯一依据。
+  // 用户在标签栏主动关闭某个标签时仍走 closeTab 删除单行；彻底删除店铺走 FK 级联。
   state.tabs.forEach(tab => {
     // 后台工作页的隐藏窗口不在 contentView 里，detach 的异步 close 不够：必须显式销毁。
     if (tab.workerWindow && !tab.workerWindow.isDestroyed()) {
@@ -744,7 +746,6 @@ export function createTab(storeId: string, url?: string, opts: { activate?: bool
     title: '新标签页',
     isPinned: false,
     orderIndex: state.tabs.size,
-    lastActiveAt: Date.now(),
     guestAttached: false,
     internal: opts.internal === true
   }
@@ -1192,7 +1193,7 @@ export function closeTab(storeId: string, tabId: string): void {
   const hasInternalTabs = Array.from(state.tabs.values()).some(item => item.internal === true)
   if (!hasVisibleTabs && !hasInternalTabs) {
     // 关闭最后一个可见标签时释放空 browserState/WebContents；店铺 Session、Cookie 和持久化
-    // 会话数据不在这里清理。下次打开由 openStoreBrowser 统一创建干净首页。
+    // 会话数据不在这里清理。此时该店 tabs 行也已被 closeTab 清空，下次打开会新建首页。
     closeStoreBrowser(storeId)
     return
   }
@@ -1761,11 +1762,41 @@ export function getDisplayedStoreId(): string | null {
 }
 
 /**
- * 打开店铺时建**一张干净的后台首页**（2026-10-16 用户要求：离开即关、回来保持干净）。
+ * 打开店铺时恢复上次保留的标签页（2026-11-30 用户要求：离开后保留、回来重新加载）。
  *
- * 此前这里从库里恢复上次的全部标签（§4.3 重启恢复），现在不再恢复任何旧标签——
- * 开哪家店都只给一张它的后台地址；地址非法时 createTab 自己会退化成 about:blank。
- * 顺带清掉该店的旧标签行：它们已经没有恢复意义，留着只会越积越多。
+ * 旧口径（2026-10-16）是离开即关、回来只给一张干净首页；现在改为：
+ *   · 关闭店铺浏览器只销毁 guest/内存状态，**保留 tabs 表里的标签行**；
+ *   · 再次打开时按 order_index 恢复标签，活动页取 last_active_at 最新的一张；
+ *   · URL 只在库里保存安全地址（非法 scheme 仍退化为 about:blank）；
+ *   · 真正导航由渲染层挂载活动 tab 的 guest 后，用 registerWebview 返回的 pendingUrl 触发。
+ *
+ * 没有任何标签行时才创建一张店铺后台首页。
+ */
+function openInitialStoreTabs(storeId: string): void {
+  const db = getDatabase()
+  const rows = db.prepare(`
+    SELECT id, url, title, is_pinned, order_index, last_active_at
+    FROM tabs WHERE store_id = ? ORDER BY order_index ASC, created_at ASC
+  `).all(storeId) as Parameters<typeof restoreTabsFromRows>[0]
+  const state = browserStates.get(storeId)
+  if (!state) return
+
+  if (rows.length > 0) {
+    const restored = restoreTabsFromRows(rows)
+    for (const item of restored.tabs) {
+      state.tabs.set(item.id, { ...item, storeId, guestAttached: false })
+    }
+    state.activeTabId = restored.activeTabId
+    emitTabs(storeId)
+    return
+  }
+
+  createFreshStoreTab(storeId)
+}
+
+/**
+ * 建一张干净的店铺后台首页（仅在没有任何可恢复标签时调用）。
+ * 地址非法时 createTab 自己会退化成 about:blank。
  */
 function createFreshStoreTab(storeId: string): void {
   const db = getDatabase()
@@ -1773,7 +1804,6 @@ function createFreshStoreTab(storeId: string): void {
   const tabId = createTab(storeId, store?.admin_url || undefined)
   const state = browserStates.get(storeId)
   if (state) state.activeTabId = tabId
-  db.prepare('DELETE FROM tabs WHERE store_id = ?').run(storeId)
 }
 
 function saveTabToDatabase(tab: Tab): void {
@@ -1784,14 +1814,14 @@ function saveTabToDatabase(tab: Tab): void {
   const existing = db.prepare('SELECT id FROM tabs WHERE id = ?').get(tab.id)
   if (existing) {
     db.prepare(`
-      UPDATE tabs SET url = ?, title = ?, is_pinned = ?, order_index = ?, updated_at = ?
+      UPDATE tabs SET url = ?, title = ?, is_pinned = ?, order_index = ?, last_active_at = COALESCE(?, last_active_at), updated_at = ?
       WHERE id = ?
-    `).run(tab.url, tab.title, tab.isPinned ? 1 : 0, tab.orderIndex, now, tab.id)
+    `).run(tab.url, tab.title, tab.isPinned ? 1 : 0, tab.orderIndex, tab.lastActiveAt ?? null, now, tab.id)
   } else {
     db.prepare(`
-      INSERT INTO tabs (id, store_id, url, title, is_pinned, order_index, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(tab.id, tab.storeId, tab.url, tab.title, tab.isPinned ? 1 : 0, tab.orderIndex, now, now)
+      INSERT INTO tabs (id, store_id, url, title, is_pinned, order_index, last_active_at, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(tab.id, tab.storeId, tab.url, tab.title, tab.isPinned ? 1 : 0, tab.orderIndex, tab.lastActiveAt ?? null, now, now)
   }
 }
 

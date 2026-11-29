@@ -305,20 +305,21 @@ describe('guest id 就绪等待：读不到 ≠ 失败（用户实报回归）',
     expect(nav).toBeTruthy()
     expect(nav![0]).toContain("if (newUrl !== 'about:blank' || tab.url === 'about:blank')")
     expect(nav![0]).toMatch(/tab\.url = newUrl[\s\S]*saveTabToDatabase\(tab\)/)
-    // 关店路径不再保存 URL（标签行直接删掉），所以"关店时被 about:blank 洗掉"这条路已不存在；
+    // 关店路径保留标签行（2026-11-30 起），所以"关店时被 about:blank 洗掉"更不能再发生；
     // 仍然要守住 did-navigate 那条：guest 首次落 about:blank 不许覆盖待导航的真实 URL
     expect(WINDOW_MANAGER).not.toContain('function saveTabs')
   })
 
-  it('打开店铺只给一张干净的后台首页：不再恢复旧标签（2026-10-16 用户要求）', () => {
-    // 恢复逻辑（restoreTabs/saveTabs）整段移除：离开即关、回来保持干净
-    expect(WINDOW_MANAGER).not.toContain('function restoreTabs')
-    expect(WINDOW_MANAGER).not.toContain('function saveTabs')
+  it('打开店铺恢复上次保留的标签，活动页取最近激活的一张（2026-11-30 用户要求）', () => {
+    expect(WINDOW_MANAGER).toContain('function openInitialStoreTabs')
+    expect(WINDOW_MANAGER).toContain('SELECT id, url, title, is_pinned, order_index, last_active_at')
+    expect(WINDOW_MANAGER).toContain('restoreTabsFromRows(rows)')
+    // 没有任何标签行时才建干净首页
     expect(WINDOW_MANAGER).toContain('function createFreshStoreTab')
     expect(WINDOW_MANAGER).toContain('SELECT admin_url FROM stores WHERE id = ?')
-    // 打开店铺走的是建干净首页那条路
     const openFn = WINDOW_MANAGER.match(/export function openStoreBrowser[\s\S]*?\n\}/)
-    expect(openFn?.[0]).toContain('createFreshStoreTab(storeId)')
+    expect(openFn?.[0]).toContain('openInitialStoreTabs(storeId)')
+    expect(openFn?.[0]).not.toContain('createFreshStoreTab(storeId)')
   })
 
   it('离开店铺就关干净：被任务占用时不打断，等空了再关', () => {
@@ -336,14 +337,16 @@ describe('guest id 就绪等待：读不到 ≠ 失败（用户实报回归）',
     expect(display![0]).toContain("if (source === 'renderer' && previousStoreId && previousStoreId !== storeId) closeStoreWhenIdle(previousStoreId)")
   })
 
-  it('关闭店铺时清掉标签行与"稍后再关"定时器（不留陈旧数据）', () => {
+  it('关闭店铺保留标签行；单页关闭/彻底删除才清行', () => {
     const fn = WINDOW_MANAGER.match(/export function closeStoreBrowser[\s\S]*?\n\}/)
     expect(fn).toBeTruthy()
     expect(fn![0]).toContain('clearIdleCloseTimer(storeId)')
-    expect(fn![0]).toContain("DELETE FROM tabs WHERE store_id = ?")
-    expect(fn![0]).not.toContain('saveTabs(storeId)')
+    // 标签行是下次恢复的依据：关店只销毁 guest/内存状态，不 DELETE
+    expect(fn![0]).not.toContain("DELETE FROM tabs WHERE store_id = ?")
+    expect(WINDOW_MANAGER).toContain('保留 tabs 表里的标签行')
     const closeTab = WINDOW_MANAGER.match(/export function closeTab[\s\S]*?\n\}/)
     expect(closeTab).toBeTruthy()
+    expect(closeTab![0]).toContain("DELETE FROM tabs WHERE id = ?")
     expect(closeTab![0]).toContain("const hasVisibleTabs = Array.from(state.tabs.values()).some(item => item.internal !== true)")
     expect(closeTab![0]).toContain("const hasInternalTabs = Array.from(state.tabs.values()).some(item => item.internal === true)")
     expect(closeTab![0]).toContain('if (!hasVisibleTabs && !hasInternalTabs)')
@@ -352,6 +355,8 @@ describe('guest id 就绪等待：读不到 ≠ 失败（用户实报回归）',
     expect(WINDOW_MANAGER).toContain('const hasVisibleTabs = Array.from(existingState.tabs.values()).some(tab => tab.internal !== true)')
     expect(WINDOW_MANAGER).toContain('if (!hasVisibleTabs)')
     expect(WINDOW_MANAGER).toContain('createFreshStoreTab(storeId)')
+    // 彻底删除店铺由 FK 级联清标签行，关店路径不需要手工清
+    expect(read('apps/desktop/src/main/db/migrations.ts')).toContain('FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE')
     const workspace = read('apps/desktop/src/renderer/src/stores/workspace.ts')
     expect(workspace).toContain('delete this.tabsByStore[payload.storeId]')
     expect(workspace).toContain('delete this.activeTabIdByStore[payload.storeId]')
