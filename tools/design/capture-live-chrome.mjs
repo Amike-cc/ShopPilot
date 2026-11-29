@@ -438,6 +438,29 @@ try {
   await resizeWindow(1400)
   await ui.send('Emulation.clearDeviceMetricsOverride').catch(() => undefined)
 
+  // ---- 店铺环境：添加店铺 / 编辑店铺两处表单 ----
+  await ui.eval(`document.querySelector('[data-test="nav-stores"]')?.click(); await new Promise(r => setTimeout(r, 900)); return true`)
+  await ui.eval(`
+    document.querySelector('[data-test="store-create-open"]')?.click()
+    await new Promise(r => setTimeout(r, 500))
+    document.querySelector('[data-test="store-env-section"]')?.scrollIntoView({ block: 'center' })
+    await new Promise(r => setTimeout(r, 250))
+    return true
+  `)
+  await shot(ui, 'live-store-env-create.png')
+  await ui.eval(`document.querySelector('[data-test="unified-create-store"] .unified-icon-button')?.click(); return true`)
+  await ui.eval(`
+    const card = document.querySelector('.unified-store-card')
+    const edit = card ? [...card.querySelectorAll('button')].find(btn => btn.textContent.trim().includes('编辑')) : null
+    edit?.click()
+    await new Promise(r => setTimeout(r, 1200))
+    document.querySelector('[data-test="store-env-section"]')?.scrollIntoView({ block: 'center' })
+    await new Promise(r => setTimeout(r, 250))
+    return true
+  `)
+  await shot(ui, 'live-store-env-edit.png')
+  await ui.eval(`document.querySelector('[data-test="store-edit-dialog"] .unified-icon-button')?.click(); return true`)
+
   // 布局断言
   const layout = await ui.eval(`return {
     hasSidebar: !!document.querySelector('[data-test="sidebar"]'),

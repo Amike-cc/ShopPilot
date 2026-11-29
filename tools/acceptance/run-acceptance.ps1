@@ -76,6 +76,8 @@ Run-Step 'm2-stage2' 'node tools/acceptance/m2-runner.js stage2'
 # 43 assertions, ports 9380/9381 (override with SHOPILOT_TABS_CDP_PORT / SHOPILOT_TABS_SITE_PORT).
 # The script kills its own process tree only.
 Run-Step 'tabs-batch-close' 'node tools/acceptance/tabs-batch-close-cdp-verify.js'
+# 店铺环境：添加店铺与编辑店铺两处都必须能配 UA/时区/屏幕/代理（0.9.55）。
+Run-Step 'store-environment' 'node tools/acceptance/store-environment-cdp-verify.js'
 # Renderer entries over CDP: store grouping, session check, and deletion guard for the
 # removed AI image studio: 10 assertions, ports 9390/9391 (SHOPILOT_ENTRIES_CDP_PORT / _SITE_PORT).
 Run-Step 'renderer-entries' 'node tools/acceptance/renderer-entries-cdp-verify.js'

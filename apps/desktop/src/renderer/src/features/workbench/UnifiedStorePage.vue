@@ -13,7 +13,7 @@
         <button type="button" class="unified-button ghost" data-test="store-sort-toggle" :disabled="!bridgeAvailable || view !== 'active' || filteredStores.length < 2 || bulkMode" @click="sortMode = !sortMode">{{ sortMode ? '完成排序' : '调整顺序' }}</button>
         <button type="button" class="unified-button ghost" data-test="store-batch-login" :title="`最多检测 ${BATCH_LOGIN_LIMIT} 家（按当前筛选顺序），超出部分本轮不检测`" :disabled="!bridgeAvailable || batchRunning || !ws.stores.length" @click="runBatchLogin">{{ batchRunning ? `检测中 ${batchDone}/${batchTotal}` : '批量检测登录' }}</button>
         <button type="button" class="unified-button ghost" :disabled="!bridgeAvailable" @click="refresh"><AppIcon name="refresh" :size="15" />刷新</button>
-        <button type="button" class="unified-button primary" :disabled="!bridgeAvailable" @click="openCreate"><AppIcon name="plus" :size="15" />添加店铺</button>
+        <button type="button" class="unified-button primary" data-test="store-create-open" :disabled="!bridgeAvailable" @click="openCreate"><AppIcon name="plus" :size="15" />添加店铺</button>
       </div>
     </header>
 
@@ -81,11 +81,12 @@
     </div>
 
     <div v-if="createOpen" class="unified-overlay" @click.self="createOpen = false">
-      <form class="unified-dialog" data-test="unified-create-store" @submit.prevent="submitCreate">
+      <form class="unified-dialog store-create-dialog" data-test="unified-create-store" @submit.prevent="submitCreate">
         <div class="unified-dialog-head"><div><span class="dashboard-eyebrow">STORE SETUP</span><h2>添加店铺</h2></div><button type="button" class="unified-icon-button" @click="createOpen = false"><AppIcon name="close" :size="16" /></button></div>
         <label>店铺名称<input v-model="form.name" data-test="unified-store-name" required placeholder="例如：美国主站" /></label>
         <label>平台<select v-model="form.platform" data-test="unified-platform"><option v-for="platform in platformDefs" :key="platform.name" :value="platform.name">{{ platform.name }}</option><option value="其他">其他（自定义平台）</option></select></label>
         <label>后台地址<input v-model="form.adminUrl" data-test="unified-admin-url" required placeholder="https://…" /></label>
+        <StoreEnvironmentFields v-model="createEnv" :proxies="environmentProxies" mode="create" />
         <label>标签（逗号分隔）<input v-model="form.tags" placeholder="主账号, 售后组" /></label>
         <label>营业执照主体名称（选填）<input v-model="form.licenseName" placeholder="用于发票中心分账" /></label>
         <label>统一社会信用代码（选填）<input v-model="form.licenseNo" placeholder="18 位信用代码" /></label>
@@ -112,6 +113,8 @@
         <label>平台<select v-model="editForm.platform" data-test="store-edit-platform"><option v-for="platform in platformDefs" :key="platform.name" :value="platform.name">{{ platform.name }}</option><option value="其他">其他（自定义平台）</option></select></label>
         <label>后台地址<input v-model="editForm.adminUrl" data-test="store-edit-admin-url" placeholder="https://…" /></label>
         <label>标签（逗号分隔）<input v-model="editForm.tags" data-test="store-edit-tags" placeholder="主账号, 售后组" /></label>
+        <p v-if="editEnvLoading" class="unified-muted" data-test="store-edit-env-loading">正在读取已保存的环境配置…</p>
+        <StoreEnvironmentFields v-model="editEnv" :proxies="environmentProxies" mode="edit" :locked="editEnvLocked" />
         <div class="unified-form-grid">
           <label>分组<input v-model="editForm.groupName" data-test="store-edit-group" maxlength="120" placeholder="留空 = 未分组" /></label>
           <label>负责人<input v-model="editForm.owner" data-test="store-edit-owner" maxlength="120" /></label>
@@ -122,7 +125,7 @@
         <label>统一社会信用代码（选填）<input v-model="editForm.licenseNo" maxlength="64" /></label>
         <label>备注<textarea v-model="editForm.notes" data-test="store-edit-notes" rows="2" maxlength="5000"></textarea></label>
         <div v-if="editError" class="unified-alert error" role="alert">{{ editError }}</div>
-        <div class="unified-dialog-actions"><button type="button" class="unified-button ghost" @click="editOpen = false"><AppIcon name="close" :size="15" />取消</button><button type="submit" class="unified-button primary" data-test="store-edit-save" :disabled="editSaving"><AppIcon name="edit" :size="15" />{{ editSaving ? '保存中…' : '保存修改' }}</button></div>
+        <div class="unified-dialog-actions"><button type="button" class="unified-button ghost" @click="editOpen = false"><AppIcon name="close" :size="15" />取消</button><button type="submit" class="unified-button primary" data-test="store-edit-save" :disabled="editSaving || editEnvLoading"><AppIcon name="edit" :size="15" />{{ editSaving ? '保存中…' : '保存修改' }}</button></div>
       </form>
     </div>
     <div v-if="importOpen" class="unified-overlay" @click.self="importOpen = false">
@@ -191,6 +194,15 @@ import { batchLoginSummaryText, summarizeBatchLogin } from '@shared/batch-login'
 // 分组输入口径（规范化 / 白名单校验 / 已有分组建议）统一走纯模块，见 features/stores/store-group.ts
 import { STORE_GROUP_MAX_LENGTH, listStoreGroups, validateGroupName } from '../stores/store-group'
 import { storeLastActiveLabel } from './store-activity'
+import StoreEnvironmentFields from './StoreEnvironmentFields.vue'
+import {
+  applyStoreEnvironment,
+  buildStoreEnvironmentPatch,
+  emptyStoreEnvironment,
+  fillStoreEnvironment,
+  type ProxyOption,
+  type StoreEnvironmentDraft
+} from '../stores/store-environment'
 
 const emit = defineEmits<{ 'open-store': [storeId: string] }>()
 const ws = useWorkspaceStore()
@@ -233,6 +245,18 @@ const createError = ref('')
 const bridgeAvailable = typeof window !== 'undefined' && !!window.shopilot
 const platformDefs = (window.shopilot?.platforms || []) as Array<{ name: string; adminUrl: string }>
 const form = ref({ name: '', platform: platformDefs[0]?.name || '拼多多', adminUrl: platformDefs[0]?.adminUrl || '', tags: '', notes: '', licenseName: '', licenseNo: '' })
+// 添加/编辑店铺共用同一套环境表单（UA/语言/时区/屏幕/WebGL/代理）。
+const environmentProxies = ref<ProxyOption[]>([])
+const createEnv = ref<StoreEnvironmentDraft>(emptyStoreEnvironment())
+const editEnv = ref<StoreEnvironmentDraft>(emptyStoreEnvironment())
+const editEnvOriginalProxy = ref('')
+const editEnvLocked = ref(false)
+const editEnvLoading = ref(false)
+async function refreshEnvironmentProxies(): Promise<void> {
+  if (!bridgeAvailable) return
+  const result = await window.shopilot.proxy.list()
+  if (result.ok) environmentProxies.value = (result.data || []) as ProxyOption[]
+}
 const platforms = computed(() => [...new Set(ws.stores.map(store => store.platform))].sort((a, b) => a.localeCompare(b, 'zh-CN')))
 const archivedStores = computed(() => ws.stores.filter(store => store.status === 'archived'))
 const activeStores = computed(() => ws.stores.filter(store => store.status !== 'archived'))
@@ -338,7 +362,12 @@ async function checkStoreLogin(store: StoreRow): Promise<void> {
 
 function shortUrl(value: string) { try { return new URL(value).host } catch { return value || '未配置后台地址' } }function statusLabel(value: string) { return storeStatusLabel(value) }
 function statusClass(value: string) { return value === 'online' ? 'online' : ['needs_login', 'proxy_error'].includes(value) ? 'warning' : 'offline' }
-function openCreate() { createError.value = ''; createOpen.value = true }
+function openCreate() {
+  createError.value = ''
+  createEnv.value = emptyStoreEnvironment()
+  createOpen.value = true
+  void refreshEnvironmentProxies()
+}
 function showTrash() { view.value = 'trash'; if (bridgeAvailable) void ws.refreshTrash() }
 function showArchived() { view.value = 'archived'; sortMode.value = false }
 /**
@@ -543,13 +572,21 @@ function onPlatformChange(next: string, previous: string) {
   }
 }
 async function submitCreate() {
-  if (!bridgeAvailable) return
-  creating.value = true; createError.value = ''
+  if (!bridgeAvailable || creating.value) return
+  createError.value = ''
+  const envCheck = buildStoreEnvironmentPatch(createEnv.value)
+  if (envCheck.error) { createError.value = envCheck.error; return }
+  creating.value = true
   const response = await ws.createStore({ ...form.value, name: form.value.name.trim(), adminUrl: form.value.adminUrl.trim(), tags: form.value.tags.split(',').map(item => item.trim()).filter(Boolean) })
+  if (!response?.ok) { creating.value = false; createError.value = response?.error?.message || '创建失败'; return }
+  // 店铺已创建：环境保存失败不回滚店铺，明确提示可在「店铺管理 → 编辑」里重试。
+  const storeId = String((response.data as { id?: string } | undefined)?.id || '')
+  const envError = storeId ? await applyStoreEnvironment(storeId, createEnv.value, '') : null
   creating.value = false
-  if (!response?.ok) { createError.value = response?.error?.message || '创建失败'; return }
   createOpen.value = false
   form.value = { name: '', platform: platformDefs[0]?.name || '拼多多', adminUrl: platformDefs[0]?.adminUrl || '', tags: '', notes: '', licenseName: '', licenseNo: '' }
+  createEnv.value = emptyStoreEnvironment()
+  if (envError) ws.toast(`店铺已创建，但环境保存失败：${envError}`, 'error')
 }
 async function toggleArchive(store: StoreRow) {
   if (store.status === 'archived') { await ws.restoreStore(store.id); return }
@@ -615,7 +652,7 @@ const editForm = ref({
   name: '', platform: '', adminUrl: '', tags: '', groupName: '',
   owner: '', region: '', externalCode: '', licenseName: '', licenseNo: '', notes: ''
 })
-function openEdit(store: StoreRow): void {
+async function openEdit(store: StoreRow): Promise<void> {
   editStoreId.value = store.id
   editForm.value = {
     name: store.name,
@@ -630,8 +667,29 @@ function openEdit(store: StoreRow): void {
     licenseNo: store.licenseNo || '',
     notes: store.notes || ''
   }
+  editEnv.value = emptyStoreEnvironment()
+  editEnvOriginalProxy.value = ''
+  editEnvLocked.value = false
+  editEnvLoading.value = true
   editError.value = ''
   editOpen.value = true
+  void refreshEnvironmentProxies()
+  const storeId = store.id
+  const [profileResult, sessionResult] = await Promise.all([
+    window.shopilot.profile.get(storeId),
+    window.shopilot.session.status(storeId)
+  ])
+  if (editStoreId.value !== storeId || !editOpen.value) return
+  if (profileResult.ok) {
+    const binding = sessionResult.ok ? (sessionResult.data as { binding?: { mode?: string; proxyId?: string } } | undefined)?.binding : null
+    const proxyId = binding?.mode === 'bound' ? (binding.proxyId || '') : ''
+    editEnv.value = fillStoreEnvironment(profileResult.data, proxyId)
+    editEnvOriginalProxy.value = proxyId
+    editEnvLocked.value = (profileResult.data as { locked?: boolean } | undefined)?.locked === true
+  } else {
+    ws.toast(`读取环境配置失败：${profileResult.error.message}`, 'error')
+  }
+  editEnvLoading.value = false
 }
 function onEditPlatformChange(next: string, previous: string): void {
   const platform = platformDefs.find(item => item.name === next)
@@ -641,9 +699,11 @@ function onEditPlatformChange(next: string, previous: string): void {
   }
 }
 async function submitEdit(): Promise<void> {
-  if (!bridgeAvailable || !editStoreId.value || editSaving.value) return
+  if (!bridgeAvailable || !editStoreId.value || editSaving.value || editEnvLoading.value) return
   editSaving.value = true
   editError.value = ''
+  const envCheck = buildStoreEnvironmentPatch(editEnv.value)
+  if (envCheck.error) { editSaving.value = false; editError.value = envCheck.error; return }
   const current = editForm.value
   const result = await ws.updateStore(editStoreId.value, {
     name: current.name.trim(),
@@ -658,8 +718,11 @@ async function submitEdit(): Promise<void> {
     licenseNo: current.licenseNo.trim(),
     notes: current.notes.trim()
   })
+  if (!result.ok) { editSaving.value = false; editError.value = result.message || '保存失败'; return }
+  // 店铺资料已落库；环境失败时保持在弹层里，重试保存是幂等的（不会重复建店）。
+  const envError = await applyStoreEnvironment(editStoreId.value, editEnv.value, editEnvOriginalProxy.value, { skipProfile: editEnvLocked.value })
   editSaving.value = false
-  if (!result.ok) { editError.value = result.message || '保存失败'; return }
+  if (envError) { editError.value = `店铺信息已保存，但环境保存失败：${envError}`; return }
   ws.toast(`已更新「${current.name.trim()}」`, 'success')
   editOpen.value = false
 }
@@ -668,7 +731,7 @@ watch(() => form.value.platform, onPlatformChange)
 // 切视图/改筛选后，之前选中的店铺可能已不可见；批量操作绝不能作用到看不见的行。
 watch(view, () => { bulkMode.value = false; selectedIds.value = [] })
 watch([query, platformFilter, groupFilter], () => { selectedIds.value = [] })
-onMounted(() => { if (bridgeAvailable) { refresh(); void ws.refreshTrash() } else state.value = 'ready' })
+onMounted(() => { if (bridgeAvailable) { refresh(); void ws.refreshTrash(); void refreshEnvironmentProxies() } else state.value = 'ready' })
 </script>
 
 <style scoped>
@@ -679,7 +742,7 @@ onMounted(() => { if (bridgeAvailable) { refresh(); void ws.refreshTrash() } els
 .unified-alert.info { border:1px solid rgba(76,157,255,.23); background:rgba(33,91,158,.08); color:var(--dash-text-soft); }
 .batch-login-detail { display:block; margin-top:5px; color:var(--dash-text-muted); }
 .unified-form-grid { display:grid; grid-template-columns:1fr 1fr; gap:0 10px; }
-[data-test="store-edit-dialog"] { width:min(660px,100%); }
+[data-test="store-edit-dialog"], .store-create-dialog { width:min(680px,100%); }
 /* 卡片按钮不允许把中文压成竖排：整颗按钮不换行，放不下就整体换到下一行。 */
 .unified-button { white-space: nowrap; flex: 0 0 auto; }
 .unified-card-actions { flex-wrap: wrap; row-gap: 6px; }

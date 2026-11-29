@@ -1,3 +1,24 @@
+# ShopPilot 0.9.55 变更说明（添加店铺 / 编辑店铺可直接配置环境）
+
+> **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。
+
+## 本次更新
+
+- **添加店铺时可配置浏览器环境**：新增「浏览器环境」区块，支持 User-Agent、语言、时区、屏幕宽高、色深、CPU 核数、WebGL Vendor/Renderer 与代理出口；留空字段自动生成。
+- **店铺管理中可继续编辑环境**：编辑店铺时自动读取当前 profile 与代理绑定并回填；修改后先落库，再按需刷新运行时，对下次打开/刷新的页面生效。
+- **锁定保护**：环境已锁定时表单禁用指纹字段并给出提示，但仍允许更换代理；需先在工作台解锁后再改指纹。
+- **失败边界清晰**：添加店铺时若环境保存失败，店铺仍保留并提示到「编辑」里重试；编辑时先保存店铺资料，环境失败留在弹层内可重试，不会重复建店。
+- **校验前置**：语言格式、IANA 时区、屏幕/色深/CPU 数值范围在界面先拦截，避免提交后才报参数不合法。
+
+## 验证
+
+- `pnpm typecheck` / `pnpm typecheck:tests` / `pnpm lint:ci`：0 error；
+- `pnpm test`：160 个测试文件 / **1653 项通过**（新增环境表单 5 项）；
+- 打包产物真机验收：`store-environment` **6/6**（添加时配置 → profile/代理落库 → 编辑回填 → 修改保存 → 锁定态）、`store-management` **25/25**；
+- 截图：`design/chrome-ui/live-store-env-create.png` / `live-store-env-edit.png`。
+
+---
+
 # ShopPilot 0.9.54 变更说明（每店保留标签，切回恢复加载）
 
 > **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。
