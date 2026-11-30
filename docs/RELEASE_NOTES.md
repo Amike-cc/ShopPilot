@@ -1,3 +1,23 @@
+# ShopPilot 0.9.59 变更说明（移除右上角搜索）
+
+> **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。
+
+## 本次更新
+
+- 移除工具栏右上角的搜索按钮。
+- 移除全局命令面板（`command-open` / `command-palette`）与 `Ctrl+K` 快捷键。
+- 新标签页的搜索框保留，但点击后改为**聚焦地址栏**（与 Chrome 一致），不再弹独立搜索面板。
+- 搜索统一走地址栏 omnibox：支持网址、关键词搜索、店铺/收藏/应用联想。
+
+## 验证
+
+- `pnpm typecheck` / `pnpm typecheck:tests` / `pnpm lint:ci`：0 error；
+- `pnpm test`：161 个测试文件 / **1660 项通过**；
+- 打包产物真机验收：`chrome-shell` **22/22**（含“新标签页搜索框聚焦地址栏、不再打开全局搜索”）、`browser-tools` **30/30**；
+- 截图已更新：`design/chrome-ui/live-newtab.png` 等（工具栏不再有搜索图标）。
+
+---
+
 # ShopPilot 0.9.58 变更说明（Chrome 风格下载浮层 + 移除左侧栏残留）
 
 > **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。

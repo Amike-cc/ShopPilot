@@ -220,6 +220,19 @@ async function main() {
     check('新标签页是应用页签，打开后焦点在地址栏',
       newTab.after === newTab.before + 1 && newTab.page && newTab.focused, json(newTab))
 
+    const newTabSearch = await ui.eval(`
+      const input = document.querySelector('[data-test="browser-url-input"]')
+      input.blur()
+      document.querySelector('[data-test="chrome-newtab-search"]')?.click()
+      await new Promise(r => setTimeout(r, 350))
+      return {
+        focused: document.activeElement?.getAttribute('data-test') === 'browser-url-input',
+        palette: !!document.querySelector('.command-palette')
+      }
+    `)
+    check('新标签页搜索框聚焦地址栏，不再打开全局搜索面板',
+      newTabSearch.focused && newTabSearch.palette === false, json(newTabSearch))
+
     const addressNav = await ui.eval(`
       const input = document.querySelector('[data-test="browser-url-input"]')
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set

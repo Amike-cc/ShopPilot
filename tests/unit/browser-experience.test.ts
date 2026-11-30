@@ -156,6 +156,16 @@ describe('浏览器：核心导航能力', () => {
     expect(dashboard).not.toContain('mobileNavOpen')
     expect(dashboard).not.toContain("key.toLowerCase() === 'e'")
   })
+
+  it('右上角搜索入口与命令面板已移除；新标签页搜索框改为聚焦地址栏', () => {
+    expect(dashboard).not.toContain('data-test="command-open"')
+    expect(dashboard).not.toContain('openCommandPalette')
+    expect(dashboard).not.toContain('command-palette')
+    expect(dashboard).not.toContain("key.toLowerCase() === 'k'")
+    const newTab = readFileSync('apps/desktop/src/renderer/src/features/workbench/NewTabPage.vue', 'utf8')
+    expect(newTab).toContain("@click=\"$emit('focus-address')\"")
+    expect(dashboard).toContain('@focus-address="focusChromeAddress"')
+  })
 })
 
 /**

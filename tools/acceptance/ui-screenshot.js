@@ -247,14 +247,6 @@ async function main() {
     `)
     await sleep(800)
 
-    // 命令面板
-    await client.eval(`document.querySelector('[data-test="command-open"]')?.click(); return true`)
-    await sleep(500)
-    const cmd = await client.send('Page.captureScreenshot', { format: 'png' })
-    fs.writeFileSync(path.join(OUT, 'command-palette.png'), Buffer.from(cmd.data, 'base64'))
-    await client.eval(`document.querySelector('.command-backdrop')?.click(); return true`)
-    await sleep(300)
-
     // 店铺右键菜单
     await client.eval(`
       const card = document.querySelector('[data-test="store-card"]')

@@ -7,10 +7,9 @@
         <span>多平台经营工作台 · 从店铺或工作台开始</span>
       </div>
 
-      <button type="button" class="nt-search" data-test="chrome-newtab-search" @click="$emit('command')">
+      <button type="button" class="nt-search" data-test="chrome-newtab-search" @click="$emit('focus-address')">
         <AppIcon name="search" :size="18" />
         <span>搜索店铺、功能，或输入网址</span>
-        <kbd>Ctrl K</kbd>
       </button>
 
       <div class="nt-section">
@@ -47,7 +46,7 @@
         </div>
       </div>
 
-      <p class="nt-foot">Ctrl+K 搜索 · Ctrl+T 新标签页 · 每个店铺独立会话，互不影响</p>
+      <p class="nt-foot">地址栏搜索 · Ctrl+T 新标签页 · 每个店铺独立会话，互不影响</p>
     </div>
   </section>
 </template>
@@ -61,7 +60,7 @@ import { isModuleInstalled } from './use-app-modules'
 defineEmits<{
   'open-store': [storeId: string]
   navigate: [page: string]
-  command: []
+  'focus-address': []
   'add-store': []
 }>()
 

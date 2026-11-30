@@ -42,9 +42,6 @@
             </button>
           </div>
         </div>
-        <button type="button" class="chrome-tool-btn" data-test="command-open" title="搜索功能与店铺（Ctrl+K）" @click="openCommandPalette">
-          <AppIcon name="search" :size="17" />
-        </button>
         <div class="chrome-notice-wrap">
           <button type="button" class="chrome-tool-btn" data-test="notification-bell" :aria-expanded="notificationOpen" title="通知" @click="notificationOpen = !notificationOpen">
             <AppIcon name="bell" :size="17" />
@@ -88,7 +85,7 @@
           v-if="activePage === 'newtab'"
           @open-store="openStoreFromPage"
           @navigate="navigateFromNewTab"
-          @command="openCommandPalette"
+          @focus-address="focusChromeAddress"
           @add-store="openStoreCreate"
         />
         <UnifiedStorePage v-else-if="activePage === 'stores'" @open-store="openStoreFromPage" />
@@ -260,25 +257,6 @@
         :class="['ui-toast', 'toast', toast.kind === 'error' ? 'ui-toast--error' : toast.kind === 'success' ? 'ui-toast--success' : '']"
       >{{ toast.text }}</div>
     </div>
-
-    <!-- 命令面板 -->
-    <div v-if="commandOpen" class="command-backdrop" @click.self="commandOpen = false">
-      <section class="command-palette" role="dialog" aria-modal="true" aria-label="全局搜索">
-        <div class="command-search">
-          <AppIcon name="search" :size="17" />
-          <input ref="commandInput" v-model="globalQuery" autofocus placeholder="搜索功能或店铺…" aria-label="搜索功能与店铺" @keydown.esc="commandOpen = false">
-          <kbd class="ui-kbd">Esc</kbd>
-        </div>
-        <div v-if="commandResults.length" class="command-results">
-          <button v-for="result in commandResults" :key="result.key" type="button" class="command-result" @click="runCommand(result)">
-            <span class="command-result-icon"><AppIcon :name="result.icon" :size="16" /></span>
-            <span class="command-result-copy"><strong>{{ result.label }}</strong><small>{{ result.description }}</small></span>
-            <AppIcon name="arrow-right" :size="14" />
-          </button>
-        </div>
-        <div v-else class="command-empty">没有匹配的功能或店铺</div>
-      </section>
-    </div>
   </section>
 </template>
 
@@ -404,9 +382,6 @@ const availablePlatforms = (((window as Window & { shopilot?: Window['shopilot']
  * 不经过它的「关闭」按钮；未保存的 AI/平台入口草稿必须在这里拦一次。
  */
 const settingsPageRef = ref<{ confirmLeave?: () => boolean } | null>(null)
-const globalQuery = ref('')
-const commandOpen = ref(false)
-const commandInput = ref<HTMLInputElement | null>(null)
 const notice = ref('')
 const invoiceTodoState = ref<LoadState>('loading')
 const invoiceTodoRows = ref<Array<{ storeId: string; storeName: string; count: number }>>([])
@@ -517,16 +492,19 @@ function showBrowserPage(): void {
 function navigateFromNewTab(key: string): void {
   navigateTo(key as DashboardPage)
 }
-function openNewTab(): void {
-  if (!chromeAppTabKeys.value.includes('newtab')) chromeAppTabKeys.value.push('newtab')
-  activePage.value = 'newtab'
-  activeNav.value = '新标签页'
-  // Chrome 语义：新标签页打开后焦点直接在地址栏，输入网址/搜索词即可开始
+function focusChromeAddress(): void {
   void nextTick(() => {
     const input = document.querySelector<HTMLInputElement>('[data-test="browser-url-input"]')
     input?.focus()
     input?.select()
   })
+}
+function openNewTab(): void {
+  if (!chromeAppTabKeys.value.includes('newtab')) chromeAppTabKeys.value.push('newtab')
+  activePage.value = 'newtab'
+  activeNav.value = '新标签页'
+  // Chrome 语义：新标签页打开后焦点直接在地址栏，输入网址/搜索词即可开始
+  focusChromeAddress()
 }
 function closeAppTab(key: string): void {
   if (key === 'settings' && !canLeaveSettings()) return
@@ -720,29 +698,15 @@ async function openAssistant() {
   // 助手是独立功能页；右下角悬浮球仍保留为不离开当前页的快捷入口。
   navigateTo('assistant')
 }
-function openCommandPalette() { commandOpen.value = true; nextTick(() => commandInput.value?.focus()) }
-const commandResults = computed(() => {
-  const query = globalQuery.value.trim().toLowerCase()
-  const results = [
-    { key: 'home', icon: 'home', label: '经营总览', description: '回到经营总览', action: () => navigateTo('overview') },
-    { key: 'trend', icon: 'chart', label: '销售趋势', description: '打开数据分析页面', action: () => navigateTo('analytics') },
-    { key: 'settings', icon: 'settings', label: '设置中心', description: '打开统一设置页面', action: () => navigateTo('settings') },
-    ...ws.stores.map(store => ({ key: `store-${store.id}`, icon: 'store', label: store.name, description: `${store.platform} · 打开店铺浏览器`, action: () => openStoreFromPage(store.id) }))
-  ]
-  return query ? results.filter(item => `${item.label} ${item.description}`.toLowerCase().includes(query)).slice(0, 8) : results.slice(0, 6)
-})
-function runCommand(result: any) { commandOpen.value = false; result.action() }
 function onKeydown(event: KeyboardEvent) {
   // 两个工作区共存时，快捷键只归当前可见的经营工作台处理。
   if (!props.active) return
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); openCommandPalette() }
   if (event.key === 'Escape') {
     if (confirmDialog.open) { dismissConfirmDialog(); event.preventDefault() }
     else if (renameDialog.open) { renameDialog.open = false; event.preventDefault() }
     else if (notificationOpen.value) { notificationOpen.value = false; event.preventDefault() }
     else if (storeContext.open) { closeStoreContext(); event.preventDefault() }
     else if (agent.ui.drawerOpen) { agent.setDrawerOpen(false); event.preventDefault() }
-    commandOpen.value = false
   }
 }
 function onDocumentMouseDown(event: MouseEvent) {
@@ -1582,114 +1546,6 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKeydown); docume
   font-size: var(--text-12);
   transform: translateX(-50%);
   animation: ui-slide-up var(--dur-base) var(--ease);
-}
-
-/* 命令面板 */
-.command-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-modal);
-  display: flex;
-  justify-content: center;
-  padding-top: 12vh;
-  background: rgba(16, 24, 40, 0.32);
-  backdrop-filter: blur(3px);
-  animation: ui-fade-in var(--dur-fast) var(--ease);
-}
-.command-palette {
-  display: flex;
-  width: min(560px, calc(100vw - 48px));
-  max-height: 440px;
-  flex-direction: column;
-  align-self: flex-start;
-  overflow: hidden;
-  border: 1px solid var(--ui-border);
-  border-radius: var(--r-lg);
-  background: var(--ui-surface);
-  box-shadow: var(--e3);
-  animation: ui-pop-in var(--dur-base) var(--ease);
-}
-.command-search {
-  display: flex;
-  height: 46px;
-  flex: 0 0 46px;
-  align-items: center;
-  gap: 10px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--ui-border);
-  color: var(--ui-text-muted);
-}
-.command-search input {
-  min-width: 0;
-  flex: 1;
-  border: 0;
-  background: transparent;
-  color: var(--ui-text);
-  font-size: var(--text-14);
-  outline: none;
-}
-.command-search input::placeholder {
-  color: var(--ui-text-disabled);
-}
-.command-results {
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
-  gap: 1px;
-  overflow-y: auto;
-  padding: 6px;
-}
-.command-result {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 8px;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--ui-text-muted);
-  text-align: left;
-  cursor: pointer;
-}
-.command-result:hover,
-.command-result:focus-visible {
-  background: var(--ui-surface-sunken);
-}
-.command-result-icon {
-  display: grid;
-  width: 28px;
-  height: 28px;
-  flex: 0 0 28px;
-  place-items: center;
-  border-radius: var(--r-xs);
-  background: var(--ui-surface-sunken);
-  color: var(--ui-text-secondary);
-}
-.command-result-copy {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-}
-.command-result-copy strong {
-  color: var(--ui-text);
-  font-size: var(--text-13);
-  font-weight: var(--weight-medium);
-}
-.command-result-copy small {
-  overflow: hidden;
-  color: var(--ui-text-muted);
-  font-size: var(--text-11);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.command-empty {
-  padding: 26px 16px;
-  color: var(--ui-text-muted);
-  font-size: var(--text-12);
-  text-align: center;
 }
 
 /* ---------- 窄屏 ---------- */
