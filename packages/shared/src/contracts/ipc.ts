@@ -429,11 +429,10 @@ export const EVENT_CHANNELS = {
   BROWSER_DOWNLOAD_PROGRESS: 'browser:downloadProgress',
   /**
    * 页面内工具快捷键（2026-11-08）：焦点在店铺页面里时，keydown 会被页面脚本吞掉，
-   * 只有 `before-input-event` 能拦到。主进程不自己开查找条/改缩放——那是渲染层的事，
+   * 只有 `before-input-event` 能拦到。主进程不自己开查找条——那是渲染层的事，
    * 这里只把「用户按了什么」如实转发过去（同 BROWSER_TAB_CLOSE_REQUESTED 的思路）。
    */
   BROWSER_FIND_REQUESTED: 'browser:findRequested',
-  BROWSER_ZOOM_COMMAND: 'browser:zoomCommand',
   /**
    * 页面内浏览器级快捷键（2026-11-14）：Ctrl+T / Ctrl+L / Ctrl+D / Ctrl+Tab / Ctrl+1..9、
    * Alt+←/→、F5。焦点在 guest 页面里时只有 before-input-event 能拦到；主进程只转发动作，

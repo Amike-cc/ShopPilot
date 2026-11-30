@@ -128,6 +128,20 @@ describe('浏览器：核心导航能力', () => {
     expect(core).toContain("activate: disposition !== 'background-tab'")
     expect(core).toContain('disposition=${String(disposition)}')
   })
+
+  it('网页缩放功能已移除：无控件/快捷键/菜单角色，guest 缩放被锁在 100%', () => {
+    expect(surface).not.toContain('browser-zoom')
+    expect(surface).not.toContain('zoomBy(')
+    expect(surface).not.toContain('BROWSER_ZOOM_COMMAND')
+    expect(surface).not.toContain("key === '='")
+    expect(core).not.toContain('BROWSER_ZOOM_COMMAND')
+    expect(core).not.toContain("emitShortcut('zoom")
+    expect(core).toContain('网页缩放已移除')
+    const isolation = readFileSync('apps/desktop/src/main/browser/isolation.ts', 'utf8')
+    expect(isolation).toContain('setVisualZoomLevelLimits(1, 1)')
+    expect(isolation).toContain("webContents.on('zoom-changed'")
+    expect(readFileSync('apps/desktop/src/main/index.ts', 'utf8')).toContain('Menu.setApplicationMenu(null)')
+  })
 })
 
 /**

@@ -1,57 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   ACTIVE_DOWNLOAD_STATES,
-  DEFAULT_ZOOM_FACTOR,
-  ZOOM_STEPS,
   canControlDownload,
   clampTabKeepAliveLimit,
   clampWarmStoreLimit,
-  clampZoomFactor,
   downloadStateLabel,
   formatFindProgress,
-  formatZoomPercent,
   isDownloadActiveState,
   isTerminalDownloadState,
-  stepZoomFactor,
   tabKeepAliveLimitLabel,
   warmStoreLimitLabel
 } from '@shared/browser-tools'
-
-describe('缩放档位', () => {
-  it('脏值一律回落 100%，不把页面渲染成 0 倍', () => {
-    for (const bad of [undefined, null, 'abc', NaN, 0, -1, Infinity]) {
-      expect(clampZoomFactor(bad)).toBe(DEFAULT_ZOOM_FACTOR)
-    }
-  })
-
-  it('吸附到最接近的档位，不是截断', () => {
-    expect(clampZoomFactor(0.99)).toBe(1)
-    expect(clampZoomFactor(0.72)).toBe(0.75)
-    expect(clampZoomFactor(1.22)).toBe(1.25)
-    expect(clampZoomFactor(1.9)).toBe(2)
-  })
-
-  it('逐格前进/后退，并在两端停住（不循环）', () => {
-    expect(stepZoomFactor(1, 1)).toBe(1.1)
-    expect(stepZoomFactor(1, -1)).toBe(0.9)
-    expect(stepZoomFactor(ZOOM_STEPS[ZOOM_STEPS.length - 1], 1)).toBe(ZOOM_STEPS[ZOOM_STEPS.length - 1])
-    expect(stepZoomFactor(ZOOM_STEPS[0], -1)).toBe(ZOOM_STEPS[0])
-  })
-
-  it('一段连续放大后再连续缩小能回到 100%', () => {
-    let factor: number = DEFAULT_ZOOM_FACTOR
-    for (let i = 0; i < 3; i++) factor = stepZoomFactor(factor, 1)
-    expect(formatZoomPercent(factor)).toBe('150%')
-    for (let i = 0; i < 3; i++) factor = stepZoomFactor(factor, -1)
-    expect(factor).toBe(DEFAULT_ZOOM_FACTOR)
-  })
-
-  it('百分比文案按整数展示，不带浮点尾巴', () => {
-    expect(formatZoomPercent(0.67)).toBe('67%')
-    expect(formatZoomPercent(1)).toBe('100%')
-    expect(formatZoomPercent(2)).toBe('200%')
-  })
-})
 
 describe('下载状态口径', () => {
   it('暂停仍算进行中：不能因为暂停就释放页面/占用计数', () => {

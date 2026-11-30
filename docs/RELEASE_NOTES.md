@@ -1,3 +1,23 @@
+# ShopPilot 0.9.57 变更说明（移除网页缩放）
+
+> **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。
+
+## 本次更新
+
+- 移除地址栏旁的缩放控件（`-` / 百分比 / `+`）与对应样式。
+- 移除 `Ctrl+=` / `Ctrl+-` / `Ctrl+0` 缩放快捷键，以及页面内焦点时的主进程转发。
+- 移除 `browser:zoomCommand` IPC 通道、共享缩放档位工具与相关单测。
+- 店铺页面缩放锁定在 100%：禁用 pinch 视觉缩放，拦截 `Ctrl+滚轮` 的 `zoom-changed`，并移除 Electron 默认菜单里的 Zoom In/Out 加速键。
+- 页面内查找、下载、标签保活等其它浏览器能力保持不变。
+
+## 验证
+
+- `pnpm typecheck` / `pnpm typecheck:tests` / `pnpm lint:ci`：0 error；
+- `pnpm test`：161 个测试文件 / **1658 项通过**；
+- 打包产物真机验收：`browser-tools` **30/30**（含“无缩放控件、Ctrl+= 不改 factor”检查）、`chrome-shell` **21/21**。
+
+---
+
 # ShopPilot 0.9.56 变更说明（店铺严格隔离）
 
 > **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。

@@ -827,6 +827,8 @@ app.whenReady().then(async () => {
   if (!gotTheLock) return
   purgeRemovedProductMedia()
   await initialize()
+  // 网页缩放已移除：不要保留 Electron 默认菜单里的 Zoom In/Out 加速键。
+  Menu.setApplicationMenu(null)
   createWindow()
 
   if (process.env.SHOPILOT_FP_AUTOTEST === '1') {

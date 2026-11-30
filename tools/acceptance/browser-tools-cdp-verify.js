@@ -432,80 +432,22 @@ async function main() {
     check('保活用例收尾：回到单标签', Boolean(singleAgain?.ok))
     rootGuest.close()
 
-    // ---------- 3) 缩放 ----------
-    const zoomInitial = await ui.eval(`
+    // ---------- 3) 缩放已移除 ----------
+    const noZoom = await ui.eval(`
       const el = document.querySelector('webview[data-store-id="${storeId}"]')
+      const before = (() => { try { return el.getZoomFactor() } catch { return null } })()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '=', ctrlKey: true, bubbles: true }))
+      await new Promise(r => setTimeout(r, 250))
+      const after = (() => { try { return el.getZoomFactor() } catch { return null } })()
       return {
-        factor: (() => { try { return el.getZoomFactor() } catch { return null } })(),
-        label: document.querySelector('[data-test="browser-zoom-value"]')?.textContent?.trim() || null
+        controls: document.querySelectorAll('[data-test="browser-zoom"], [data-test="browser-zoom-value"], [aria-label="放大页面"], [aria-label="缩小页面"]').length,
+        before,
+        after
       }
     `)
-    check('缩放初始为 100%', Math.abs(Number(zoomInitial.factor) - 1) < 0.001 && zoomInitial.label === '100%', json(zoomInitial))
-
-    const zoomedOnce = await ui.eval(`
-      document.querySelector('[aria-label="放大页面"]').click()
-      await new Promise(r => setTimeout(r, 350))
-      const el = document.querySelector('webview[data-store-id="${storeId}"]')
-      return {
-        factor: (() => { try { return el.getZoomFactor() } catch { return null } })(),
-        label: document.querySelector('[data-test="browser-zoom-value"]')?.textContent?.trim() || null
-      }
-    `)
-    check('点「+」放大到 110%', Math.abs(Number(zoomedOnce.factor) - 1.1) < 0.01 && zoomedOnce.label === '110%', json(zoomedOnce))
-
-    // 快捷键：先把焦点交给 guest，再注入 Ctrl+=（主进程转发 → 渲染层再调一档）
-    // 中途切过标签/关过标签，旧的 guest CDP 连接可能已被替换：重新按当前 target 连一次
-    guest?.close()
-    const guestTargetsNow = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
-    const guestTargetNow = guestTargetsNow.find(item => item.type === 'webview' && String(item.url || '').includes(`:${SITE}`))
-    if (!guestTargetNow) throw new Error('缩放用例找不到 guest target')
-    guest = new CdpClient(guestTargetNow.webSocketDebuggerUrl)
-    await guest.ready
-    await guest.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', modifiers: 2, key: '=', code: 'Equal', windowsVirtualKeyCode: 187, nativeVirtualKeyCode: 187 })
-    await guest.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: 2, key: '=', code: 'Equal', windowsVirtualKeyCode: 187, nativeVirtualKeyCode: 187 })
-    await sleep(500)
-    const zoomedByKey = await ui.eval(`
-      const el = document.querySelector('webview[data-store-id="${storeId}"]')
-      return {
-        factor: (() => { try { return el.getZoomFactor() } catch { return null } })(),
-        label: document.querySelector('[data-test="browser-zoom-value"]')?.textContent?.trim() || null,
-        saved: window.localStorage.getItem('shopilot:zoom:${storeId}')
-      }
-    `)
-    check('页面内 Ctrl+= 再放大一档到 125%，并按店铺持久化',
-      Math.abs(Number(zoomedByKey.factor) - 1.25) < 0.01 && zoomedByKey.label === '125%' && zoomedByKey.saved === '1.25',
-      json(zoomedByKey))
-
-    // 换 origin（127.0.0.1 → localhost）再导航：Chromium 的按 origin 缩放会回落，
-    // 这里仍然是 125% 才能证明 dom-ready 的「重套」真的生效
-    const tabList = await ui.eval(`const s = await window.shopilot.browser.tab.list(${json(storeId)}); return s.ok ? s.data.tabs : []`)
-    const tabId = Array.isArray(tabList) && tabList.length ? tabList[0].id : null
-    if (!tabId) throw new Error('取当前标签页失败：' + json(tabList))
-    const navigated = await ui.eval(`
-      const res = await window.shopilot.browser.navigate(${json(storeId)}, ${json(tabId)}, 'http://localhost:${SITE}/?origin=2')
-      return { ok: res.ok, error: res.error || null }
-    `)
-    const afterOrigin = await waitFor(`
-      const el = document.querySelector('webview[data-store-id="${storeId}"]')
-      if (!el) return null
-      const url = String(el.getURL() || '')
-      if (!url.includes('localhost:${SITE}')) return null
-      return { url, factor: (() => { try { return el.getZoomFactor() } catch { return null } })() }
-    `, { timeoutMs: 12000, label: 'origin navigation' })
-    check('换 origin 导航后仍是 125%（dom-ready 重套生效，而非 Chromium 记忆）',
-      navigated.ok === true && !!afterOrigin && Math.abs(Number(afterOrigin.factor) - 1.25) < 0.01,
-      json({ navigated, afterOrigin }))
-
-    const reset = await ui.eval(`
-      document.querySelector('[data-test="browser-zoom-value"]').click()
-      await new Promise(r => setTimeout(r, 350))
-      const el = document.querySelector('webview[data-store-id="${storeId}"]')
-      return {
-        factor: (() => { try { return el.getZoomFactor() } catch { return null } })(),
-        label: document.querySelector('[data-test="browser-zoom-value"]')?.textContent?.trim() || null
-      }
-    `)
-    check('点百分比复位到 100%', Math.abs(Number(reset.factor) - 1) < 0.001 && reset.label === '100%', json(reset))
+    check('网页缩放功能已移除（无控件，Ctrl+= 不改缩放）',
+      noZoom.controls === 0 && Math.abs(Number(noZoom.before) - 1) < 0.001 && Math.abs(Number(noZoom.after) - 1) < 0.001,
+      json(noZoom))
 
     // ---------- 4) 下载控制 ----------
     const triggered = await ui.eval(`

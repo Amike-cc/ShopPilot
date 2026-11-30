@@ -1,54 +1,11 @@
 /**
- * 内嵌浏览器的「工具类」口径：缩放档位、下载状态判定、查找命中计数。
+ * 内嵌浏览器的「工具类」口径：下载状态判定、查找命中计数。
  *
- * 三端同源：主进程（download-manager）、渲染层（查找条 / 缩放控件 / 下载行）
- * 与单测都从这里取，避免「界面 20% 一档、主进程 10% 一档」这种各写一套的漂移。
+ * 三端同源：主进程（download-manager）、渲染层（查找条 / 下载行）
+ * 与单测都从这里取，避免各写一套的漂移。
  *
  * 约束：不依赖 electron / vue / DOM，纯函数，可在 node 环境直接跑。
  */
-
-/* ------------------------------- 缩放 ------------------------------- */
-
-/** Chromium 常用缩放档位（50%–200%）。刻意采用浏览器熟悉的档位，不做任意步进。 */
-export const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const
-
-export const DEFAULT_ZOOM_FACTOR = 1
-
-/**
- * 取与入参最接近的档位。
- * 非法值（NaN / 0 / 负数 / 字符串垃圾）一律回落 100%——缩放是"锦上添花"的能力，
- * 不该因为一条脏的持久化数据把页面渲染成 0 倍（用户会以为页面坏了）。
- */
-export function clampZoomFactor(value: unknown): number {
-  const factor = Number(value)
-  if (!Number.isFinite(factor) || factor <= 0) return DEFAULT_ZOOM_FACTOR
-  let best: number = ZOOM_STEPS[0]
-  let bestGap = Math.abs(best - factor)
-  for (const step of ZOOM_STEPS) {
-    const gap = Math.abs(step - factor)
-    if (gap < bestGap) {
-      best = step
-      bestGap = gap
-    }
-  }
-  return best
-}
-
-/**
- * 按档位前进/后退一格。
- * 到两端就停在端点（不循环）：Ctrl+加号连按十几下又跳回 50%，比"没反应"更让人困惑。
- */
-export function stepZoomFactor(current: unknown, direction: 1 | -1): number {
-  const steps: readonly number[] = ZOOM_STEPS
-  const index = steps.indexOf(clampZoomFactor(current))
-  const next = Math.min(steps.length - 1, Math.max(0, index + direction))
-  return steps[next]
-}
-
-/** `1` → `100%`；用于工具条与提示文案（只展示档位，不展示 0.6700000001 这种浮点噪声）。 */
-export function formatZoomPercent(factor: unknown): string {
-  return `${Math.round(clampZoomFactor(factor) * 100)}%`
-}
 
 /* ------------------------------- 下载 ------------------------------- */
 

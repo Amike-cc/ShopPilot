@@ -1605,16 +1605,15 @@ function attachBrowserToolShortcuts(wc: Electron.WebContents, storeId: string, t
       return
     }
 
-    const zoomIn = code === 'Equal' || code === 'NumpadAdd' || key === '+' || key === '='
-    const zoomOut = code === 'Minus' || code === 'NumpadSubtract' || key === '-'
-    const reset = code === 'Digit0' || code === 'Numpad0' || key === '0'
-    if (!zoomIn && !zoomOut && !reset) return
-    event.preventDefault()
-    emitToRenderer(EVENT_CHANNELS.BROWSER_ZOOM_COMMAND, {
-      storeId,
-      tabId,
-      action: zoomIn ? 'in' : zoomOut ? 'out' : 'reset'
-    })
+    // 网页缩放已移除：吞掉 Ctrl+ +/-/0，避免 Chromium 默认缩放或菜单角色生效。
+    if (!input.shift && !input.alt && (
+      code === 'Equal' || code === 'NumpadAdd' || key === '+' || key === '=' ||
+      code === 'Minus' || code === 'NumpadSubtract' || key === '-' ||
+      code === 'Digit0' || code === 'Numpad0' || key === '0'
+    )) {
+      event.preventDefault()
+      return
+    }
   })
 }
 

@@ -168,12 +168,6 @@
       </div>
       </div>
 
-      <div v-if="!appActive && activeWebviewKey" class="chrome-zoom" data-test="browser-zoom">
-        <button type="button" title="缩小（Ctrl+-）" aria-label="缩小页面" @click="zoomBy('out')">−</button>
-        <button type="button" :title="`当前缩放 ${zoomLabel}，点击复位 100%`" data-test="browser-zoom-value" @click="zoomBy('reset')">{{ zoomLabel }}</button>
-        <button type="button" title="放大（Ctrl+=）" aria-label="放大页面" @click="zoomBy('in')">+</button>
-      </div>
-
       <div class="chrome-toolbar-actions">
         <button
           type="button"
@@ -548,7 +542,7 @@ import { BROWSER_VIEW_STATE_SENTENCE, classifyLoadFailure } from '@shared/view-s
 import { looksLikePlaceholderStoreName } from '@shared/store-name'
 import { platformHomeUrl } from '@shared/constants/platforms'
 // 页面内工具的口径（缩放档位 / 下载状态 / 查找计数）与主进程、单测同源
-import { DEFAULT_ZOOM_FACTOR, canControlDownload, clampZoomFactor, downloadStateLabel, formatFindProgress, formatZoomPercent, stepZoomFactor } from '@shared/browser-tools'
+import { canControlDownload, downloadStateLabel, formatFindProgress } from '@shared/browser-tools'
 import { useBrowserTabs } from './use-browser-tabs'
 
 import { useStoreWebviews, type OpenWebviewEntry, type ViewDiagnostic } from './use-store-webviews'
@@ -968,9 +962,6 @@ const findActiveOrdinal = ref(0)
 const findCountLabel = computed(() => formatFindProgress(findMatches.value, findActiveOrdinal.value))
 const findHasQuery = computed(() => findQuery.value.trim().length > 0)
 
-const zoomFactor = ref(DEFAULT_ZOOM_FACTOR)
-const zoomLabel = computed(() => formatZoomPercent(zoomFactor.value))
-
 /** 当前活动 guest 的登记键（storeId:tabId），与 openWebviews 的 key 同构 */
 const activeWebviewKey = computed(() => {
   const storeId = ws.displayedStoreId
@@ -984,64 +975,7 @@ function activeWebviewEl(): any | null {
   return webviewEls.get(key) || null
 }
 
-/* ----- 缩放 ----- */
-
-function zoomStorageKey(storeId: string): string {
-  return `shopilot:zoom:${storeId}`
-}
-
-/** 读该店上次的缩放；脏数据一律回落 100%（clampZoomFactor 负责） */
-function readSavedZoom(storeId: string): number {
-  try {
-    return clampZoomFactor(window.localStorage.getItem(zoomStorageKey(storeId)))
-  } catch {
-    return DEFAULT_ZOOM_FACTOR
-  }
-}
-
-function applyZoom(factor: number): void {
-  const next = clampZoomFactor(factor)
-  const el = activeWebviewEl()
-  if (el) {
-    try { el.setZoomFactor(next) } catch { /* guest 未 attach：等 dom-ready 再套 */ }
-  }
-  zoomFactor.value = next
-  const storeId = ws.displayedStoreId
-  if (!storeId) return
-  try { window.localStorage.setItem(zoomStorageKey(storeId), String(next)) } catch { /* 存储不可用不影响本次缩放 */ }
-}
-
-/** 工具条按钮与快捷键共用同一条路径：档位增减 → 复位 */
-function zoomBy(action: 'in' | 'out' | 'reset'): void {
-  if (!activeWebviewKey.value) return
-  if (action === 'reset') { applyZoom(DEFAULT_ZOOM_FACTOR); return }
-  applyZoom(stepZoomFactor(zoomFactor.value, action === 'in' ? 1 : -1))
-}
-
-/** 从真实 guest 反向同步一次（页面自己按了 Ctrl+滚轮时，工具条不至于停在旧百分比） */
-function syncZoomFromElement(): void {
-  const saved = ws.displayedStoreId ? readSavedZoom(ws.displayedStoreId) : DEFAULT_ZOOM_FACTOR
-  const el = activeWebviewEl()
-  if (!el) {
-    zoomFactor.value = saved
-    return
-  }
-  // 刚切过去的元素常常还没 attach：读不到就回落到该店已保存的档位，
-  // 不能让工具条继续显示上一家店的百分比（那会让用户以为缩放没生效）。
-  try { zoomFactor.value = clampZoomFactor(el.getZoomFactor()) } catch { zoomFactor.value = saved }
-}
-
-/** 每次文档加载完成都重新套一次：Chromium 的缩放按 origin 记忆，换站会回落 */
-function applySavedZoom(item: OpenWebviewEntry): void {
-  const el = webviewEls.get(item.key)
-  if (!el) return
-  const factor = readSavedZoom(item.storeId)
-  try { el.setZoomFactor(factor) } catch { /* 元素刚挂上时可能还没 attach */ }
-  if (item.storeId === ws.displayedStoreId && item.tabId === ws.activeTab?.id) zoomFactor.value = factor
-}
-
 function onWebviewDomReady(item: OpenWebviewEntry): void {
-  applySavedZoom(item)
   void handleWebviewAttach(item)
 }
 
@@ -1163,12 +1097,6 @@ function onFindRequested(payload: { storeId?: string }): void {
   openFind()
 }
 
-function onZoomCommand(payload: { storeId?: string; action?: string }): void {
-  if (!props.active) return
-  if (payload?.storeId && payload.storeId !== ws.displayedStoreId) return
-  zoomBy(payload.action === 'out' ? 'out' : payload.action === 'reset' ? 'reset' : 'in')
-}
-
 /** 页面内浏览器快捷键：主进程只转发动作，状态与 UI 都在这里处理 */
 function onBrowserShortcut(payload: { storeId?: string; action?: string; index?: number }): void {
   if (!props.active) return
@@ -1198,16 +1126,11 @@ function onWindowKeydown(event: KeyboardEvent): void {
   }
   const key = event.key.toLowerCase()
   if (key === 'f') { event.preventDefault(); openFind(); return }
-  if (!activeWebviewKey.value) return
-  if (key === '=' || key === '+') { event.preventDefault(); zoomBy('in') }
-  else if (key === '-') { event.preventDefault(); zoomBy('out') }
-  else if (key === '0') { event.preventDefault(); zoomBy('reset') }
 }
 
-// 换店/换标签：查找必须收口（否则计数与高亮指向另一个页面），缩放跟随新店
+// 换店/换标签：查找必须收口（否则计数与高亮指向另一个页面）
 watch(activeWebviewKey, () => {
   if (findOpen.value) closeFind()
-  syncZoomFromElement()
 })
 
 /* ----- 下载控制（暂停 / 继续 / 取消）----- */
@@ -1941,7 +1864,6 @@ onMounted(async () => {
   window.shopilot.on(EVENT_CHANNELS.SESSION_EXPIRED, onSessionExpired)
   // 焦点在店铺页面里时按键由主进程 before-input-event 转发（页面脚本吞不掉）
   window.shopilot.on(EVENT_CHANNELS.BROWSER_FIND_REQUESTED, onFindRequested)
-  window.shopilot.on(EVENT_CHANNELS.BROWSER_ZOOM_COMMAND, onZoomCommand)
   window.shopilot.on(EVENT_CHANNELS.BROWSER_SHORTCUT, onBrowserShortcut)
   void ws.refreshTasks()
   void ws.refreshSecurity()
@@ -1963,7 +1885,6 @@ onBeforeUnmount(() => {
   window.shopilot.off(EVENT_CHANNELS.BROWSER_TAB_CLOSE_REQUESTED, onTabCloseRequested)
   window.shopilot.off(EVENT_CHANNELS.SESSION_EXPIRED, onSessionExpired)
   window.shopilot.off(EVENT_CHANNELS.BROWSER_FIND_REQUESTED, onFindRequested)
-  window.shopilot.off(EVENT_CHANNELS.BROWSER_ZOOM_COMMAND, onZoomCommand)
   window.shopilot.off(EVENT_CHANNELS.BROWSER_SHORTCUT, onBrowserShortcut)
 })
 </script>
@@ -2140,13 +2061,6 @@ onBeforeUnmount(() => {
 .browser-download-action:hover:not(:disabled) { border-color: rgba(109,74,255,.5); color: var(--dash-text); }
 .browser-download-action.danger:hover:not(:disabled) { border-color: rgba(239,106,123,.6); color: #c0392b; }
 .browser-download-action:disabled { cursor: default; opacity: .55; }
-
-/* ---- 地址栏缩放控件 ---- */
-.browser-zoom { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; padding: 0 2px; border: 1px solid var(--dash-border); border-radius: 8px; background: #f7f9fd; }
-.browser-zoom-btn { width: 20px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--dash-text-soft); font-size: 13px; line-height: 1; cursor: pointer; }
-.browser-zoom-btn:hover { color: var(--dash-text); }
-.browser-zoom-value { min-width: 38px; padding: 0 2px; border: 0; background: transparent; color: var(--dash-text-soft); font-size: 10px; font-variant-numeric: tabular-nums; cursor: pointer; }
-.browser-zoom-value:hover { color: var(--dash-text); }
 
 /* ---- 页面内查找条 ---- */
 .browser-find-bar { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--dash-border); border-radius: 10px; background: #fff; }
@@ -2627,9 +2541,6 @@ onBeforeUnmount(() => {
   color: #202124; font-size: 13px;
 }
 .chrome-omnibox .chrome-icon-btn { width: 26px; height: 26px; margin-left: auto; }
-.chrome-zoom { display: flex; align-items: center; gap: 1px; flex: 0 0 auto; color: #5f6368; font-size: 10px; }
-.chrome-zoom button { height: 24px; min-width: 22px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
-.chrome-zoom button:hover { background: rgba(60, 64, 67, .08); }
 .chrome-toolbar-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
 .chrome-bookmarks {
   flex: 0 0 auto;

@@ -10,11 +10,29 @@
  */
 import type { WebContents } from 'electron'
 
+const zoomLocked = new WeakSet<WebContents>()
+
 export function applyStoreIsolationPolicies(webContents: WebContents): void {
   if (!webContents || webContents.isDestroyed()) return
   try {
     webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
   } catch {
     // 旧 Electron / 已销毁的 guest：策略设置失败不能阻塞页面本身
+  }
+  /**
+   * 网页缩放已按产品要求移除（2026-11-30）：禁用 pinch 视觉缩放，把缩放因子锁在 100%，
+   * 并拦截 Ctrl+滚轮触发的 zoom-changed。键盘快捷键在 before-input-event 里直接吞掉，
+   * 应用菜单也不再提供 Zoom In/Out 角色。
+   */
+  try { webContents.setVisualZoomLevelLimits(1, 1) } catch { /* ignore */ }
+  try { webContents.setZoomFactor(1) } catch { /* ignore */ }
+  if (!zoomLocked.has(webContents)) {
+    zoomLocked.add(webContents)
+    try {
+      webContents.on('zoom-changed', (event: Electron.Event) => {
+        event.preventDefault()
+        try { webContents.setZoomFactor(1) } catch { /* page destroyed */ }
+      })
+    } catch { /* ignore */ }
   }
 }
