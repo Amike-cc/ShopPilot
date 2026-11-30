@@ -98,12 +98,25 @@ export function ensureProfileForStore(storeId: string, storeName: string): Brows
   // 同店永远同值、跨店互不相同；不再给 hardware_concurrency/webgl_* 写 null（那是"不覆盖"，
   // 页面会读到宿主真实的核数与显卡）。
   //
-  // 2026-11-30 严格隔离：哈希取档位会碰撞，建店时再查一次已用 config_digest，
-  // 碰撞就按确定性顺序换一组，避免两家店拿到同一套 UA/屏幕/显卡组合。
-  const usedDigests = new Set(
-    (db.prepare('SELECT config_digest FROM browser_profiles WHERE store_id <> ?').all(storeId) as Array<{ config_digest: string }>)
-      .map(row => row.config_digest)
-  )
+  // 2026-11-30 严格隔离：哈希取档位会碰撞，建店时再查一次已用指纹，碰撞就按确定性顺序换一组。
+  // 不能直接比库里的 config_digest：旧版本（0.4.32 前）存的是旧结构摘要，升级库没回填，
+  // 用它判断会把"实际指纹完全相同"的两家店当成不同。这里从真实列重新算摘要。
+  const usedRows = db.prepare(`
+    SELECT user_agent, language, timezone, screen_width, screen_height,
+           color_depth, hardware_concurrency, webgl_vendor, webgl_renderer
+    FROM browser_profiles WHERE store_id <> ?
+  `).all(storeId) as Array<Record<string, unknown>>
+  const usedDigests = new Set(usedRows.map(row => profileConfigDigest({
+    userAgent: String(row.user_agent || ''),
+    language: String(row.language || ''),
+    timezone: String(row.timezone || ''),
+    screenWidth: Number(row.screen_width) || 0,
+    screenHeight: Number(row.screen_height) || 0,
+    colorDepth: row.color_depth == null ? null : Number(row.color_depth),
+    hardwareConcurrency: row.hardware_concurrency == null ? null : Number(row.hardware_concurrency),
+    webglVendor: row.webgl_vendor == null ? null : String(row.webgl_vendor),
+    webglRenderer: row.webgl_renderer == null ? null : String(row.webgl_renderer)
+  })))
   const digestForSeed = (values: SeededProfileValues): string => profileConfigDigest({
     userAgent: values.userAgent,
     language: values.language,
@@ -239,18 +252,27 @@ export function updateProfile(storeId: string, patch: ProfilePatch): BrowserProf
 
   const nextVersion = current.configVersion + 1
   const merged = { ...current, ...patch }
+  // 无改动保存直接返回：旧版本可能已经存在重复指纹，若每次都跑冲突查询，
+  // 用户"打开编辑器什么都不改点保存"会被 PROFILE_DUPLICATE 挡住。
+  const changed = (Object.keys(patch) as Array<keyof ProfilePatch>)
+    .some(key => patch[key] !== undefined && patch[key] !== (current as unknown as Record<string, unknown>)[key])
+  if (!changed) return current
   const nextDigest = profileConfigDigest(merged)
   /**
    * 严格店铺隔离（2026-11-30）：手工把两家店的环境改成完全相同，会让平台多一条
    * 设备关联线索。建店时已经避开碰撞；编辑时同样拒绝与另一家店完全相同的组合。
-   * 只比较指纹配置摘要，不比较 canvas/audio 噪声种子（它本来就逐店不同）。
+   * 比较真实字段而不是库里的 config_digest：旧版本的摘要结构不同，不能作为唯一依据。
    */
   const duplicate = db.prepare(`
     SELECT s.name AS name FROM browser_profiles p
     LEFT JOIN stores s ON s.id = p.store_id
-    WHERE p.config_digest = ? AND p.store_id <> ?
+    WHERE p.store_id <> ?
+      AND p.user_agent IS ? AND p.language IS ? AND p.timezone IS ?
+      AND p.screen_width IS ? AND p.screen_height IS ? AND p.color_depth IS ?
+      AND p.hardware_concurrency IS ? AND p.webgl_vendor IS ? AND p.webgl_renderer IS ?
     LIMIT 1
-  `).get(nextDigest, storeId) as { name?: string } | undefined
+  `).get(storeId, merged.userAgent, merged.language, merged.timezone, merged.screenWidth, merged.screenHeight,
+    merged.colorDepth, merged.hardwareConcurrency, merged.webglVendor, merged.webglRenderer) as { name?: string } | undefined
   if (duplicate) {
     throw new Error(`PROFILE_DUPLICATE: 该环境与「${duplicate.name || '另一家店铺'}」完全相同；严格隔离要求每家店铺使用不同指纹`)
   }

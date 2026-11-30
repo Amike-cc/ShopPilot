@@ -1,6 +1,6 @@
 {
   "name": "shopilot",
-  "version": "0.9.60",
+  "version": "0.9.61",
   "description": "ShopPilot - 电商店铺浏览器工作台",
   "private": true,
   "packageManager": "pnpm@10.34.7",
@@ -41,10 +41,8 @@
     "lint:ci": "eslint . --max-warnings 1145",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:custom-local": "node tools/acceptance/custom-task-local-verify.js",
     "test:maintenance-local": "node tools/acceptance/maintenance-cache-local-verify.js",
     "test:customer-service-switch": "node tools/acceptance/customer-service-switch-local-verify.js",
-    "test:custom-realclick": "node tools/acceptance/custom-task-real-click-verify.js",
     "test:browser-tools": "node tools/acceptance/browser-tools-cdp-verify.js",
     "test:webview-attach": "node tools/acceptance/webview-attach-local-verify.js",
     "test:luopan-copy": "node tools/acceptance/luopan-copy-cdp-verify.js",

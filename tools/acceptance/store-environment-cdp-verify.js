@@ -7,7 +7,8 @@
  *   2) 创建后从 profile:get / session:status 验证字段与代理绑定；
  *   3) 再次打开编辑，字段回填正确；
  *   4) 改时区/分辨率保存，profile 落库；
- *   5) 锁定环境时编辑表单禁用指纹字段，解锁后恢复。
+ *   5) 锁定环境时编辑表单禁用指纹字段，解锁后恢复；
+ *   6) 主壳头像菜单「添加店铺」同样带环境表单与代理选择。
  */
 const { spawn } = require('child_process')
 const path = require('path')
@@ -114,6 +115,10 @@ async function main() {
     const proxy = await ui.eval(`return await window.shopilot.proxy.create({ type: 'http', host: '127.0.0.1', port: 3128, label: '环境验收代理' })`)
     if (!proxy.ok) throw new Error('创建验收代理失败：' + json(proxy.error))
     const proxyId = proxy.data.id
+    // 严格隔离下同一出口不能绑两家店；主壳新建用另一个端点。
+    const proxy2 = await ui.eval(`return await window.shopilot.proxy.create({ type: 'http', host: '127.0.0.1', port: 3129, label: '环境验收代理2' })`)
+    if (!proxy2.ok) throw new Error('创建第二个验收代理失败：' + json(proxy2.error))
+    const proxyId2 = proxy2.data.id
 
     await ui.eval(`document.querySelector('[data-test="nav-stores"]')?.click(); return true`)
     await waitFor(ui, `!!document.querySelector('[data-test="unified-store-page"]')`)
@@ -217,6 +222,46 @@ async function main() {
       locked.disabled && locked.hint && locked.proxyEnabled, json(locked))
     await ui.eval(`document.querySelector('[data-test="store-edit-dialog"] .unified-icon-button')?.click(); return await window.shopilot.profile.lock(${json(created.storeId)}, false)`)
 
+    // 主壳「添加店铺」入口同样要能配置环境（此前只验证了店铺管理页内的新建弹层）。
+    await ui.eval(`
+      document.querySelector('[data-test="chrome-profile"]')?.click()
+      await new Promise(r => setTimeout(r, 400))
+      document.querySelector('[data-test="rail-new"]')?.click()
+      return true
+    `)
+    const createDialog = await waitFor(ui, `document.querySelectorAll('[data-test="store-env-proxy"] option').length >= 2 && !!document.querySelector('[data-test="store-create-dialog"]')`, 8000)
+    check('主壳「添加店铺」弹层包含环境表单与代理列表', createDialog === true, json(createDialog))
+    await setValue(ui, '[data-test="store-name"]', '主壳环境验收店')
+    await setValue(ui, '[data-test="admin-url"]', 'https://fxg.jinritemai.com')
+    await setValue(ui, '[data-test="store-env-user-agent"]', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/141.0.0.0 Safari/537.36')
+    await setValue(ui, '[data-test="store-env-language"]', 'en-US')
+    await setValue(ui, '[data-test="store-env-timezone"]', 'America/New_York')
+    await setValue(ui, '[data-test="store-env-screen-width"]', '1280')
+    await setValue(ui, '[data-test="store-env-screen-height"]', '800')
+    await setValue(ui, '[data-test="store-env-proxy"]', proxyId2)
+    const mainSubmitted = await ui.eval(`
+      document.querySelector('[data-test="store-create-dialog"] button[type="submit"]')?.click()
+      await new Promise(r => setTimeout(r, 1600))
+      return { closed: !document.querySelector('[data-test="store-create-dialog"]') }
+    `)
+    const mainCreated = await ui.eval(`
+      const list = await window.shopilot.store.list()
+      const store = list.ok ? list.data.find(item => item.name === '主壳环境验收店') : null
+      if (!store) return { found: false }
+      const profile = await window.shopilot.profile.get(store.id)
+      const session = await window.shopilot.session.status(store.id)
+      return { found: true, profile: profile.ok ? profile.data : null, binding: session.ok ? session.data?.binding : null }
+    `)
+    check('主壳添加店铺保存环境（UA/语言/时区/屏幕）与代理',
+      mainSubmitted.closed && mainCreated.found &&
+        mainCreated.profile?.userAgent?.includes('Chrome/141') &&
+        mainCreated.profile?.language === 'en-US' &&
+        mainCreated.profile?.timezone === 'America/New_York' &&
+        Number(mainCreated.profile?.screenWidth) === 1280 &&
+        Number(mainCreated.profile?.screenHeight) === 800 &&
+        mainCreated.binding?.mode === 'bound' && mainCreated.binding?.proxyId === proxyId2,
+      json({ submitted: mainSubmitted, created: mainCreated }))
+
   } catch (error) {
     console.error('STORE_ENV_VERIFY_CRASH', error?.stack || error)
     console.error(appLog.slice(-3000))
@@ -231,7 +276,7 @@ async function main() {
     console.log('失败项：')
     for (const item of failed) console.log(`  - ${item.name} :: ${item.detail}`)
     process.exitCode = 1
-  } else if (checks.length < 6) {
+  } else if (checks.length < 8) {
     console.log('ASSERTION_COUNT_TOO_LOW：用例数异常，按失败处理')
     process.exitCode = 1
   }

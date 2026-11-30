@@ -139,6 +139,7 @@ export function validateExtensionManifest(raw: unknown): ManifestValidation {
   }
 
   const contentScripts = manifest.content_scripts
+  const contentScriptHosts: string[] = []
   if (contentScripts !== undefined) {
     if (!Array.isArray(contentScripts)) return fail('EXTENSION_INVALID', 'content_scripts 必须是数组')
     if (contentScripts.length > 32) return fail('EXTENSION_INVALID', 'content_scripts 最多 32 组')
@@ -154,6 +155,7 @@ export function validateExtensionManifest(raw: unknown): ManifestValidation {
         if (!isAllowedInjectionPattern(pattern)) {
           return fail('EXTENSION_INVALID', `content_scripts 注入范围不允许：${pattern.slice(0, 80)}`)
         }
+        contentScriptHosts.push(pattern)
       }
       const js = stringArray(script.js, 32)
       const css = stringArray(script.css, 32)
@@ -169,7 +171,9 @@ export function validateExtensionManifest(raw: unknown): ManifestValidation {
       version,
       manifestVersion,
       permissions: [...new Set([...permissions, ...optionalPermissions])],
-      hostPermissions: [...new Set(allHostPermissions)],
+      // 用户看到的“能访问哪些站点”必须同时包含 API host_permissions 与内容脚本 matches；
+      // 只列前者会让“只靠 content_scripts 注入”的扩展看起来不碰任何站点。
+      hostPermissions: [...new Set([...allHostPermissions, ...contentScriptHosts])],
       requestsHeaders: permissions.includes('webRequest') || permissions.includes('declarativeNetRequest')
     }
   }

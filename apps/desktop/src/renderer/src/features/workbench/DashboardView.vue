@@ -45,10 +45,12 @@
         <div class="chrome-extensions-wrap">
           <button type="button" class="chrome-tool-btn" data-test="chrome-extensions-btn" :aria-expanded="extensionsMenuOpen" title="扩展程序" @click.stop="toggleExtensionsMenu">
             <AppIcon name="puzzle" :size="17" />
-            <i v-if="extensionMenuEnabledCount" class="chrome-tool-dot"></i>
+            <i v-if="extensionMenuMaster && extensionMenuEnabledCount" class="chrome-tool-dot"></i>
           </button>
           <div v-show="extensionsMenuOpen" class="chrome-popover chrome-extensions-menu" data-test="chrome-extensions-menu" @click.stop>
             <div class="chrome-popover-label">扩展程序</div>
+            <div v-if="!extensionMenuMaster && extensionMenuItems.length" class="chrome-extensions-note">扩展总开关已关闭，扩展不会加载到店铺页面。</div>
+            <button v-if="!extensionMenuMaster && extensionMenuItems.length" type="button" class="chrome-menu-item" data-test="chrome-extensions-enable-master" @click="enableExtensionsMasterFromMenu">开启扩展总开关</button>
             <div v-if="extensionsMenuLoading" class="chrome-extensions-note">正在读取扩展…</div>
             <div v-else-if="!extensionMenuItems.length" class="chrome-extensions-note">暂无扩展。可加载本地已解压的扩展程序。</div>
             <button
@@ -57,12 +59,13 @@
               type="button"
               class="chrome-extensions-row"
               :class="{ on: item.enabled }"
+              :disabled="!extensionMenuMaster || item.status === 'invalid' || item.status === 'load_failed'"
               :data-test="'chrome-extension-row-' + item.id"
-              :title="item.enabled ? '点击停用' : '点击启用'"
+              :title="item.loadError || (extensionMenuMaster ? (item.enabled ? '点击停用' : '点击启用') : '请先开启扩展总开关')"
               @click="toggleExtensionFromMenu(item)"
             >
               <span class="chrome-extensions-icon"><AppIcon name="puzzle" :size="15" /></span>
-              <span class="chrome-extensions-copy"><b>{{ item.name }}</b><small>{{ item.enabled ? '已启用' : '已停用' }} · v{{ item.version }}</small></span>
+              <span class="chrome-extensions-copy"><b>{{ item.name }}</b><small>{{ item.loadError || `${item.enabled ? '已启用' : '已停用'} · v${item.version}` }}</small></span>
               <span class="chrome-extensions-switch" :class="{ on: item.enabled }"><i></i></span>
             </button>
             <div class="chrome-popover-sep"></div>
@@ -232,6 +235,7 @@
             <input v-model="createStoreDialog.adminUrl" class="ui-input" data-test="admin-url" required placeholder="https://…">
             <span v-if="createStoreDialog.adminUrl" class="ui-field__hint">已按所选平台填入默认后台地址，可自行修改</span>
           </label>
+          <StoreEnvironmentFields v-model="createStoreEnv" :proxies="createStoreProxies" mode="create" />
           <div v-if="createStoreError" class="ui-notice ui-notice--error" role="alert">{{ createStoreError }}</div>
         </div>
         <!-- modal-actions / btn-primary 是 m1 验收脚本点「创建」用的类名锚点，保留别名不改脚本 -->
@@ -309,6 +313,14 @@ const UnifiedExtensionsPage = defineAsyncComponent(() => import('./UnifiedExtens
 const NewTabPage = defineAsyncComponent(() => import('./NewTabPage.vue'))
 import DashboardOverviewPage from './components/DashboardOverviewPage.vue'
 import { waitForWorkspaceReady } from './use-dashboard-overview'
+import StoreEnvironmentFields from './StoreEnvironmentFields.vue'
+import {
+  applyStoreEnvironment,
+  buildStoreEnvironmentPatch,
+  emptyStoreEnvironment,
+  type ProxyOption,
+  type StoreEnvironmentDraft
+} from '../stores/store-environment'
 import { ensureAppModulesLoaded, isModuleInstalled, type OptionalModuleKey } from './use-app-modules'
 import { buildWorkbenchNotifications, type WorkbenchNotificationItem } from './notification-center'
 import { useAgentStore } from '../../stores/agent'
@@ -404,8 +416,24 @@ const extensionsMenuOpen = ref(false)
 const extensionsMenuLoading = ref(false)
 const extensionsMenuBusy = ref(false)
 const extensionsMenuError = ref('')
+const extensionMenuMaster = ref(false)
 const extensionMenuItems = ref<BrowserExtensionItem[]>([])
 const extensionMenuEnabledCount = computed(() => extensionMenuItems.value.filter(item => item.enabled).length)
+const EXTENSIONS_CHANGED_EVENT = 'shopilot:extensions-changed'
+function notifyExtensionsChanged(): void {
+  window.dispatchEvent(new Event(EXTENSIONS_CHANGED_EVENT))
+}
+function onExtensionsChanged(): void {
+  if (extensionsMenuOpen.value) void refreshExtensionsMenu()
+}
+/** 店铺页面获得焦点/按 Esc：关闭宿主级瞬时浮层（guest 事件不冒泡到宿主）。 */
+function closeHostPopovers(): void {
+  extensionsMenuOpen.value = false
+  notificationOpen.value = false
+  appLauncherOpen.value = false
+  profileOpen.value = false
+  closeStoreContext()
+}
 const profileInitial = computed(() => {
   const current = ws.stores.find(item => item.id === ws.displayedStoreId) || ws.stores.find(item => item.status !== 'archived')
   return (current?.name || 'S').slice(0, 1)
@@ -414,6 +442,8 @@ const storeContext = reactive({ open: false, x: 0, y: 0, store: null as StoreRow
 const renameDialog = reactive({ open: false, value: '' })
 const confirmDialog = reactive({ open: false, title: '', message: '', action: null as null | (() => Promise<void>) })
 const createStoreDialog = reactive({ open: false, name: '', platform: '拼多多', adminUrl: '' })
+const createStoreEnv = ref<StoreEnvironmentDraft>(emptyStoreEnvironment())
+const createStoreProxies = ref<ProxyOption[]>([])
 const createStoreError = ref('')
 const createStoreBusy = ref(false)
 const availablePlatforms = (((window as Window & { shopilot?: Window['shopilot'] }).shopilot?.platforms || []) as Array<{ name: string; adminUrl: string }>)
@@ -577,7 +607,9 @@ async function refreshExtensionsMenu(): Promise<void> {
   try {
     const result = await window.shopilot.extensions.list()
     if (!result.ok) throw new Error(result.error?.message || '读取扩展失败')
-    extensionMenuItems.value = (result.data as BrowserExtensionListResult | undefined)?.items || []
+    const data = result.data as BrowserExtensionListResult | undefined
+    extensionMenuMaster.value = data?.master === true
+    extensionMenuItems.value = data?.items || []
   } catch (error) {
     extensionsMenuError.value = String((error as Error)?.message || error)
   } finally {
@@ -599,13 +631,42 @@ function openExtensionsPage(): void {
 }
 async function toggleExtensionFromMenu(item: BrowserExtensionItem): Promise<void> {
   if (extensionsMenuBusy.value) return
+  if (!extensionMenuMaster.value) {
+    extensionsMenuError.value = '扩展总开关已关闭，请先开启总开关再启用扩展'
+    return
+  }
+  if (item.status === 'invalid' || item.status === 'load_failed') {
+    extensionsMenuError.value = item.loadError || '该扩展加载失败，请先修复清单'
+    return
+  }
   extensionsMenuBusy.value = true
   extensionsMenuError.value = ''
   try {
     const result = await window.shopilot.extensions.setEnabled(item.id, !item.enabled)
     if (!result.ok) throw new Error(result.error?.message || '切换扩展失败')
-    extensionMenuItems.value = (result.data as BrowserExtensionListResult | undefined)?.items || []
+    const data = result.data as BrowserExtensionListResult | undefined
+    extensionMenuMaster.value = data?.master === true
+    extensionMenuItems.value = data?.items || []
+    notifyExtensionsChanged()
     ws.toast(item.enabled ? `已停用「${item.name}」` : `已启用「${item.name}」`, 'success')
+  } catch (error) {
+    extensionsMenuError.value = String((error as Error)?.message || error)
+  } finally {
+    extensionsMenuBusy.value = false
+  }
+}
+async function enableExtensionsMasterFromMenu(): Promise<void> {
+  if (extensionsMenuBusy.value) return
+  extensionsMenuBusy.value = true
+  extensionsMenuError.value = ''
+  try {
+    const result = await window.shopilot.extensions.setMaster(true)
+    if (!result.ok) throw new Error(result.error?.message || '开启扩展总开关失败')
+    const data = result.data as BrowserExtensionListResult | undefined
+    extensionMenuMaster.value = data?.master === true
+    extensionMenuItems.value = data?.items || []
+    notifyExtensionsChanged()
+    ws.toast('已开启浏览器扩展总开关', 'success')
   } catch (error) {
     extensionsMenuError.value = String((error as Error)?.message || error)
   } finally {
@@ -619,7 +680,9 @@ async function importExtensionFromMenu(): Promise<void> {
   try {
     const result = await window.shopilot.extensions.import()
     if (!result.ok) throw new Error(result.error?.message || '导入扩展失败')
+    if ((result.data as { canceled?: boolean } | undefined)?.canceled) return
     await refreshExtensionsMenu()
+    notifyExtensionsChanged()
     ws.toast('扩展已导入；启用后打开/重载店铺页生效', 'success')
   } catch (error) {
     extensionsMenuError.value = String((error as Error)?.message || error)
@@ -683,7 +746,13 @@ function openStoreCreate() {
   createStoreDialog.name = ''
   createStoreDialog.platform = availablePlatforms[0]?.name || '拼多多'
   createStoreDialog.adminUrl = availablePlatforms[0]?.adminUrl || ''
+  createStoreEnv.value = emptyStoreEnvironment()
   createStoreDialog.open = true
+  if (window.shopilot) {
+    void window.shopilot.proxy.list().then(result => {
+      if (result.ok) createStoreProxies.value = (result.data || []) as ProxyOption[]
+    }).catch(() => undefined)
+  }
 }
 function onCreatePlatformChange() {
   const platform = availablePlatforms.find(item => item.name === createStoreDialog.platform)
@@ -691,12 +760,18 @@ function onCreatePlatformChange() {
 }
 async function submitStoreCreate() {
   if (!createStoreDialog.name.trim() || !createStoreDialog.adminUrl.trim()) return
+  const envCheck = buildStoreEnvironmentPatch(createStoreEnv.value)
+  if (envCheck.error) { createStoreError.value = envCheck.error; return }
   createStoreBusy.value = true
   createStoreError.value = ''
   const result = await ws.createStore({ name: createStoreDialog.name.trim(), platform: createStoreDialog.platform, adminUrl: createStoreDialog.adminUrl.trim() })
+  if (!result.ok) { createStoreBusy.value = false; createStoreError.value = result.error?.message || '创建失败'; return }
+  const storeId = String((result.data as { id?: string } | undefined)?.id || '')
+  const envError = storeId ? await applyStoreEnvironment(storeId, createStoreEnv.value, '') : null
   createStoreBusy.value = false
-  if (!result.ok) { createStoreError.value = result.error?.message || '创建失败'; return }
   createStoreDialog.open = false
+  createStoreEnv.value = emptyStoreEnvironment()
+  if (envError) showNotice(`店铺已创建，但环境保存失败：${envError}`)
 }
 async function openTrash() {
   await ws.refreshTrash()
@@ -861,6 +936,9 @@ watch([() => ws.displayedStoreId, () => ws.displaySource], ([storeId, source]) =
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   document.addEventListener('mousedown', onDocumentMouseDown)
+  window.addEventListener(EXTENSIONS_CHANGED_EVENT, onExtensionsChanged)
+  window.shopilot?.on(EVENT_CHANNELS.BROWSER_GUEST_FOCUSED, closeHostPopovers)
+  window.shopilot?.on(EVENT_CHANNELS.BROWSER_DISMISS_OVERLAYS, closeHostPopovers)
   // Vite 预览页没有 Electron preload；保留纯渲染层页面可见，便于逐页做界面审查。
   // 桌面应用仍走下面的真实 IPC 初始化路径。
   if (!window.shopilot) {
@@ -878,7 +956,7 @@ onMounted(async () => {
 })
 // 概览数据（快照/采集指标/趋势）的加载、定时刷新与采集完成监听都在子组件 + use-dashboard-overview 里，
 // 容器只在总览页事件（任务终态）时刷新「待开发票」卡片。
-onBeforeUnmount(() => { window.removeEventListener('keydown', onKeydown); document.removeEventListener('mousedown', onDocumentMouseDown); if (window.shopilot) { window.shopilot.off(EVENT_CHANNELS.TASK_PROGRESS, onTaskProgress); void window.shopilot.browser.setViewsObscured(false) } if (noticeTimer) window.clearTimeout(noticeTimer); if (clockTimer) window.clearInterval(clockTimer) })
+onBeforeUnmount(() => { window.removeEventListener('keydown', onKeydown); document.removeEventListener('mousedown', onDocumentMouseDown); window.removeEventListener(EXTENSIONS_CHANGED_EVENT, onExtensionsChanged); window.shopilot?.off(EVENT_CHANNELS.BROWSER_GUEST_FOCUSED, closeHostPopovers); window.shopilot?.off(EVENT_CHANNELS.BROWSER_DISMISS_OVERLAYS, closeHostPopovers); if (window.shopilot) { window.shopilot.off(EVENT_CHANNELS.TASK_PROGRESS, onTaskProgress); void window.shopilot.browser.setViewsObscured(false) } if (noticeTimer) window.clearTimeout(noticeTimer); if (clockTimer) window.clearInterval(clockTimer) })
 </script>
 
 <style scoped>
@@ -1789,6 +1867,8 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKeydown); docume
   cursor: pointer;
 }
 .chrome-extensions-row:hover { background: rgba(60, 64, 67, .08); }
+.chrome-extensions-row:disabled { opacity: .62; cursor: default; }
+.chrome-extensions-row:disabled:hover { background: transparent; }
 .chrome-extensions-icon {
   width: 26px; height: 26px; flex: 0 0 auto;
   display: grid; place-items: center;

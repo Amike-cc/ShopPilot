@@ -171,6 +171,44 @@ async function main() {
       extensionMenu.open && extensionMenu.rows >= 2 && extensionMenu.manage && extensionMenu.importLocal,
       JSON.stringify(extensionMenu))
 
+    // 总开关关闭时菜单只提供显式「开启」按钮，扩展行必须禁用；点行不能偷偷把总开关打开。
+    const menuMasterOff = await ui.eval(`
+      await window.shopilot.extensions.setMaster(false)
+      const button = document.querySelector('[data-test="chrome-extensions-btn"]')
+      button?.click()
+      await new Promise(r => setTimeout(r, 150))
+      button?.click()
+      await new Promise(r => setTimeout(r, 500))
+      const rows = [...document.querySelectorAll('[data-test^="chrome-extension-row-"]')]
+      return {
+        open: !!document.querySelector('[data-test="chrome-extensions-menu"]'),
+        masterButton: !!document.querySelector('[data-test="chrome-extensions-enable-master"]'),
+        rows: rows.length,
+        allDisabled: rows.length > 0 && rows.every(row => row.disabled === true),
+        note: document.querySelector('[data-test="chrome-extensions-menu"]')?.innerText || ''
+      }
+    `)
+    check('总开关关闭时菜单扩展行禁用并给出显式开启入口',
+      menuMasterOff.open && menuMasterOff.masterButton && menuMasterOff.rows >= 2 &&
+        menuMasterOff.allDisabled && /总开关已关闭/.test(menuMasterOff.note),
+      JSON.stringify(menuMasterOff))
+
+    const menuMasterOn = await ui.eval(`
+      document.querySelector('[data-test="chrome-extensions-enable-master"]')?.click()
+      await new Promise(r => setTimeout(r, 800))
+      const list = await window.shopilot.extensions.list()
+      return {
+        master: list.ok ? list.data.master : null,
+        buttonGone: !document.querySelector('[data-test="chrome-extensions-enable-master"]'),
+        goodEnabled: document.querySelector('[data-test="chrome-extension-row-ext_fix00001"]')?.disabled === false,
+        badStillDisabled: document.querySelector('[data-test="chrome-extension-row-ext_bad00001"]')?.disabled === true
+      }
+    `)
+    check('显式开启总开关后合法扩展恢复可操作（非法扩展仍禁用）',
+      menuMasterOn.master === true && menuMasterOn.buttonGone && menuMasterOn.goodEnabled && menuMasterOn.badStillDisabled,
+      JSON.stringify(menuMasterOn))
+    await ui.eval(`document.querySelector('[data-test="chrome-extensions-btn"]')?.click(); await new Promise(r => setTimeout(r, 200)); return true`)
+
     const extensionPage = await ui.eval(`
       document.querySelector('[data-test="chrome-extensions-manage"]')?.click()
       await new Promise(r => setTimeout(r, 900))
@@ -184,6 +222,60 @@ async function main() {
     check('「管理扩展程序」打开内部页签（含本地加载入口与已装列表）',
       extensionPage.page && extensionPage.tab && extensionPage.importLocal && extensionPage.rows >= 1,
       JSON.stringify(extensionPage))
+
+    const permissionUi = await ui.eval(`
+      const row = document.querySelector('[data-test="apps-plugin-row-ext_fix00001"]')
+      return { text: row?.innerText || '' }
+    `)
+    check('扩展页展示内容脚本可访问的站点范围（不只能力权限）',
+      /站点：/.test(permissionUi.text) && /127\.0\.0\.1/.test(permissionUi.text),
+      JSON.stringify(permissionUi))
+
+    // 管理页与工具栏菜单互相同步：任一侧启停都要通过 extensions-changed 事件刷新另一侧。
+    const pageToggle = await ui.eval(`
+      const row = document.querySelector('[data-test="apps-plugin-row-ext_fix00001"]')
+      const toggle = [...(row?.querySelectorAll('button') || [])].find(item => item.textContent.trim() === '停用')
+      toggle?.click()
+      await new Promise(r => setTimeout(r, 700))
+      const list = await window.shopilot.extensions.list()
+      return {
+        clicked: !!toggle,
+        pageText: row?.innerText || '',
+        enabled: list.ok ? list.data.items.find(item => item.id === 'ext_fix00001')?.enabled : null
+      }
+    `)
+    check('扩展管理页停用后状态落库', pageToggle.clicked && pageToggle.enabled === false, JSON.stringify(pageToggle))
+
+    const menuAfterPageToggle = await ui.eval(`
+      document.querySelector('[data-test="chrome-extensions-btn"]')?.click()
+      await new Promise(r => setTimeout(r, 500))
+      const row = document.querySelector('[data-test="chrome-extension-row-ext_fix00001"]')
+      return {
+        open: !!document.querySelector('[data-test="chrome-extensions-menu"]'),
+        rowOn: row?.classList.contains('on') === true,
+        rowTitle: row?.getAttribute('title') || '',
+        rowDisabled: row?.disabled === true
+      }
+    `)
+    check('管理页停用 → 工具栏菜单同步为停用',
+      menuAfterPageToggle.open && !menuAfterPageToggle.rowOn && menuAfterPageToggle.rowTitle.includes('点击启用') && !menuAfterPageToggle.rowDisabled,
+      JSON.stringify(menuAfterPageToggle))
+
+    const menuToggle = await ui.eval(`
+      document.querySelector('[data-test="chrome-extension-row-ext_fix00001"]')?.click()
+      await new Promise(r => setTimeout(r, 700))
+      const row = document.querySelector('[data-test="chrome-extension-row-ext_fix00001"]')
+      return { rowOn: row?.classList.contains('on') === true, rowTitle: row?.getAttribute('title') || '' }
+    `)
+    const pageAfterMenuToggle = await ui.eval(`
+      document.querySelector('[data-test="chrome-extensions-btn"]')?.click()
+      await new Promise(r => setTimeout(r, 500))
+      return { pageText: document.querySelector('[data-test="apps-plugin-row-ext_fix00001"]')?.innerText || '' }
+    `)
+    check('工具栏菜单启用 → 管理页同步为启用',
+      menuToggle.rowOn && /已启用/.test(pageAfterMenuToggle.pageText) && /停用/.test(pageAfterMenuToggle.pageText),
+      JSON.stringify({ menuToggle, pageText: pageAfterMenuToggle.pageText }))
+
     await ui.eval(`
       document.querySelector('[data-test="chrome-app-tab-extensions"] .browser-tab-close')?.click()
       await new Promise(r => setTimeout(r, 400))

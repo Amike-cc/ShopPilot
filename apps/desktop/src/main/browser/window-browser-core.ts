@@ -881,6 +881,10 @@ function attachGuestWebContents(tab: Tab, wc: Electron.WebContents): void {
   tab.guestAttached = true
   guestTabs.set(wc.id, tab)
   applyStoreIsolationPolicies(wc)
+  // webview 内点击不会冒泡到宿主 document：单独通知渲染层收起扩展/下载等浮层。
+  wc.on('focus', () => {
+    try { emit(EVENT_CHANNELS.BROWSER_GUEST_FOCUSED, { storeId: tab.storeId, tabId: tab.id }) } catch { /* ignore */ }
+  })
   applyBackgroundThrottling(tab)
 
   wc.setWindowOpenHandler(({ url: targetUrl, disposition }) => {
@@ -1546,17 +1550,15 @@ function attachTabCloseShortcuts(wc: Electron.WebContents, storeId: string, tabI
 }
 
 /**
- * 页面内「浏览工具」快捷键（2026-11-08）：页面内查找与缩放。
+ * 页面内「浏览工具」快捷键（2026-11-08）。
  *
  *   Ctrl+F        打开页面内查找条
- *   Ctrl+= / +    放大一档
- *   Ctrl+-        缩小一档
- *   Ctrl+0        复位 100%
+ *   Esc           通知宿主收起扩展/下载等浮层（页面自己的 Esc 逻辑仍可执行）
+ *
+ * 缩放已按产品要求移除（0.9.57），Ctrl+ +/-/0 在这里直接吞掉，不再转发。
  *
  * 和重载/关标签同一个理由：焦点在 guest 里时，keydown 会被页面脚本吞掉（平台后台
  * 普遍注册了自己的快捷键），只有 before-input-event 能在页面之前拦到。
- * 主进程不自己改缩放：缩放要按店铺记忆、还要同步工具条百分比，那是渲染层的状态；
- * 这里只把「用户按了什么」如实转发（与 BROWSER_TAB_CLOSE_REQUESTED 同构）。
  */
 function attachBrowserToolShortcuts(wc: Electron.WebContents, storeId: string, tabId: string): void {
   wc.on('before-input-event', (event, input) => {
@@ -1579,6 +1581,10 @@ function attachBrowserToolShortcuts(wc: Electron.WebContents, storeId: string, t
 
     // F5 刷新 / Alt+←→ 前进后退：不带 Ctrl，先于下面的 mod 判断
     if (key === 'f5') { emitShortcut('reload'); return }
+    if (!mod && !input.alt && !input.shift && (key === 'escape' || code === 'Escape')) {
+      // 不 preventDefault：页面自己的 Esc 关闭弹窗仍要能用；宿主只收起自己的浮层。
+      emitToRenderer(EVENT_CHANNELS.BROWSER_DISMISS_OVERLAYS, { storeId, tabId })
+    }
     if (input.alt && !mod) {
       if (key === 'arrowleft') { emitShortcut('back'); return }
       if (key === 'arrowright') { emitShortcut('forward'); return }

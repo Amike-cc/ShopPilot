@@ -131,6 +131,8 @@ export const useWorkspaceStore = defineStore('workspace', {
     bookmarksStoreId: null as string | null,
     downloads: [] as any[],
     downloadsStoreId: null as string | null,
+    downloadsLoading: false,
+    downloadsError: '',
     /** 进行中下载的最新进度（来自 BROWSER_DOWNLOAD_PROGRESS，用于 Chrome 风格浮动下载面板的进度条） */
     downloadProgress: {} as Record<string, { receivedBytes: number; totalBytes: number; state: string }>,
     /** 任务引擎 - §6.4/§6.6（事件驱动实时态） */
@@ -486,18 +488,21 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     async refreshDownloads() {
       const sid = this.displayedStoreId
-      if (!sid) { this.downloads = []; this.downloadsStoreId = null; this.downloadProgress = {}; return }
+      if (!sid) { this.downloads = []; this.downloadsStoreId = null; this.downloadProgress = {}; this.downloadsLoading = false; this.downloadsError = ''; return }
+      // 切换店铺时先清空列表：请求返回前不能把 A 店的下载记录显示在 B 店名下。
+      if (this.downloadsStoreId && this.downloadsStoreId !== sid) this.downloads = []
+      this.downloadsLoading = true
       const res = await window.shopilot.download.list(sid, 50)
-      if (this.displayedStoreId !== sid) return
-      if (!res.ok) { this.downloads = []; this.downloadsStoreId = sid; this.downloadProgress = {}; return }
+      if (this.displayedStoreId !== sid) { this.downloadsLoading = false; return }
+      this.downloadsLoading = false
+      if (!res.ok) {
+        this.downloadsStoreId = sid
+        this.downloadsError = res.error?.message || '读取下载列表失败'
+        return
+      }
       this.downloads = res.data || []
       this.downloadsStoreId = sid
-      const ids = new Set(this.downloads.map((row: any) => String(row.id)))
-      const next: Record<string, { receivedBytes: number; totalBytes: number; state: string }> = {}
-      for (const [id, value] of Object.entries(this.downloadProgress)) {
-        if (ids.has(id)) next[id] = value
-      }
-      this.downloadProgress = next
+      this.downloadsError = ''
     },
 
     async refreshTrash() {

@@ -138,6 +138,7 @@ describe('浏览器：核心导航能力', () => {
     expect(core).not.toContain("emitShortcut('zoom")
     expect(core).toContain('网页缩放已移除')
     const isolation = readFileSync('apps/desktop/src/main/browser/isolation.ts', 'utf8')
+    expect(isolation).toContain("setZoomMode('disabled')")
     expect(isolation).toContain('setVisualZoomLevelLimits(1, 1)')
     expect(isolation).toContain("webContents.on('zoom-changed'")
     expect(readFileSync('apps/desktop/src/main/index.ts', 'utf8')).toContain('Menu.setApplicationMenu(null)')

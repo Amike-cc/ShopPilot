@@ -521,6 +521,19 @@ try {
   await shot(ui, 'live-store-env-edit.png')
   await ui.eval(`document.querySelector('[data-test="store-edit-dialog"] .unified-icon-button')?.click(); return true`)
 
+  // 主壳账户菜单的「添加店铺」也应带环境表单（0.9.61）
+  await ui.eval(`
+    document.querySelector('[data-test="chrome-profile"]')?.click()
+    await new Promise(r => setTimeout(r, 350))
+    document.querySelector('[data-test="rail-new"]')?.click()
+    await new Promise(r => setTimeout(r, 500))
+    document.querySelector('[data-test="store-create-dialog"] [data-test="store-env-section"]')?.scrollIntoView({ block: 'center' })
+    await new Promise(r => setTimeout(r, 250))
+    return true
+  `)
+  await shot(ui, 'live-add-store-env.png')
+  await ui.eval(`document.querySelector('[data-test="store-create-dialog"] .ui-dialog__head .ui-icon-btn')?.click(); return true`)
+
   // 布局断言
   const layout = await ui.eval(`return {
     hasSidebar: !!document.querySelector('[data-test="sidebar"]'),

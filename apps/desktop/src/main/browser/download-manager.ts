@@ -134,15 +134,24 @@ export function showDownloadInFolder(downloadId: string): 'shown' | 'missing' | 
 
 /**
  * 打开已完成的下载文件（Chrome 下载浮层里点文件名/完成项）。
- * @returns 'opened' | 'missing' | 'not-found' | 'failed'
+ * 只允许 completed；可执行/脚本/快捷方式不在应用内直接启动，避免一次误点就执行。
+ * @returns 'opened' | 'missing' | 'not-found' | 'not-ready' | 'blocked' | 'failed'
  */
-export async function openDownloadFile(downloadId: string): Promise<'opened' | 'missing' | 'not-found' | 'failed'> {
-  const row = getDatabase().prepare('SELECT file_path FROM downloads WHERE id = ?').get(downloadId) as { file_path: string } | undefined
+export async function openDownloadFile(downloadId: string): Promise<'opened' | 'missing' | 'not-found' | 'not-ready' | 'blocked' | 'failed'> {
+  const row = getDatabase().prepare('SELECT file_path, state FROM downloads WHERE id = ?').get(downloadId) as { file_path: string; state: string } | undefined
   if (!row || !row.file_path) return 'not-found'
+  if (row.state !== 'completed') return 'not-ready'
   if (!existsSync(row.file_path)) return 'missing'
+  const extension = row.file_path.slice(row.file_path.lastIndexOf('.')).toLowerCase()
+  if (DANGEROUS_DOWNLOAD_EXTENSIONS.has(extension)) return 'blocked'
   const error = await shell.openPath(row.file_path)
   return error ? 'failed' : 'opened'
 }
+
+/** 双击即执行的危险文件类型：只允许在文件夹中定位，不在应用内直接启动。 */
+const DANGEROUS_DOWNLOAD_EXTENSIONS = new Set([
+  '.exe', '.msi', '.bat', '.cmd', '.com', '.scr', '.ps1', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.lnk', '.reg', '.hta', '.jar'
+])
 
 /**
  * 记录下载

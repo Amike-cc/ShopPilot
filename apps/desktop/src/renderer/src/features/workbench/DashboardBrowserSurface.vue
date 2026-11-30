@@ -187,7 +187,15 @@
               <strong>下载内容</strong>
               <button type="button" class="cdb-refresh" title="刷新下载列表" aria-label="刷新下载列表" @click="ws.refreshDownloads()"><AppIcon name="refresh" :size="13" /></button>
             </header>
-            <div v-if="!ws.downloads.length" class="cdb-empty" data-test="download-bubble-empty">
+            <div v-if="ws.downloadsLoading && !ws.downloads.length" class="cdb-empty" role="status">
+              <span>正在读取下载…</span>
+            </div>
+            <div v-else-if="ws.downloadsError && !ws.downloads.length" class="cdb-empty" role="alert">
+              <span>读取下载失败</span>
+              <small>{{ ws.downloadsError }}</small>
+              <button type="button" class="cdb-action" @click="ws.refreshDownloads()">重试</button>
+            </div>
+            <div v-else-if="!ws.downloads.length" class="cdb-empty" data-test="download-bubble-empty">
               <AppIcon name="download" :size="26" />
               <span>没有下载内容</span>
               <small>从店铺页面下载的文件会显示在这里</small>
@@ -225,8 +233,8 @@
                 </span>
               </div>
             </div>
-            <footer v-if="ws.downloads.length" class="cdb-foot">
-              <button type="button" @click="showInFolder(String(ws.downloads[0]?.id || ''))"><AppIcon name="folder" :size="13" />打开所在文件夹</button>
+            <footer v-if="latestCompletedDownload" class="cdb-foot">
+              <button type="button" @click="showInFolder(String(latestCompletedDownload?.id || ''))"><AppIcon name="folder" :size="13" />打开所在文件夹</button>
             </footer>
           </section>
         </div>
@@ -721,6 +729,7 @@ const siteProxyLabel = computed(() => {
 const activeDownloadCount = computed(() =>
   ws.downloads.filter((row: { state?: string }) => ['in_progress', 'progressing', 'paused'].includes(String(row?.state || ''))).length
 )
+const latestCompletedDownload = computed(() => ws.downloads.find((row: { state?: string }) => row.state === 'completed') || null)
 /** Chrome 风格下载浮层：挂在工具栏下载按钮上，不再占用右侧栏。 */
 const downloadBubbleOpen = ref(false)
 function toggleDownloadBubble(): void {
@@ -1153,6 +1162,27 @@ function onFindRequested(payload: { storeId?: string }): void {
   if (!props.active) return
   if (payload?.storeId && payload.storeId !== ws.displayedStoreId) return
   openFind()
+}
+
+/** webview 内的点击/按键不会冒泡到宿主：主进程单独通知时收起所有瞬时浮层。 */
+function dismissTransientOverlays(): void {
+  downloadBubbleOpen.value = false
+  siteInfoOpen.value = false
+  suggestionsOpen.value = false
+  bookmarksOverflowOpen.value = false
+  bookmarkMenu.open = false
+  storeMenuOpen.value = false
+  if (tabMenu.open) closeTabMenu()
+}
+function onGuestFocused(payload: { storeId?: string }): void {
+  if (!props.active) return
+  if (payload?.storeId && payload.storeId !== ws.displayedStoreId) return
+  dismissTransientOverlays()
+}
+function onDismissOverlaysRequested(payload: { storeId?: string }): void {
+  if (!props.active) return
+  if (payload?.storeId && payload.storeId !== ws.displayedStoreId) return
+  dismissTransientOverlays()
 }
 
 /** 页面内浏览器快捷键：主进程只转发动作，状态与 UI 都在这里处理 */
@@ -1826,7 +1856,11 @@ async function importSession() {
   secBusy.value = false
   if (result.ok) {
     const storage = describeStorage(result.data, '导入')
-    const profileNote = result.data?.profileRestored ? ' · 已恢复包内指纹配置' : ''
+    const profileNote = result.data?.profileRestored
+      ? ' · 已恢复包内指纹配置'
+      : result.data?.profileIncluded && result.data?.profileSkippedReason
+        ? ` · 指纹未恢复（${result.data.profileSkippedReason === 'locked' ? '目标环境已锁定' : result.data.profileSkippedReason === 'duplicate' ? '与另一店指纹重复' : '保存失败'}）`
+        : ''
     ws.toast(
       `会话已导入：${result.data.imported} 条 Cookie 生效${result.data.failed ? `（${result.data.failed} 条失败）` : ''}${storage.text ? ' · ' + storage.text : ''}${profileNote}`,
       storage.partial ? 'info' : 'success'
@@ -1875,19 +1909,24 @@ async function removeBookmark(id: string) {
 async function showInFolder(id: string) {
   if (!id) return
   const result = await window.shopilot.download.showInFolder(id)
-  const reason = String((result.data as { result?: string } | null)?.result || '')
+  const reason = result.ok ? String((result.data as { result?: string } | null)?.result || '') : ''
   if (!result.ok || reason === 'missing' || reason === 'not-found') {
-    ws.toast(reason === 'missing' ? '文件已被移动或删除' : reason === 'not-found' ? '下载记录不存在' : `打开文件夹失败：${result.error?.message || '未知原因'}`, 'error')
+    ws.toast(reason === 'missing' ? '文件已被移动或删除' : reason === 'not-found' ? '下载记录不存在' : `打开文件夹失败：${result.ok ? '未知原因' : (result.error?.message || '未知原因')}`, 'error')
   }
 }
 
 /** Chrome 行为：点击已完成的下载项直接打开文件。 */
 async function openDownload(id: string): Promise<void> {
   const result = await window.shopilot.download.open(id)
-  const reason = String((result.data as { result?: string } | null)?.result || '')
+  const reason = result.ok ? String((result.data as { result?: string } | null)?.result || '') : ''
   if (result.ok && reason === 'opened') return
   ws.toast(
-    reason === 'missing' ? '文件已被移动或删除' : reason === 'not-found' ? '下载记录不存在' : reason === 'failed' ? '系统无法打开该文件' : `打开文件失败：${result.error?.message || '未知原因'}`,
+    reason === 'missing' ? '文件已被移动或删除'
+      : reason === 'not-found' ? '下载记录不存在'
+        : reason === 'not-ready' ? '下载尚未完成，不能打开'
+          : reason === 'blocked' ? '为安全起见，可执行文件请在文件夹中手动打开'
+            : reason === 'failed' ? '系统无法打开该文件'
+              : `打开文件失败：${result.ok ? '未知原因' : (result.error?.message || '未知原因')}`,
     'error'
   )
 }
@@ -1939,6 +1978,8 @@ onMounted(async () => {
   // 焦点在店铺页面里时按键由主进程 before-input-event 转发（页面脚本吞不掉）
   window.shopilot.on(EVENT_CHANNELS.BROWSER_FIND_REQUESTED, onFindRequested)
   window.shopilot.on(EVENT_CHANNELS.BROWSER_SHORTCUT, onBrowserShortcut)
+  window.shopilot.on(EVENT_CHANNELS.BROWSER_GUEST_FOCUSED, onGuestFocused)
+  window.shopilot.on(EVENT_CHANNELS.BROWSER_DISMISS_OVERLAYS, onDismissOverlaysRequested)
   void ws.refreshTasks()
   void ws.refreshSecurity()
   void refreshPlatformHomeUrls()
@@ -1960,6 +2001,8 @@ onBeforeUnmount(() => {
   window.shopilot.off(EVENT_CHANNELS.SESSION_EXPIRED, onSessionExpired)
   window.shopilot.off(EVENT_CHANNELS.BROWSER_FIND_REQUESTED, onFindRequested)
   window.shopilot.off(EVENT_CHANNELS.BROWSER_SHORTCUT, onBrowserShortcut)
+  window.shopilot.off(EVENT_CHANNELS.BROWSER_GUEST_FOCUSED, onGuestFocused)
+  window.shopilot.off(EVENT_CHANNELS.BROWSER_DISMISS_OVERLAYS, onDismissOverlaysRequested)
 })
 </script>
 

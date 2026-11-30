@@ -129,13 +129,15 @@ export function registerBookmarkAndDownloadHandlers(): void {
   })
   
   // download:showInFolder
-  handle(IPC_CHANNELS.DOWNLOAD_SHOW_IN_FOLDER, async (_event: IpcMainInvokeEvent, input: { downloadId: string }): Promise<IPCResult> => {
+  handle(IPC_CHANNELS.DOWNLOAD_SHOW_IN_FOLDER, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
     const requestId = generateRequestId()
-    
+    const parsed = downloadControlInputSchema.safeParse(input)
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '下载参数不合法', requestId)
+
     try {
       // 三种结果如实回报：missing = 文件已被移动/删除（以前一律返回 success:true，
       // 用户点「打开所在文件夹」没反应也没有解释）
-      const result = DownloadManager.showDownloadInFolder(input.downloadId)
+      const result = DownloadManager.showDownloadInFolder(parsed.data.downloadId)
       return success({ success: result === 'shown', result }, requestId)
     } catch (err: any) {
       return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
@@ -143,10 +145,12 @@ export function registerBookmarkAndDownloadHandlers(): void {
   })
 
   // download:open —— Chrome 下载浮层点击已完成项直接打开文件
-  handle(IPC_CHANNELS.DOWNLOAD_OPEN, async (_event: IpcMainInvokeEvent, input: { downloadId: string }): Promise<IPCResult> => {
+  handle(IPC_CHANNELS.DOWNLOAD_OPEN, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
     const requestId = generateRequestId()
+    const parsed = downloadControlInputSchema.safeParse(input)
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '下载参数不合法', requestId)
     try {
-      const result = await DownloadManager.openDownloadFile(input.downloadId)
+      const result = await DownloadManager.openDownloadFile(parsed.data.downloadId)
       return success({ success: result === 'opened', result }, requestId)
     } catch (err: any) {
       return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)

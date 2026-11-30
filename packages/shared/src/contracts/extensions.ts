@@ -14,6 +14,8 @@ export interface BrowserExtensionItem {
   enabled: boolean
   status: BrowserExtensionStatus
   permissions: string[]
+  /** MV3 host_permissions / content_scripts 能访问的站点范围（脱敏摘要） */
+  hostPermissions?: string[]
   sizeBytes: number
   updatedAt: number
   /** 加载失败的脱敏原因；成功时为空 */

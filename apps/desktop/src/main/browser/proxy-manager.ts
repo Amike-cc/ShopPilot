@@ -175,6 +175,13 @@ export async function updateProxy(
    * 只保留本次 patch 里显式提供的那一半（另一半为空，不会把旧密码带过去）。
    */
   const endpointChanged = merged.type !== existing.type || merged.host !== existing.host || merged.port !== existing.port
+  if (endpointChanged) {
+    // 修改出口同样受严格隔离约束：A 绑 h:443 时，把 B 的代理记录改成 h:443 也必须拒绝。
+    const conflict = findProxyEndpointConflict(merged.host, merged.port, { excludeProxyId: proxyId })
+    if (conflict) {
+      throw new Error(`PROXY_BOUND_TO_OTHER_STORE: ${proxyConflictMessage(conflict)}`)
+    }
+  }
   const clearStoredCredentials = endpointChanged && existing.hasCredential
   if (patch.username !== undefined || patch.password !== undefined || clearStoredCredentials) {
     // 部分更新不能把未传入的另一半凭据清空（地址未变时）；地址变了则旧的那一半必须置空，
@@ -489,6 +496,36 @@ function recordCheck(proxyId: string, result: ProxyCheckResult): void {
 }
 
 /**
+ * 严格隔离：同一个代理出口（host/port）只能给一家在用店铺。
+ * 不比较 type：同一 host:port 换 http/https/socks5 仍是同一台服务器；
+ * 回收站/已归档店铺仍占用出口——它们恢复后会成为同一设备的再次登录，
+ * 必须显式解绑或彻底删除原店铺，新店才能复用这个出口。
+ */
+function findProxyEndpointConflict(
+  host: string,
+  port: number,
+  options: { excludeProxyId?: string; excludeStoreId?: string } = {}
+): { name?: string; status?: string; deletedAt?: number | null } | undefined {
+  const where = ["sp.mode = 'bound'", 'lower(p.host) = lower(?)', 'p.port = ?']
+  const args: Array<string | number> = [host, port]
+  if (options.excludeProxyId) { where.push('sp.proxy_id <> ?'); args.push(options.excludeProxyId) }
+  if (options.excludeStoreId) { where.push('sp.store_id <> ?'); args.push(options.excludeStoreId) }
+  const row = getDatabase().prepare(`
+    SELECT s.name AS name, s.status AS status, s.deleted_at AS deleted_at FROM store_proxies sp
+    JOIN proxies p ON p.id = sp.proxy_id
+    LEFT JOIN stores s ON s.id = sp.store_id
+    WHERE ${where.join(' AND ')}
+    LIMIT 1
+  `).get(...args) as { name?: string; status?: string; deleted_at?: number | null } | undefined
+  return row ? { name: row.name, status: row.status, deletedAt: row.deleted_at } : undefined
+}
+
+function proxyConflictMessage(conflict: { name?: string; status?: string; deletedAt?: number | null }): string {
+  const location = conflict.deletedAt ? '回收站中的' : conflict.status === 'archived' ? '已归档的' : ''
+  return `该代理出口已绑定${location}「${conflict.name || '另一家店铺'}」；严格隔离要求每家店铺使用独立代理出口（请先恢复并解绑或彻底删除原店铺）`
+}
+
+/**
  * 绑定/解绑代理到店铺，并即时对活动 session 生效 - §5.4 / §6.3
  * mode：proxyId 非空 = 'bound'，否则 'direct'
  */
@@ -505,19 +542,9 @@ export async function bindProxy(storeId: string, proxyId: string | null): Promis
      * 不能只比 proxy_id：同 host/port 建两条代理记录（甚至换账号）仍然是同一个
      * 代理服务器/出口，必须一起拦；否则"换条记录"就能绕过隔离。
      */
-    const conflict = db.prepare(`
-      SELECT s.name AS name FROM store_proxies sp
-      JOIN proxies p ON p.id = sp.proxy_id
-      LEFT JOIN stores s ON s.id = sp.store_id
-      WHERE sp.mode = 'bound' AND sp.store_id <> ?
-        AND (
-          sp.proxy_id = ?
-          OR (p.type = ? AND lower(p.host) = lower(?) AND p.port = ?)
-        )
-      LIMIT 1
-    `).get(storeId, proxyId, proxy.type, proxy.host, proxy.port) as { name?: string } | undefined
+    const conflict = findProxyEndpointConflict(proxy.host, proxy.port, { excludeStoreId: storeId })
     if (conflict) {
-      throw new Error(`PROXY_BOUND_TO_OTHER_STORE: 该代理出口已绑定「${conflict.name || '另一家店铺'}」；严格隔离要求每家店铺使用独立代理出口`)
+      throw new Error(`PROXY_BOUND_TO_OTHER_STORE: ${proxyConflictMessage(conflict)}`)
     }
   }
   const previous = db.prepare('SELECT * FROM store_proxies WHERE store_id = ?').get(storeId) as any

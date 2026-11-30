@@ -33,6 +33,16 @@ describe('browser extension manifest boundary', () => {
     expect(result.manifest.requestsHeaders).toBe(true)
   })
 
+  it('exposes content_scripts matches as host permissions (they can read those pages)', () => {
+    const result = validateExtensionManifest(validManifest({
+      host_permissions: [],
+      content_scripts: [{ matches: ['https://*.content-only.example/*'], js: ['content.js'] }]
+    }))
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.manifest.hostPermissions).toEqual(['https://*.content-only.example/*'])
+  })
+
   it.each(['nativeMessaging', 'cookies', 'debugger', 'enterprise.someFuturePermission'])('rejects blocked permission %s', permission => {
     const result = validateExtensionManifest(validManifest({ permissions: [permission] }))
     expect(result).toMatchObject({ ok: false, code: 'EXTENSION_PERMISSION_BLOCKED' })

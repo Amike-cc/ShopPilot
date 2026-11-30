@@ -20,12 +20,19 @@ export function applyStoreIsolationPolicies(webContents: WebContents): void {
     // 旧 Electron / 已销毁的 guest：策略设置失败不能阻塞页面本身
   }
   /**
-   * 网页缩放已按产品要求移除（2026-11-30）：禁用 pinch 视觉缩放，把缩放因子锁在 100%，
-   * 并拦截 Ctrl+滚轮触发的 zoom-changed。键盘快捷键在 before-input-event 里直接吞掉，
-   * 应用菜单也不再提供 Zoom In/Out 角色。
+   * 网页缩放已按产品要求移除（2026-11-30）：Electron 44 的 setZoomMode('disabled')
+   * 会在跨导航时持续忽略所有缩放（包括旧 session 按 origin 记忆的缩放），
+   * 再辅以 setZoomFactor(1) 与 zoom-changed 兜底。键盘快捷键在 before-input-event
+   * 里直接吞掉，应用菜单也不再提供 Zoom In/Out 角色。
    */
-  try { webContents.setVisualZoomLevelLimits(1, 1) } catch { /* ignore */ }
+  try { webContents.setZoomMode('disabled') } catch { /* 旧 Electron */ }
   try { webContents.setZoomFactor(1) } catch { /* ignore */ }
+  try {
+    const limited = webContents.setVisualZoomLevelLimits(1, 1)
+    if (limited && typeof (limited as Promise<void>).catch === 'function') {
+      void (limited as Promise<void>).catch(() => undefined)
+    }
+  } catch { /* ignore */ }
   if (!zoomLocked.has(webContents)) {
     zoomLocked.add(webContents)
     try {

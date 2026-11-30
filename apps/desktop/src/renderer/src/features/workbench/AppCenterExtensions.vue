@@ -6,7 +6,7 @@
  * 浏览器扩展总开关。本地导入与删除仍留在 设置 → 浏览器扩展（高级操作）。
  * 数据全部来自主进程现有 IPC，不在渲染层猜状态。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { isNewerVersion } from '@shared/version-compare'
 import type {
   BrowserExtensionCatalogItem,
@@ -65,8 +65,12 @@ function statusLabel(status: string): string {
   return STATUS_LABEL[status] || status
 }
 
-function permissionLabel(permissions: string[]): string {
-  return permissions.length ? permissions.join(' / ') : '无声明权限'
+function permissionLabel(item: { permissions: string[]; hostPermissions?: string[] }): string {
+  const api = item.permissions.length ? item.permissions.join(' / ') : '无声明权限'
+  const hosts = item.hostPermissions || []
+  if (!hosts.length) return api
+  const hostLabel = hosts.includes('<all_urls>') || hosts.includes('*://*/*') ? '所有站点' : hosts.slice(0, 3).join(' / ') + (hosts.length > 3 ? ` 等 ${hosts.length} 个` : '')
+  return `${api} · 站点：${hostLabel}`
 }
 
 function applyList(result: BrowserExtensionListResult | null | undefined): void {
@@ -79,6 +83,14 @@ function setNotice(text: string): void {
   window.setTimeout(() => {
     if (notice.value === text) notice.value = ''
   }, 2600)
+}
+
+const EXTENSIONS_CHANGED_EVENT = 'shopilot:extensions-changed'
+function notifyExtensionsChanged(): void {
+  window.dispatchEvent(new Event(EXTENSIONS_CHANGED_EVENT))
+}
+function onExtensionsChanged(): void {
+  void refresh()
 }
 
 async function refresh(): Promise<void> {
@@ -114,6 +126,7 @@ async function install(entry: BrowserExtensionCatalogItem): Promise<void> {
     const data = result.data as { list?: BrowserExtensionListResult; masterOff?: boolean }
     applyList(data?.list)
     await refresh()
+    notifyExtensionsChanged()
     setNotice(data?.masterOff
       ? `已安装「${entry.name}」；打开扩展总开关后生效`
       : `已安装并启用「${entry.name}」`)
@@ -131,6 +144,7 @@ async function runAction(key: string, action: () => Promise<{ ok: boolean; data?
     const result = await action()
     if (!result.ok) throw new Error(responseError(result, '操作失败'))
     applyList(result.data as BrowserExtensionListResult)
+    notifyExtensionsChanged()
     setNotice(successText)
   } catch (e) {
     error.value = String((e as Error)?.message || e)
@@ -149,6 +163,10 @@ function toggleMaster(): Promise<void> {
 }
 
 function toggleExtension(item: BrowserExtensionItem): Promise<void> {
+  if (!master.value || item.status === 'invalid' || item.status === 'load_failed') {
+    error.value = !master.value ? '扩展总开关已关闭，请先开启' : (item.loadError || '该扩展加载失败，请先修复清单')
+    return Promise.resolve()
+  }
   const next = !item.enabled
   return runAction(
     'toggle:' + item.id,
@@ -158,6 +176,10 @@ function toggleExtension(item: BrowserExtensionItem): Promise<void> {
 }
 
 function reloadExtension(item: BrowserExtensionItem): Promise<void> {
+  if (!master.value || item.status === 'invalid' || item.status === 'load_failed') {
+    error.value = !master.value ? '扩展总开关已关闭，请先开启' : (item.loadError || '该扩展加载失败，请先修复清单')
+    return Promise.resolve()
+  }
   return runAction('reload:' + item.id, () => window.shopilot.extensions.reload(item.id), `已重载「${item.name}」`)
 }
 
@@ -170,6 +192,7 @@ async function uninstallExtension(item: BrowserExtensionItem): Promise<void> {
     const result = await window.shopilot.extensions.remove(item.id)
     if (!result.ok) throw new Error(responseError(result, '卸载失败'))
     await refresh()
+    notifyExtensionsChanged()
     setNotice(`已卸载「${item.name}」`)
   } catch (e) {
     error.value = String((e as Error)?.message || e)
@@ -200,7 +223,9 @@ async function importLocalExtension(): Promise<void> {
   try {
     const result = await window.shopilot.extensions.import()
     if (!result.ok) throw new Error(responseError(result, '导入扩展失败'))
+    if ((result.data as { canceled?: boolean } | undefined)?.canceled) return
     await refresh()
+    notifyExtensionsChanged()
     setNotice('扩展已导入；启用后打开/重载店铺页生效')
   } catch (e) {
     error.value = String((e as Error)?.message || e)
@@ -209,7 +234,11 @@ async function importLocalExtension(): Promise<void> {
   }
 }
 
-onMounted(() => { void refresh() })
+onMounted(() => {
+  window.addEventListener(EXTENSIONS_CHANGED_EVENT, onExtensionsChanged)
+  void refresh()
+})
+onBeforeUnmount(() => { window.removeEventListener(EXTENSIONS_CHANGED_EVENT, onExtensionsChanged) })
 </script>
 
 <template>
@@ -257,7 +286,7 @@ onMounted(() => { void refresh() })
             </div>
             <p>{{ entry.summary }}</p>
             <div class="ace-meta">
-              <span>{{ permissionLabel(entry.permissions) }}</span>
+              <span>{{ permissionLabel(entry) }}</span>
               <span>{{ formatBytes(entry.sizeBytes) }}</span>
               <span v-for="tag in entry.tags" :key="tag" class="ace-tag">{{ tag }}</span>
             </div>
@@ -289,12 +318,12 @@ onMounted(() => { void refresh() })
       <div v-for="item in extensions" :key="item.id" class="ace-row" :data-test="'apps-plugin-row-' + item.id">
         <div class="ace-row-copy">
           <strong>{{ item.name }} <em>v{{ item.version }}</em></strong>
-          <span>{{ statusLabel(item.status) }} · {{ permissionLabel(item.permissions) }} · {{ formatBytes(item.sizeBytes) }}</span>
+          <span>{{ statusLabel(item.status) }} · {{ permissionLabel(item) }} · {{ formatBytes(item.sizeBytes) }}</span>
           <span v-if="item.loadError" class="ace-error">{{ item.loadError }}</span>
         </div>
-        <button type="button" class="ace-btn ghost" :disabled="!!busyKey" @click="toggleExtension(item)">{{ item.enabled ? '停用' : '启用' }}</button>
+        <button type="button" class="ace-btn ghost" :disabled="!!busyKey || !master || item.status === 'invalid' || item.status === 'load_failed'" @click="toggleExtension(item)">{{ item.enabled ? '停用' : '启用' }}</button>
         <button type="button" class="ace-btn ghost" :disabled="!!busyKey" @click="openDir(item)">目录</button>
-        <button type="button" class="ace-btn ghost" :disabled="!!busyKey || !item.enabled" @click="reloadExtension(item)">重载</button>
+        <button type="button" class="ace-btn ghost" :disabled="!!busyKey || !master || !item.enabled || item.status === 'invalid' || item.status === 'load_failed'" @click="reloadExtension(item)">重载</button>
         <button type="button" class="ace-btn danger" :data-test="'apps-plugin-remove-' + item.id" :disabled="!!busyKey" @click="uninstallExtension(item)">{{ busyKey === 'remove:' + item.id ? '卸载中…' : '卸载' }}</button>
       </div>
       <p v-if="masterOff && extensions.length" class="ace-hint">总开关关着：插件还不会加载进店铺页面。</p>

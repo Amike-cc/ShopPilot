@@ -133,11 +133,18 @@ async function main() {
       open.click()
       const deadline = Date.now() + 12000
       while (Date.now() < deadline) {
-        const host = document.querySelector('[data-test="dashboard-browser-host"]')
-        if (host && host.classList.contains('active')) return { ok: true }
+        // 应用页签会覆盖浏览器宿主；「打开工作区」必须真正退出应用页，
+        // 同时视口有实际尺寸——只查宿主上的静态 active 类会把"没切过去"也判绿。
+        const appHost = document.querySelector('[data-test="chrome-app-host"]')
+        const viewport = document.querySelector('[data-test="dashboard-browser-viewport"]')
+        const rect = viewport ? viewport.getBoundingClientRect() : null
+        const activeTab = [...document.querySelectorAll('[data-test^="browser-tab-"]')].find(el => el.classList.contains('active'))
+        if (!appHost && viewport && rect && rect.width > 0 && rect.height > 0 && activeTab) {
+          return { ok: true, width: Math.round(rect.width), height: Math.round(rect.height) }
+        }
         await new Promise(r => setTimeout(r, 220))
       }
-      return { ok: false, why: 'host-not-active' }
+      return { ok: false, why: 'browser-surface-not-visible' }
     `)
     check('走用户路径打开工作区（浏览器表面真的激活，页面内快捷键的前置条件）', activated?.ok === true, json(activated))
 
@@ -433,20 +440,27 @@ async function main() {
     rootGuest.close()
 
     // ---------- 3) 缩放已移除 ----------
+    // 真实按键必须送进 guest：渲染层 window.dispatchEvent 不会经过主进程
+    // before-input-event，旧写法无论快捷键是否被吞都能"通过"（假阳性）。
+    const guestTargetsNow = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
+    const guestTargetNow = guestTargetsNow.find(item => item.type === 'webview' && String(item.url || '').includes(`:${SITE}`))
+    if (!guestTargetNow) throw new Error('缩放用例找不到 guest target')
+    guest = new CdpClient(guestTargetNow.webSocketDebuggerUrl)
+    await guest.ready
+    await guest.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', modifiers: 2, key: '=', code: 'Equal', windowsVirtualKeyCode: 187, nativeVirtualKeyCode: 187 })
+    await guest.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: 2, key: '=', code: 'Equal', windowsVirtualKeyCode: 187, nativeVirtualKeyCode: 187 })
+    await guest.send('Input.dispatchMouseEvent', { type: 'mouseWheel', modifiers: 2, x: 200, y: 160, deltaX: 0, deltaY: -160 })
+    await sleep(600)
     const noZoom = await ui.eval(`
       const el = document.querySelector('webview[data-store-id="${storeId}"]')
-      const before = (() => { try { return el.getZoomFactor() } catch { return null } })()
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: '=', ctrlKey: true, bubbles: true }))
-      await new Promise(r => setTimeout(r, 250))
-      const after = (() => { try { return el.getZoomFactor() } catch { return null } })()
       return {
         controls: document.querySelectorAll('[data-test="browser-zoom"], [data-test="browser-zoom-value"], [aria-label="放大页面"], [aria-label="缩小页面"]').length,
-        before,
-        after
+        factor: (() => { try { return el.getZoomFactor() } catch { return null } })()
       }
     `)
-    check('网页缩放功能已移除（无控件，Ctrl+= 不改缩放）',
-      noZoom.controls === 0 && Math.abs(Number(noZoom.before) - 1) < 0.001 && Math.abs(Number(noZoom.after) - 1) < 0.001,
+    guest.close()
+    check('网页缩放功能已移除（无控件，由 guest 内真实 Ctrl+= / Ctrl+滚轮 注入后仍为 100%）',
+      noZoom.controls === 0 && Math.abs(Number(noZoom.factor) - 1) < 0.001,
       json(noZoom))
 
     // ---------- 4) 下载控制 ----------

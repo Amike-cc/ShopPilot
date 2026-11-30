@@ -205,6 +205,7 @@ function toItem(scanned: ScannedExtension, config: ExtensionConfig): BrowserExte
     enabled,
     status,
     permissions: scanned.manifest?.permissions || [],
+    hostPermissions: scanned.manifest?.hostPermissions || [],
     sizeBytes: scanned.sizeBytes,
     updatedAt: scanned.updatedAt,
     loadError: loadError || (scanned.manifest ? undefined : scanned.invalidMessage)
@@ -222,6 +223,13 @@ export function importExtensionFromDirectory(sourceDir: string): BrowserExtensio
   if (!existsSync(source) || !statSync(source).isDirectory()) throw new Error('EXTENSION_INVALID: 选择的不是目录')
   const read = readManifest(source)
   if (!read.manifest) throw new Error(`${read.code || 'EXTENSION_INVALID'}: ${read.message || 'manifest 校验失败'}`)
+  // Chrome「加载已解压的扩展程序」对同一扩展只保留一份；这里按 manifest 名+版本去重，
+  // 避免同版本被复制成多份、content script 重复注入（重复提交/请求）。
+  const duplicate = scanInstalled().find(item => item.manifest &&
+    item.manifest.name === read.manifest!.name && item.manifest.version === read.manifest!.version)
+  if (duplicate) {
+    throw new Error(`EXTENSION_ALREADY_INSTALLED: 同名同版本扩展「${read.manifest.name}」已安装（${duplicate.slug}）；如需更新请先卸载或提升版本号`)
+  }
   const scanned = scanSource(source)
   if (!scanned.files.some(file => file === join(source, 'manifest.json'))) throw new Error('EXTENSION_INVALID: 缺少 manifest.json')
 

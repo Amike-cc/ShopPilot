@@ -36,6 +36,7 @@ const handle = familyHandle('浏览器扩展')
 
 const KNOWN_CODES = new Set([
   'EXTENSION_INVALID',
+  'EXTENSION_ALREADY_INSTALLED',
   'EXTENSION_PERMISSION_BLOCKED',
   'EXTENSION_MAIN_WORLD_UNSUPPORTED',
   'EXTENSION_TOO_LARGE',
@@ -57,6 +58,8 @@ function extensionError(error: unknown, requestId: string): IPCResult<never> {
 function reloadOpenStoreTabs(): void {
   for (const storeId of getOpenStoreIds()) {
     for (const tab of getStoreTabs(storeId)) {
+      // 采集专用页/后台工作页不是用户标签：刷新会打断正在跑的任务与采集。
+      if (tab.internal === true || tab.worker === true) continue
       try {
         const wc = getTabWebContents(storeId, tab.id)
         if (wc && !wc.isDestroyed()) wc.reload()
@@ -126,7 +129,8 @@ export function registerExtensionHandlers(): void {
         sourceDir = picked.filePaths[0]
       }
       const item = ExtensionManager.importExtensionFromDirectory(sourceDir)
-      reloadOpenStoreTabs()
+      // 新导入的扩展默认未启用（不在 enabledIds），不会加载进任何 session，
+      // 不能把用户正在填写的店铺页面全部刷新一遍。
       return ipcOk({ canceled: false, item }, requestId)
     } catch (error) {
       return extensionError(error, requestId)

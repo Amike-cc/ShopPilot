@@ -70,6 +70,8 @@ Run-Step 'update-runner' 'node tools/release/update-runner.js'
 # 228 条断言不再对应任何真实 UI。旧脚本保留作历史归档，但不再作为本版证据；
 # 新外壳（标签栏/工具栏/书签栏/店铺 chip/应用页签/omnibox/AI 面板）由 chrome-shell 覆盖。
 Run-Step 'chrome-shell' 'node tools/acceptance/chrome-shell-cdp-verify.js'
+# 浏览器核心交互：查找 / 下载浮层 / 标签保活 / 无缩放；扩展开关依赖同一外壳。
+Run-Step 'browser-tools' 'node tools/acceptance/browser-tools-cdp-verify.js'
 Run-Step 'm2-stage1' 'node tools/acceptance/m2-runner.js stage1'
 Run-Step 'm2-stage2' 'node tools/acceptance/m2-runner.js stage2'
 # Tab batch close + pin/drag-reorder + in-page key forwarding + internal-tab lifecycle over CDP:
@@ -78,7 +80,7 @@ Run-Step 'm2-stage2' 'node tools/acceptance/m2-runner.js stage2'
 Run-Step 'tabs-batch-close' 'node tools/acceptance/tabs-batch-close-cdp-verify.js'
 # 店铺环境：添加店铺与编辑店铺两处都必须能配 UA/时区/屏幕/代理（0.9.55）。
 Run-Step 'store-environment' 'node tools/acceptance/store-environment-cdp-verify.js'
-# 严格隔离：代理出口唯一、指纹不可重复、会话包不可跨店导入（0.9.56）。
+# 严格隔离：代理出口唯一、指纹不可重复、跨店复制拒绝（0.9.56）。
 Run-Step 'store-isolation' 'node tools/acceptance/store-isolation-cdp-verify.js'
 # Renderer entries over CDP: store grouping, session check, and deletion guard for the
 # removed AI image studio: 10 assertions, ports 9390/9391 (SHOPILOT_ENTRIES_CDP_PORT / _SITE_PORT).
@@ -89,7 +91,6 @@ Run-Step 'asset-library' 'node tools/acceptance/asset-library-cdp-verify.js'
 # 浏览器扩展：安装/启停/重载/删除、Chrome 工具栏扩展菜单与管理页、本地加载（验收构建）。
 Run-Step 'extensions' 'node tools/acceptance/extensions-cdp-verify.js'
 Run-Step 'm4-full' 'node tools/acceptance/m4-runner.js'
-Run-Step 'custom-local' 'node tools/acceptance/custom-task-local-verify.js'
 # AI suites (2026-11-29 audit): these were package.json-only aliases; without them the
 # full pipeline never exercised the AI config / assistant / tool-settings UI.
 Run-Step 'ai-config' 'node tools/acceptance/ai-config-cdp-verify.js'

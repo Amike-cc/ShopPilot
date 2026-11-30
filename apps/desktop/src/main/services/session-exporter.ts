@@ -162,6 +162,8 @@ export async function importSessionPackage(
   failed: number
   srcStoreName: string
   profileRestored: boolean
+  profileIncluded: boolean
+  profileSkippedReason: 'locked' | 'duplicate' | 'failed' | null
   storageOrigins: number
   storageItems: number
   storageFailedOrigins: number
@@ -261,12 +263,20 @@ export async function importSessionPackage(
       ? await restoreStoreLocalStorage(storeId, payload.storage)
       : { origins: 0, items: 0, failedOrigins: [], reason: null }
 
-    // 指纹配置回填：目标店铺环境锁定（profile.locked）时不覆盖
+    // 指纹配置回填：目标店铺环境锁定（profile.locked）时不覆盖；重复/失败如实回报原因
     let profileRestored = false
+    let profileSkippedReason: 'locked' | 'duplicate' | 'failed' | null = null
     if (payload.profile) {
       const target = getProfile(storeId)
       if (target && !target.locked) {
-        try { updateProfile(storeId, payload.profile as any); profileRestored = true } catch { /* 锁定竞态：保留目标配置不覆盖 */ }
+        try {
+          updateProfile(storeId, payload.profile as any)
+          profileRestored = true
+        } catch (error) {
+          profileSkippedReason = String((error as Error)?.message || '').startsWith('PROFILE_DUPLICATE') ? 'duplicate' : 'failed'
+        }
+      } else {
+        profileSkippedReason = 'locked'
       }
     }
 
@@ -287,6 +297,8 @@ export async function importSessionPackage(
       failed,
       srcStoreName: payload.srcStoreName,
       profileRestored,
+      profileIncluded: !!payload.profile,
+      profileSkippedReason,
       storageOrigins: storageRestore.origins,
       storageItems: storageRestore.items,
       storageFailedOrigins: storageRestore.failedOrigins.length

@@ -428,6 +428,10 @@ export const EVENT_CHANNELS = {
   BROWSER_LOADING_CHANGED: 'browser:loadingChanged',
   BROWSER_DOWNLOAD_CREATED: 'browser:downloadCreated',
   BROWSER_DOWNLOAD_PROGRESS: 'browser:downloadProgress',
+  /** 焦点进入店铺页面：渲染层据此关闭地址栏/扩展等浮层（webview 内事件不冒泡到宿主）。 */
+  BROWSER_GUEST_FOCUSED: 'browser:guestFocused',
+  /** 店铺页面内按 Esc：只通知渲染层收起浮层，不 preventDefault，页面自己的 Esc 逻辑保持可用。 */
+  BROWSER_DISMISS_OVERLAYS: 'browser:dismissOverlays',
   /**
    * 页面内工具快捷键（2026-11-08）：焦点在店铺页面里时，keydown 会被页面脚本吞掉，
    * 只有 `before-input-event` 能拦到。主进程不自己开查找条——那是渲染层的事，
