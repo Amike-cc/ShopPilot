@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>抖店达人邀约助手</title>
+  <link rel="stylesheet" href="content/ui-tokens.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="wrap">
+    <div class="head">
+      <span class="title">🚀 达人邀约助手</span>
+      <span class="sub">抖店 · 精选联盟</span>
+    </div>
+    <div class="stats">
+      <div class="stat">
+        <span class="stat-label">今日已邀</span>
+        <b id="today" class="stat-value">-</b>
+      </div>
+      <div class="stat">
+        <span class="stat-label">每日上限</span>
+        <b id="limit" class="stat-value">-</b>
+      </div>
+    </div>
+    <button id="openSquare" class="btn primary">打开达人广场</button>
+    <button id="reset" class="btn ghost">今日计数清零</button>
+    <div class="tip">在达人广场/同行合作参考页使用右侧浮动面板与控制条</div>
+    <div class="ver" id="ver"></div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

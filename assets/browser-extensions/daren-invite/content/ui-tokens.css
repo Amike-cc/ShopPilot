@@ -1,0 +1,46 @@
+/* ============================================================
+   抖店达人邀约助手 · 统一设计令牌
+   所有界面(工具栏弹窗 / 达人广场面板 / 同行控制条 / IM 助手 /
+   同行徽标 / 进度徽标)共用这一套变量,保证风格一致
+   ============================================================ */
+:root {
+  /* 品牌色 */
+  --dy-primary: #e02020;
+  --dy-primary-dark: #c01818;
+  --dy-primary-soft: rgba(224, 32, 32, 0.08);
+  --dy-primary-grad: linear-gradient(120deg, #e02020 0%, #ff5b3a 100%);
+  --dy-primary-grad-hover: linear-gradient(120deg, #c01818 0%, #f04a2c 100%);
+
+  /* 文本 */
+  --dy-text-1: #1d2129;
+  --dy-text-2: #4e5969;
+  --dy-text-3: #86909c;
+  --dy-text-4: #c9cdd4;
+
+  /* 边框 / 背景 */
+  --dy-border: #e5e6eb;
+  --dy-border-soft: #f2f3f5;
+  --dy-bg-soft: #f7f8fa;
+
+  /* 语义色 */
+  --dy-success: #00b42a;
+  --dy-warn: #ff7d00;
+  --dy-danger: #f53f3f;
+  --dy-info: #165dff;
+
+  /* 深色(标题栏 / 日志区 / 进度徽标) */
+  --dy-head-bg: linear-gradient(120deg, #1d2129 0%, #3a3f4a 100%);
+  --dy-dark: #17181c;
+  --dy-dark-96: rgba(23, 24, 28, 0.96);
+
+  /* 圆角 / 阴影 */
+  --dy-radius-lg: 12px;
+  --dy-radius: 8px;
+  --dy-radius-sm: 6px;
+  --dy-shadow: 0 8px 28px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.03);
+  --dy-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.12);
+
+  /* 字体 */
+  --dy-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --dy-mono: "SF Mono", Consolas, Menlo, monospace;
+}

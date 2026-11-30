@@ -1,3 +1,33 @@
+# ShopPilot 0.9.63 变更说明（应用商城上架达人邀约助手）
+
+> **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。
+
+## 本次更新
+
+- **应用商城新增内置插件「达人邀约助手」v1.7.2.1**：
+  - 抖店巨量百应 / 快手好物联盟达人广场：达人采集筛选、批量/逐个邀约、同行合作参考逐个邀约、pigeonIM 按等级自动回复、商品卡发送、建联权益与运行日志。
+  - 应用商城卡片展示版本、站点范围、权限与安装状态；安装后复用固定目录，重复安装不会产生第二份。
+- **兼容改造（来源：用户提供的 v1.7.2 源码）**：
+  - 移除 `debugger` 权限，不再使用调试协议注入可信输入；点击/键盘/滚动改为 DOM 事件兜底。
+  - 移除 `world: "MAIN"` 内容脚本；主世界 `bridge.js` 改由普通 content script 注入，页面 CSP 拦截时退回 `chrome.scripting.executeScript({ world:"MAIN" })`。
+  - manifest 保留 `storage` / `tabs`，新增仅用于注入自身 bridge 的 `scripting`；所有 content script 均为隔离世界。
+- **已知限制**：
+  - 合成事件没有 `isTrusted`，平台若强校验可能需人工点一次；
+  - 未用真实店铺登录态验证完整邀约链路，建议先小批量试用；
+  - 自动化邀约/发送请遵守平台规则并控制频次。
+
+## 验证
+
+- `pnpm typecheck` / `pnpm typecheck:tests` / `pnpm lint:ci`：0 error；
+- `pnpm test`：163 个测试文件 / **1673 项通过**；
+- 打包产物真机验收：
+  - `extensions` **35/35**（含插件中心上架、内置安装、无加载错误）；
+  - 兼容版独立 mock 验收 **6/6**（严格 CSP 下 bridge 注入 + 浮动面板挂载）；
+  - `store-environment` **8/8**、`store-isolation` **9/9**、`browser-tools` **30/30**、`chrome-shell` **23/23** 回归通过；
+- 截图：`design/chrome-ui/live-extensions-page.png`（已显示三个内置插件）。
+
+---
+
 # ShopPilot 0.9.62 变更说明（浏览器插件功能审查与完善）
 
 > **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。

@@ -1,0 +1,73 @@
+/**
+ * 内置插件：达人邀约助手（daren-invite）上架边界。
+ *
+ * 来源是用户提供的第三方源码 v1.7.2；商品化前必须固定住两条兼容改造：
+ *   · 不申请 debugger（ShopPilot 硬阻断）；
+ *   · 不使用 world:"MAIN" 内容脚本（会与指纹注入冲突）。
+ * 以及主世界 bridge 的 CSP 兜底和可信输入的 DOM 兜底。
+ */
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'fs'
+import { join } from 'path'
+import { parseCatalogIndex } from '../../packages/shared/src/extension-catalog'
+import { validateExtensionManifest } from '../../apps/desktop/src/main/services/extension-manifest'
+
+const ROOT = join(process.cwd(), 'assets', 'browser-extensions')
+const DIR = join(ROOT, 'daren-invite')
+const read = (name: string) => readFileSync(join(DIR, name), 'utf8')
+const MANIFEST = JSON.parse(read('manifest.json'))
+
+describe('内置插件：达人邀约助手（daren-invite）', () => {
+  it('catalog.json 已登记，且 manifest 能通过 ShopPilot 校验', () => {
+    const parsed = parseCatalogIndex(JSON.parse(readFileSync(join(ROOT, 'catalog.json'), 'utf8')))
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    const entry = parsed.index.entries.find(item => item.key === 'daren-invite')
+    expect(entry).toBeTruthy()
+    expect(entry?.dir).toBe('daren-invite')
+
+    const validated = validateExtensionManifest(MANIFEST)
+    expect(validated.ok).toBe(true)
+    if (!validated.ok) return
+    expect(validated.manifest.version).toBe('1.7.2.1')
+    expect(validated.manifest.permissions).not.toContain('debugger')
+    expect(validated.manifest.permissions).toContain('scripting')
+    expect(validated.manifest.hostPermissions).toEqual(expect.arrayContaining([
+      'https://buyin.jinritemai.com/*',
+      'https://*.kwaixiaodian.com/*'
+    ]))
+  })
+
+  it('所有 content script 都是隔离世界，且 bridge 只暴露给平台域名', () => {
+    expect(Array.isArray(MANIFEST.content_scripts)).toBe(true)
+    for (const entry of MANIFEST.content_scripts) {
+      expect(entry.world === undefined || entry.world === 'ISOLATED').toBe(true)
+    }
+    expect(MANIFEST.web_accessible_resources).toEqual([
+      {
+        resources: ['content/bridge.js'],
+        matches: ['https://buyin.jinritemai.com/*', 'https://*.kwaixiaodian.com/*']
+      }
+    ])
+  })
+
+  it('没有残留 chrome.debugger 调用；主世界 bridge 有 CSP 兜底', () => {
+    for (const file of ['background.js', 'content/bridge-loader.js', 'content/invite.js', 'content/bridge.js']) {
+      const source = read(file)
+      expect(source).not.toMatch(/chrome\.debugger\.(attach|sendCommand|detach)/)
+    }
+    const loader = read('content/bridge-loader.js')
+    expect(loader).toContain('DY_BRIDGE_FALLBACK')
+    expect(loader).toContain("chrome.runtime.getURL('content/bridge.js')")
+    const background = read('background.js')
+    expect(background).toContain('chrome.scripting.executeScript')
+    expect(background).toContain("world: 'MAIN'")
+  })
+
+  it('可信点击/输入/滚动都有 DOM 兜底', () => {
+    const invite = read('content/invite.js')
+    expect(invite).toContain('function domClickAt')
+    expect(invite).toContain('function domTypeAt')
+    expect(invite).toContain("new WheelEvent('wheel'")
+  })
+})

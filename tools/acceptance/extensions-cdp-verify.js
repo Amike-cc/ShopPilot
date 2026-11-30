@@ -252,6 +252,12 @@ async function main() {
     `)
     check('插件中心安装前展示站点范围',
       /站点：/.test(catalogUi.text), JSON.stringify(catalogUi))
+    const catalogCards = await ui.eval(`
+      return [...document.querySelectorAll('[data-test="apps-plugin-catalog"] .ace-card')].map(card => card.innerText || '')
+    `)
+    check('插件中心已上架达人邀约助手（兼容版）',
+      catalogCards.some(text => /达人邀约助手/.test(text) && /达人邀约/.test(text)),
+      JSON.stringify(catalogCards.map(text => text.split('\n').slice(0, 2).join(' / '))))
 
     const invalidEnable = await ui.eval(`return await window.shopilot.extensions.setEnabled('ext_bad00001', true)`)
     check('清单不合法的扩展不能通过 IPC 启用（后端同样拒绝）',
@@ -524,6 +530,17 @@ async function main() {
         catalogFirst.data.id === catalogSecond.data.id && catalogItems.length === 1,
       JSON.stringify({ first: catalogFirst.data?.id, second: catalogSecond.data?.id, count: catalogItems.length }))
     if (catalogSecond.ok) await ui.eval(`return await window.shopilot.extensions.remove(${JSON.stringify(catalogSecond.data.id)})`)
+    const darenInstall = await ui.eval(`return await window.shopilot.extensions.installFromCatalog('daren-invite')`)
+    const darenItem = darenInstall.ok
+      ? darenInstall.data.list.items.find(item => item.id === darenInstall.data.id)
+      : null
+    check('内置达人邀约助手可从应用商城安装且无加载错误',
+      darenInstall.ok === true && !!darenItem && !darenItem.loadError &&
+        darenItem.name === '抖店&快手达人邀约助手',
+      JSON.stringify(darenInstall.ok
+        ? { id: darenInstall.data.id, status: darenItem?.status, error: darenItem?.loadError }
+        : darenInstall.error))
+    if (darenInstall.ok) await ui.eval(`return await window.shopilot.extensions.remove(${JSON.stringify(darenInstall.data.id)})`)
     try { await ui.eval(`return await window.shopilot.browser.close(${JSON.stringify(storeB.data.id)})`) } catch { /* 收尾失败不影响断言 */ }
     try { pageB?.close() } catch { /* ignore */ }
   } finally {

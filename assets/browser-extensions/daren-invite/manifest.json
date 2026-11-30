@@ -1,0 +1,66 @@
+{
+  "manifest_version": 3,
+  "name": "抖店&快手达人邀约助手",
+  "version": "1.7.2.1",
+  "description": "抖店/快手达人广场（ShopPilot 兼容版：无 debugger/MAIN world）批量邀约助手:达人采集筛选、批量/逐个邀约(拟人化风控节奏)、同行合作参考逐个邀约、IM按等级自动回复+商品卡自动发送、建联权益实时显示、实时运行日志",
+  "minimum_chrome_version": "111",
+  "permissions": [
+    "storage",
+    "tabs",
+    "scripting"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "抖店达人邀约助手"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://buyin.jinritemai.com/*",
+        "https://*.kwaixiaodian.com/*"
+      ],
+      "js": [
+        "content/bridge-loader.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://buyin.jinritemai.com/*",
+        "https://*.kwaixiaodian.com/*"
+      ],
+      "js": [
+        "content/config.js",
+        "content/storage.js",
+        "content/invite.js",
+        "content/panel.js"
+      ],
+      "css": [
+        "content/ui-tokens.css",
+        "content/panel.css"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "content/bridge.js"
+      ],
+      "matches": [
+        "https://buyin.jinritemai.com/*",
+        "https://*.kwaixiaodian.com/*"
+      ]
+    }
+  ]
+}

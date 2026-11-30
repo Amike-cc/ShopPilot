@@ -1,0 +1,68 @@
+/* 工具栏弹窗 · 使用 ui-tokens.css 统一设计令牌 */
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  width: 250px;
+  font-family: var(--dy-font);
+  font-size: 13px;
+  color: var(--dy-text-1);
+  background: #fff;
+}
+.wrap { padding: 0 14px 14px; }
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -14px 12px;
+  padding: 12px 14px;
+  background: var(--dy-head-bg);
+  color: #fff;
+}
+.title { font-weight: 700; font-size: 13px; letter-spacing: 0.2px; }
+.sub { color: rgba(255, 255, 255, 0.66); font-size: 11px; }
+.stats { display: flex; gap: 8px; margin-bottom: 12px; }
+.stat {
+  flex: 1;
+  background: var(--dy-bg-soft);
+  border: 1px solid var(--dy-border-soft);
+  border-radius: var(--dy-radius);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.stat-label { color: var(--dy-text-3); font-size: 11px; }
+.stat-value {
+  color: var(--dy-primary);
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.btn {
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 0;
+  border: none;
+  border-radius: var(--dy-radius);
+  font-size: 13px;
+  font-family: var(--dy-font);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.btn:active { transform: scale(0.98); }
+.btn.primary {
+  background: var(--dy-primary-grad);
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 3px 10px rgba(224, 32, 32, 0.28);
+}
+.btn.primary:hover { background: var(--dy-primary-grad-hover); }
+.btn.ghost {
+  background: #fff;
+  border: 1px solid var(--dy-border);
+  color: var(--dy-text-2);
+}
+.btn.ghost:hover { border-color: var(--dy-primary); color: var(--dy-primary); background: #fffafa; }
+.tip { margin-top: 10px; color: var(--dy-text-4); font-size: 11px; line-height: 1.5; }
+.ver { margin-top: 6px; color: var(--dy-text-4); font-size: 10px; text-align: center; letter-spacing: 0.3px; }
