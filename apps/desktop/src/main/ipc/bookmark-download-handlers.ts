@@ -142,6 +142,17 @@ export function registerBookmarkAndDownloadHandlers(): void {
     }
   })
 
+  // download:open —— Chrome 下载浮层点击已完成项直接打开文件
+  handle(IPC_CHANNELS.DOWNLOAD_OPEN, async (_event: IpcMainInvokeEvent, input: { downloadId: string }): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    try {
+      const result = await DownloadManager.openDownloadFile(input.downloadId)
+      return success({ success: result === 'opened', result }, requestId)
+    } catch (err: any) {
+      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
+    }
+  })
+
   // download:pause / resume / cancel（2026-11-08）
   // 只操控仍在跑的实例；重启后的历史记录没有句柄，一律如实回 not-active。
   registerDownloadControl(

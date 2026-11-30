@@ -110,7 +110,15 @@ async function shot(ui, name) {
   console.log('saved', name)
 }
 
-const server = createServer((_req, res) => {
+const server = createServer((req, res) => {
+  if (String(req.url || '').startsWith('/download-file')) {
+    res.writeHead(200, {
+      'content-type': 'application/octet-stream',
+      'content-disposition': 'attachment; filename="download-demo.txt"'
+    })
+    res.end('ShopPilot Chrome download bubble demo\n'.repeat(2000))
+    return
+  }
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
   res.end(mockHtml)
 })
@@ -402,6 +410,34 @@ try {
     return { tab: !!document.querySelector('[data-test="chrome-app-tab-settings"]'), page: !!document.querySelector('[data-test="unified-settings-page"]') }
   `)
   console.log('CHECK settings-close', JSON.stringify(closed))
+
+  // ---- Chrome 下载浮层截图 ----
+  await ui.eval(`
+    document.querySelector('.chrome-tab[data-tab-id]')?.click()
+    await new Promise(r => setTimeout(r, 700))
+    const el = document.querySelector('.dashboard-browser-webview.active')
+    if (el) {
+      await el.executeJavaScript(\`(() => {
+        const a = document.createElement('a')
+        a.href = 'http://127.0.0.1:${MOCK_PORT}/download-file'
+        a.download = 'download-demo.txt'
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+      })()\`)
+    }
+    await new Promise(r => setTimeout(r, 1200))
+    document.querySelector('[data-test="chrome-downloads"]')?.click()
+    await new Promise(r => setTimeout(r, 700))
+    return true
+  `, 20000)
+  const downloadBubble = await ui.eval(`return {
+    open: !!document.querySelector('[data-test="chrome-download-bubble"]'),
+    items: document.querySelectorAll('[data-test="download-bubble-item"]').length
+  }`)
+  console.log('CHECK download-bubble', JSON.stringify(downloadBubble))
+  await shot(ui, 'live-download-bubble.png')
+  await ui.eval(`document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); return true`)
 
   // ---- 窄窗：1280 / 1200（CSS 视口模拟；主窗最小内宽由 main/index.ts 约束为 1200）----
   async function resizeWindow(width) {

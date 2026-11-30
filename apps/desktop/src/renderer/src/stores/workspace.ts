@@ -131,6 +131,8 @@ export const useWorkspaceStore = defineStore('workspace', {
     bookmarksStoreId: null as string | null,
     downloads: [] as any[],
     downloadsStoreId: null as string | null,
+    /** 进行中下载的最新进度（来自 BROWSER_DOWNLOAD_PROGRESS，用于 Chrome 风格浮动下载面板的进度条） */
+    downloadProgress: {} as Record<string, { receivedBytes: number; totalBytes: number; state: string }>,
     /** 任务引擎 - §6.4/§6.6（事件驱动实时态） */
     tasks: [] as TaskView[],
     runLive: {} as Record<string, any>,
@@ -290,6 +292,14 @@ export const useWorkspaceStore = defineStore('workspace', {
       })
       on(EVENT_CHANNELS.BROWSER_DOWNLOAD_PROGRESS, (payload: any) => {
         if (!payload?.id) return
+        this.downloadProgress = {
+          ...this.downloadProgress,
+          [payload.id]: {
+            receivedBytes: Number(payload.receivedBytes) || 0,
+            totalBytes: Number(payload.totalBytes) || 0,
+            state: String(payload.state || '')
+          }
+        }
         const known = this.downloads.some(d => d.id === payload.id)
         if (this.displayedStoreId === payload.storeId && (known || payload.state !== 'progressing')) {
           void this.refreshDownloads()
@@ -476,12 +486,18 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     async refreshDownloads() {
       const sid = this.displayedStoreId
-      if (!sid) { this.downloads = []; this.downloadsStoreId = null; return }
+      if (!sid) { this.downloads = []; this.downloadsStoreId = null; this.downloadProgress = {}; return }
       const res = await window.shopilot.download.list(sid, 50)
       if (this.displayedStoreId !== sid) return
-      if (!res.ok) { this.downloads = []; this.downloadsStoreId = sid; return }
+      if (!res.ok) { this.downloads = []; this.downloadsStoreId = sid; this.downloadProgress = {}; return }
       this.downloads = res.data || []
       this.downloadsStoreId = sid
+      const ids = new Set(this.downloads.map((row: any) => String(row.id)))
+      const next: Record<string, { receivedBytes: number; totalBytes: number; state: string }> = {}
+      for (const [id, value] of Object.entries(this.downloadProgress)) {
+        if (ids.has(id)) next[id] = value
+      }
+      this.downloadProgress = next
     },
 
     async refreshTrash() {

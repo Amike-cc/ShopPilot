@@ -166,6 +166,7 @@ export const IPC_CHANNELS = {
   // 下载 - §6.2
   DOWNLOAD_LIST: 'download:list',
   DOWNLOAD_SHOW_IN_FOLDER: 'download:showInFolder',
+  DOWNLOAD_OPEN: 'download:open',
   // 进行中下载的暂停/继续/取消（2026-11-08）：大文件与视频下到一半失败只能整份重来，
   // 三条通道接的是 Electron DownloadItem 的 pause/resume/cancel，不重新发请求。
   DOWNLOAD_PAUSE: 'download:pause',

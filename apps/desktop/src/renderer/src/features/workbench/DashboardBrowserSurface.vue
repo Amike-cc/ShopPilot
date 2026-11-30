@@ -169,17 +169,67 @@
       </div>
 
       <div class="chrome-toolbar-actions">
-        <button
-          type="button"
-          class="chrome-icon-btn"
-          :class="{ on: panelOpen && panel === 'downloads' }"
-          data-test="chrome-downloads"
-          :title="activeDownloadCount ? `下载（${activeDownloadCount} 个进行中）` : '下载'"
-          @click="toggleDownloadsPanel"
-        >
-          <AppIcon name="download" :size="16" />
-          <span v-if="activeDownloadCount" class="chrome-count-badge">{{ activeDownloadCount > 9 ? '9+' : activeDownloadCount }}</span>
-        </button>
+        <div class="chrome-download-wrap">
+          <button
+            type="button"
+            class="chrome-icon-btn"
+            :class="{ on: downloadBubbleOpen }"
+            data-test="chrome-downloads"
+            :title="activeDownloadCount ? `下载（${activeDownloadCount} 个进行中）` : '下载'"
+            :aria-expanded="downloadBubbleOpen"
+            @click.stop="toggleDownloadBubble"
+          >
+            <AppIcon name="download" :size="16" />
+            <span v-if="activeDownloadCount" class="chrome-count-badge">{{ activeDownloadCount > 9 ? '9+' : activeDownloadCount }}</span>
+          </button>
+          <section v-if="downloadBubbleOpen" class="chrome-download-bubble" data-test="chrome-download-bubble" aria-label="下载内容" @click.stop>
+            <header class="cdb-head">
+              <strong>下载内容</strong>
+              <button type="button" class="cdb-refresh" title="刷新下载列表" aria-label="刷新下载列表" @click="ws.refreshDownloads()"><AppIcon name="refresh" :size="13" /></button>
+            </header>
+            <div v-if="!ws.downloads.length" class="cdb-empty" data-test="download-bubble-empty">
+              <AppIcon name="download" :size="26" />
+              <span>没有下载内容</span>
+              <small>从店铺页面下载的文件会显示在这里</small>
+            </div>
+            <div v-else class="cdb-list">
+              <div
+                v-for="download in ws.downloads.slice(0, 10)"
+                :key="download.id"
+                class="cdb-item"
+                :class="{ active: canControlDownload(download.state) }"
+                data-test="download-bubble-item"
+              >
+                <span class="cdb-file-icon"><AppIcon name="download" :size="15" /></span>
+                <button
+                  type="button"
+                  class="cdb-main"
+                  :title="download.state === 'completed' ? `打开：${download.fileName || '未命名文件'}` : `在文件夹中显示：${download.fileName || '未命名文件'}`"
+                  @click="download.state === 'completed' ? openDownload(download.id) : showInFolder(download.id)"
+                >
+                  <span class="cdb-copy">
+                    <strong :title="download.fileName">{{ download.fileName || '未命名文件' }}</strong>
+                    <small>{{ downloadState(download.state) }}<template v-if="download.sizeBytes"> · {{ formatSize(download.sizeBytes) }}</template></small>
+                  </span>
+                  <span v-if="canControlDownload(download.state)" class="cdb-progress" :class="{ indeterminate: downloadPercent(download) <= 0 }">
+                    <span :style="{ width: `${downloadPercent(download)}%` }"></span>
+                  </span>
+                </button>
+                <span v-if="canControlDownload(download.state)" class="cdb-actions">
+                  <button type="button" class="cdb-action" data-test="download-pause-resume" :disabled="downloadBusy.includes(download.id)" @click="controlDownload(download.id, download.state === 'paused' ? 'resume' : 'pause')">{{ download.state === 'paused' ? '继续' : '暂停' }}</button>
+                  <button type="button" class="cdb-action danger" data-test="download-cancel" :disabled="downloadBusy.includes(download.id)" @click="controlDownload(download.id, 'cancel')">取消</button>
+                </span>
+                <span v-else class="cdb-actions">
+                  <button type="button" class="cdb-icon-action" data-test="download-bubble-folder" title="在文件夹中显示" aria-label="在文件夹中显示" @click="showInFolder(download.id)"><AppIcon name="folder" :size="14" /></button>
+                  <button v-if="download.state === 'completed'" type="button" class="cdb-icon-action" data-test="download-bubble-open" title="打开文件" aria-label="打开文件" @click="openDownload(download.id)"><AppIcon name="external" :size="14" /></button>
+                </span>
+              </div>
+            </div>
+            <footer v-if="ws.downloads.length" class="cdb-foot">
+              <button type="button" @click="showInFolder(String(ws.downloads[0]?.id || ''))"><AppIcon name="folder" :size="13" />打开所在文件夹</button>
+            </footer>
+          </section>
+        </div>
         <button
           type="button"
           class="chrome-icon-btn"
@@ -355,22 +405,6 @@
           </button>
         </div>
 
-        <div v-else-if="panel === 'downloads'" class="dashboard-browser-panel-body">
-          <div class="browser-panel-heading"><strong>下载</strong><button type="button" @click="ws.refreshDownloads()"><AppIcon name="refresh" :size="12" />刷新</button></div>
-          <div v-if="!ws.downloads.length" class="browser-panel-empty"><img class="browser-state-art" :src="downloadsArt" alt="暂无下载" /><span>暂无下载</span></div>
-          <div v-for="download in ws.downloads" :key="download.id" class="browser-panel-row download-row">
-            <button type="button" class="browser-download-main" :title="`在文件夹中显示：${download.fileName || '未命名文件'}`" @click="showInFolder(download.id)">
-              <span class="browser-panel-row-copy"><strong :title="download.fileName">{{ download.fileName || '未命名文件' }}</strong><small>{{ downloadState(download.state) }}<template v-if="download.sizeBytes"> · {{ formatSize(download.sizeBytes) }}</template></small></span>
-            </button>
-            <!-- 进行中（含暂停）才给控制按钮：已完成的记录没有句柄，点了只会得到 not-active -->
-            <span v-if="canControlDownload(download.state)" class="browser-download-actions">
-              <button type="button" class="browser-download-action" data-test="download-pause-resume" :disabled="downloadBusy.includes(download.id)" @click="controlDownload(download.id, download.state === 'paused' ? 'resume' : 'pause')">{{ download.state === 'paused' ? '继续' : '暂停' }}</button>
-              <button type="button" class="browser-download-action danger" data-test="download-cancel" :disabled="downloadBusy.includes(download.id)" @click="controlDownload(download.id, 'cancel')">取消</button>
-            </span>
-            <span v-else class="browser-panel-row-action"><AppIcon name="external" :size="15" /></span>
-          </div>
-        </div>
-
         <div v-else-if="panel === 'env'" class="dashboard-browser-panel-body panel-body env-body">
           <div class="browser-panel-heading"><strong>环境与安全</strong><button type="button" @click="refreshEnvironment"><AppIcon name="refresh" :size="12" />刷新</button></div>
           <div class="env-sec">
@@ -520,7 +554,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import AppIcon from '../../components/ui/AppIcon.vue'
 import AgentDrawer from '../agent/AgentDrawer.vue'
 import bookmarksArt from '../../assets/ui/browser/bookmarks.png'
-import downloadsArt from '../../assets/ui/browser/downloads.png'
 import networkArt from '../../assets/ui/browser/network.png'
 import securityLockIcon from '../../assets/generated/ui-icons/security-lock-gen.png'
 import browserRetryIcon from '../../assets/generated/ui-icons/browser-retry-gen.png'
@@ -687,11 +720,21 @@ const siteProxyLabel = computed(() => {
 const activeDownloadCount = computed(() =>
   ws.downloads.filter((row: { state?: string }) => ['in_progress', 'progressing', 'paused'].includes(String(row?.state || ''))).length
 )
-function toggleDownloadsPanel(): void {
+/** Chrome 风格下载浮层：挂在工具栏下载按钮上，不再占用右侧栏。 */
+const downloadBubbleOpen = ref(false)
+function toggleDownloadBubble(): void {
+  downloadBubbleOpen.value = !downloadBubbleOpen.value
+  if (!downloadBubbleOpen.value) return
   siteInfoOpen.value = false
-  if (panelOpen.value && panel.value === 'downloads') { void setPanelOpen(false); return }
-  aiPanelOpen.value = false
-  openPanel('downloads')
+  suggestionsOpen.value = false
+  void ws.refreshDownloads()
+}
+function downloadPercent(download: { id?: string; state?: string }): number {
+  const progress = ws.downloadProgress[String(download.id || '')]
+  if (progress && progress.totalBytes > 0) {
+    return Math.min(100, Math.max(0, Math.round((progress.receivedBytes / progress.totalBytes) * 100)))
+  }
+  return download.state === 'completed' ? 100 : 0
 }
 
 /** 店铺 chip：无左侧轨道后，这是切店的唯一常驻入口。 */
@@ -735,6 +778,7 @@ function onStoreMenuOutside(event: MouseEvent): void {
   if (!target?.closest('.chrome-omnibox-wrap')) siteInfoOpen.value = false
   if (!target?.closest('.chrome-bookmark-overflow')) bookmarksOverflowOpen.value = false
   if (!target?.closest('.chrome-bookmark-context')) bookmarkMenu.open = false
+  if (!target?.closest('.chrome-download-wrap')) downloadBubbleOpen.value = false
 }
 /** 点店铺页签时必须离开应用页签：否则 tab 激活了但内容区还停留在应用页。 */
 function onStoreTabClick(tab: { id: string }, event: MouseEvent): void {
@@ -868,12 +912,11 @@ const homeUrl = computed(() => store.value
   // 优先级：用户在设置中心按平台覆盖 → 平台档案声明的具体首页（如抖店 trade/dashboard）→ 店铺后台地址
   ? platformHomeUrls.value[store.value.platform] || platformHomeUrl(store.value.platform) || store.value.adminUrl || ''
   : '')
-type PanelKey = 'bookmarks' | 'downloads' | 'env'
+type PanelKey = 'bookmarks' | 'env'
 const panel = ref<PanelKey>('bookmarks')
 const panelOpen = ref(false)
 const panelItems: Array<{ key: PanelKey; label: string; icon: string }> = [
   { key: 'bookmarks', label: '收藏', icon: 'star' },
-  { key: 'downloads', label: '下载', icon: 'download' },
   { key: 'env', label: '环境', icon: 'network' }
 ]
 
@@ -1375,7 +1418,6 @@ function selectPanel(next: PanelKey) {
   panel.value = next
   if (next === 'bookmarks') void ws.refreshBookmarks()
   if (next === 'bookmarks') void refreshEntryRoutes()
-  if (next === 'downloads') void ws.refreshDownloads()
   if (next === 'env') void refreshEnvironment()
 }
 
@@ -1398,6 +1440,7 @@ function onBrowserKeydown(event: KeyboardEvent) {
   if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'b') { event.preventDefault(); toggleBookmarksBar(); return }
   // Esc 逐层退出：确认框 → 右键菜单 → 多选
   if (event.key === 'Escape') {
+    if (downloadBubbleOpen.value) { event.preventDefault(); downloadBubbleOpen.value = false; return }
     if (siteInfoOpen.value) { event.preventDefault(); siteInfoOpen.value = false; return }
     if (bookmarkMenu.open) { event.preventDefault(); bookmarkMenu.open = false; return }
     if (bookmarksOverflowOpen.value) { event.preventDefault(); bookmarksOverflowOpen.value = false; return }
@@ -1814,8 +1857,24 @@ async function removeBookmark(id: string) {
   if (result.ok) await ws.refreshBookmarks()
 }
 
-function showInFolder(id: string) {
-  void window.shopilot.download.showInFolder(id)
+async function showInFolder(id: string) {
+  if (!id) return
+  const result = await window.shopilot.download.showInFolder(id)
+  const reason = String((result.data as { result?: string } | null)?.result || '')
+  if (!result.ok || reason === 'missing' || reason === 'not-found') {
+    ws.toast(reason === 'missing' ? '文件已被移动或删除' : reason === 'not-found' ? '下载记录不存在' : `打开文件夹失败：${result.error?.message || '未知原因'}`, 'error')
+  }
+}
+
+/** Chrome 行为：点击已完成的下载项直接打开文件。 */
+async function openDownload(id: string): Promise<void> {
+  const result = await window.shopilot.download.open(id)
+  const reason = String((result.data as { result?: string } | null)?.result || '')
+  if (result.ok && reason === 'opened') return
+  ws.toast(
+    reason === 'missing' ? '文件已被移动或删除' : reason === 'not-found' ? '下载记录不存在' : reason === 'failed' ? '系统无法打开该文件' : `打开文件失败：${result.error?.message || '未知原因'}`,
+    'error'
+  )
 }
 
 async function confirmRun(runId: string, approved: boolean) {
@@ -2049,18 +2108,6 @@ onBeforeUnmount(() => {
 .browser-panel-row-copy small { overflow: hidden; color: var(--dash-text-muted); text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
 .browser-panel-row-action { display:grid;place-items:center; flex: 0 0 auto; border: 0; background: transparent; color: var(--dash-text-muted); cursor: pointer; }.browser-panel-row-action .ui-icon { color:var(--dash-text-muted); }
 .browser-panel-row-action:hover { color: var(--dash-text); }
-
-/* ---- 下载行的控制按钮（2026-11-08）----
-   整行不能再做成 <button>：暂停/取消是嵌套按钮，HTML 不合法且点击会冒泡到"打开文件夹"。
-   改成 div 容器 + 主区域按钮 + 右侧操作区。 */
-.download-row { cursor: default; padding-right: 0; }
-.browser-download-main { display: flex; flex: 1; min-width: 0; align-items: center; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
-.browser-download-main:focus-visible { outline: 2px solid #6d4aff; outline-offset: 2px; border-radius: 6px; }
-.browser-download-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; }
-.browser-download-action { padding: 2px 6px; border: 1px solid rgba(111,137,177,.24); border-radius: 6px; background: #fff; color: var(--dash-text-soft); font-size: 10px; line-height: 1.6; cursor: pointer; }
-.browser-download-action:hover:not(:disabled) { border-color: rgba(109,74,255,.5); color: var(--dash-text); }
-.browser-download-action.danger:hover:not(:disabled) { border-color: rgba(239,106,123,.6); color: #c0392b; }
-.browser-download-action:disabled { cursor: default; opacity: .55; }
 
 /* ---- 页面内查找条 ---- */
 .browser-find-bar { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--dash-border); border-radius: 10px; background: #fff; }
@@ -2530,6 +2577,65 @@ onBeforeUnmount(() => {
   font-weight: 700;
   pointer-events: none;
 }
+.chrome-download-wrap { position: relative; display: flex; align-items: center; }
+.chrome-download-bubble {
+  position: absolute;
+  top: 38px;
+  right: -8px;
+  z-index: 95;
+  width: 392px;
+  max-height: min(560px, calc(100vh - 140px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #dadce0;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 20px 48px -16px rgba(32, 38, 50, .45);
+  overflow: hidden;
+}
+.chrome-download-bubble::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  right: 18px;
+  width: 10px;
+  height: 10px;
+  background: #fff;
+  border-left: 1px solid #dadce0;
+  border-top: 1px solid #dadce0;
+  transform: rotate(45deg);
+}
+.cdb-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid #e8eaed; }
+.cdb-head strong { color: #202124; font-size: 13px; }
+.cdb-refresh { width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: #5f6368; cursor: pointer; }
+.cdb-refresh:hover { background: rgba(60, 64, 67, .08); }
+.cdb-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 36px 16px; color: #5f6368; font-size: 12px; }
+.cdb-empty small { color: #80868b; font-size: 10.5px; }
+.cdb-list { overflow: auto; padding: 4px 0; }
+.cdb-item { display: flex; align-items: center; gap: 9px; padding: 8px 10px; }
+.cdb-item:hover { background: #f8f9fa; }
+.cdb-file-icon { width: 30px; height: 30px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 8px; background: #eef2ff; color: #5f6368; }
+.cdb-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.cdb-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cdb-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #202124; font-size: 12px; }
+.cdb-copy small { color: #5f6368; font-size: 10.5px; }
+.cdb-progress { height: 3px; border-radius: 2px; background: #e8eaed; overflow: hidden; }
+.cdb-progress span { display: block; height: 100%; background: #1a73e8; transition: width .18s linear; }
+.cdb-progress.indeterminate span { width: 35% !important; animation: cdb-indeterminate 1.2s infinite ease-in-out; }
+@keyframes cdb-indeterminate {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(320%); }
+}
+.cdb-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.cdb-action { height: 26px; padding: 0 7px; border: 0; border-radius: 6px; background: transparent; color: #5f6368; font: inherit; font-size: 10.5px; cursor: pointer; white-space: nowrap; }
+.cdb-action:hover:not(:disabled) { background: rgba(60, 64, 67, .08); }
+.cdb-action.danger:hover:not(:disabled) { background: #fce8e6; color: #d93025; }
+.cdb-action:disabled { opacity: .5; cursor: default; }
+.cdb-icon-action { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: #5f6368; cursor: pointer; }
+.cdb-icon-action:hover { background: rgba(60, 64, 67, .08); }
+.cdb-foot { padding: 7px 10px; border-top: 1px solid #e8eaed; }
+.cdb-foot button { width: 100%; height: 30px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 7px; background: transparent; color: #1a73e8; font: inherit; font-size: 11.5px; cursor: pointer; }
+.cdb-foot button:hover { background: #e8f0fe; }
 .chrome-site-dot {
   width: 17px; height: 17px; border-radius: 5px;
   display: grid; place-items: center;

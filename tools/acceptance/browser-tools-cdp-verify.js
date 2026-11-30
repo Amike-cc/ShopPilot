@@ -474,20 +474,16 @@ async function main() {
     check('下载进入进行中状态', !!progressing, json(progressing))
 
     const panel = await ui.eval(`
-      // 侧栏可能是展开的（默认停在邀约页），此时 rail 按钮不存在：先收起再点「下载」
-      if (!document.querySelector('[data-test="rail-downloads"]')) {
-        document.querySelector('[data-test="panel-toggle"]')?.click()
-        await new Promise(r => setTimeout(r, 450))
-      }
-      document.querySelector('[data-test="rail-downloads"]')?.click()
+      // Chrome 风格：点击工具栏下载图标打开浮动下载面板
+      document.querySelector('[data-test="chrome-downloads"]')?.click()
       const deadline = Date.now() + 6000
       while (Date.now() < deadline) {
-        if (document.querySelector('[data-test="download-pause-resume"]')) return { open: true }
+        if (document.querySelector('[data-test="chrome-download-bubble"] [data-test="download-pause-resume"]')) return { open: true }
         await new Promise(r => setTimeout(r, 200))
       }
       return { open: false }
     `)
-    check('下载面板出现「暂停/取消」控制按钮', panel?.open === true, json(panel))
+    check('下载浮层出现「暂停/取消」控制按钮', panel?.open === true, json(panel))
 
     const paused = await ui.eval(`
       document.querySelector('[data-test="download-pause-resume"]').click()
@@ -496,7 +492,7 @@ async function main() {
       while (Date.now() < deadline) {
         const res = await window.shopilot.download.list(${json(storeId)}, 10)
         const row = res.ok ? res.data[0] : null
-        const label = [...document.querySelectorAll('.browser-panel-row')].map(el => el.textContent || '').join(' ')
+        const label = [...document.querySelectorAll('.cdb-item')].map(el => el.textContent || '').join(' ')
         last = { state: row ? row.state : null, text: /已暂停/.test(label) }
         // DB 与界面都到位才算 PASS：只等 DB 会在 refreshDownloads 重渲染前读到旧文案
         if (last.state === 'paused' && last.text) return last

@@ -326,7 +326,7 @@ async function main() {
     `)
     check('Ctrl+Shift+B 显隐书签栏并持久化设置', bookmarkToggle.hidden && bookmarkToggle.saved === false && bookmarkToggle.shown, json(bookmarkToggle))
 
-    // ---------- 8. 站点信息 + 下载面板 ----------
+    // ---------- 8. 站点信息 + Chrome 下载浮层 ----------
     const siteInfo = await ui.eval(`
       document.querySelector('[data-test="chrome-site-info"]')?.click()
       await new Promise(r => setTimeout(r, 600))
@@ -341,16 +341,18 @@ async function main() {
     check('站点信息弹层展示会话分区/代理，Esc 可关闭',
       siteInfo.open && siteInfo.partition && siteInfo.proxy && siteInfo.closed, json(siteInfo))
 
-    const downloadsPanel = await ui.eval(`
+    const downloadsBubble = await ui.eval(`
       document.querySelector('[data-test="chrome-downloads"]')?.click()
       await new Promise(r => setTimeout(r, 600))
-      const panel = document.querySelector('[data-test="right-panel"]:not(.panel-rail)')
-      const opened = !!panel && (panel.textContent || '').includes('下载')
+      const bubble = document.querySelector('[data-test="chrome-download-bubble"]')
+      const opened = !!bubble && (bubble.textContent || '').includes('下载内容')
+      const usesSidePanel = !!document.querySelector('[data-test="right-panel"]:not(.panel-rail)')?.textContent?.includes('下载')
       document.querySelector('[data-test="chrome-downloads"]')?.click()
       await new Promise(r => setTimeout(r, 300))
-      return { opened, closed: !document.querySelector('[data-test="right-panel"]:not(.panel-rail)') }
+      return { opened, usesSidePanel, closed: !document.querySelector('[data-test="chrome-download-bubble"]') }
     `)
-    check('工具栏下载入口打开下载面板，再点收起', downloadsPanel.opened && downloadsPanel.closed, json(downloadsPanel))
+    check('工具栏下载入口打开 Chrome 浮层（不占右侧栏），再点收起',
+      downloadsBubble.opened && downloadsBubble.usesSidePanel === false && downloadsBubble.closed, json(downloadsBubble))
 
     // ---------- 9. AI 侧面板 ----------
     const ai = await ui.eval(`

@@ -98,6 +98,7 @@ declare global {
       download: {
         list: (storeId: string, limit?: number) => Promise<IPCResult>
         showInFolder: (downloadId: string) => Promise<IPCResult>
+        open: (downloadId: string) => Promise<IPCResult>
         /** 进行中下载的暂停/继续/取消；历史记录会返回 result='not-active' */
         pause: (downloadId: string) => Promise<IPCResult>
         resume: (downloadId: string) => Promise<IPCResult>

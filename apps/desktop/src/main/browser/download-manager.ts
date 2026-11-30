@@ -133,6 +133,18 @@ export function showDownloadInFolder(downloadId: string): 'shown' | 'missing' | 
 }
 
 /**
+ * 打开已完成的下载文件（Chrome 下载浮层里点文件名/完成项）。
+ * @returns 'opened' | 'missing' | 'not-found' | 'failed'
+ */
+export async function openDownloadFile(downloadId: string): Promise<'opened' | 'missing' | 'not-found' | 'failed'> {
+  const row = getDatabase().prepare('SELECT file_path FROM downloads WHERE id = ?').get(downloadId) as { file_path: string } | undefined
+  if (!row || !row.file_path) return 'not-found'
+  if (!existsSync(row.file_path)) return 'missing'
+  const error = await shell.openPath(row.file_path)
+  return error ? 'failed' : 'opened'
+}
+
+/**
  * 记录下载
  * 这个函数会被 session.on('will-download') 事件调用
  */

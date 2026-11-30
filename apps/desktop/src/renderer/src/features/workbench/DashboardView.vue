@@ -1,12 +1,8 @@
 <template>
   <section
-    :class="['dashboard-shell', { 'workspace-hidden': !props.active, 'mobile-nav-open': mobileNavOpen }]"
+    :class="['dashboard-shell', { 'workspace-hidden': !props.active }]"
     data-test="dashboard-home"
   >
-    <!-- ============================ 左栏 ============================
-         2026-11 重构：由深色侧栏改为浅色统一风。导航分三组（主控 / 运营 / 工具），
-         店铺列表独立成区并支持搜索（>6 家时出现），底部只留设置与回收站。
-         收起态从"只有 4 个按钮"改为完整图标轨道——收起后仍能切页，不必先展开。 -->
     <div class="dashboard-browser-host active" data-test="dashboard-browser-host">
     <DashboardBrowserSurface
       :active="props.active"
@@ -403,9 +399,6 @@ const createStoreDialog = reactive({ open: false, name: '', platform: '拼多多
 const createStoreError = ref('')
 const createStoreBusy = ref(false)
 const availablePlatforms = (((window as Window & { shopilot?: Window['shopilot'] }).shopilot?.platforms || []) as Array<{ name: string; adminUrl: string }>)
-const leftSidebarCollapsed = ref(false)
-/** 窄屏时把完整导航作为抽屉打开；桌面宽度下按钮与状态不会参与布局。 */
-const mobileNavOpen = ref(false)
 /**
  * 设置页整页模式的离开守卫。侧栏导航会直接卸载 UnifiedSettingsPage，
  * 不经过它的「关闭」按钮；未保存的 AI/平台入口草稿必须在这里拦一次。
@@ -493,7 +486,6 @@ function navigateTo(page: DashboardPage) {
     page = 'apps'
   }
   if (page !== activePage.value && preventBusyAiStudioExit()) return
-  mobileNavOpen.value = false
   // B4：回到经营总览时补一次发票待办——「待开发票」那几行只在挂载与"停在总览页时的任务终态事件"
   // 里刷新；从发票中心采集完再回来，数字会停在这一轮之前（看起来像"采集没生效"）。
   if (page === 'overview' && activePage.value !== 'overview') void loadInvoiceTodo()
@@ -599,7 +591,6 @@ function closeSettings() {
 async function openStoreFromPage(storeId: string) {
   if (preventBusyAiStudioExit()) return
   if (!canLeaveSettings()) return
-  mobileNavOpen.value = false
   // 从"设置页进入的店铺"不算设置页业务：把返回目标清掉，否则之后点关闭设置会把用户拽回旧状态
   settingsReturnPage.value = 'overview'
   settingsReturnStoreId.value = null
@@ -612,11 +603,6 @@ async function openStoreFromPage(storeId: string) {
   emit('open-store', storeId)
 }
 
-function setLeftSidebarOpen(open: boolean) {
-  leftSidebarCollapsed.value = !open
-  const bridge = (window as Window & { shopilot?: Window['shopilot'] }).shopilot
-  if (bridge) void bridge.settings.set('ui.leftSidebarCollapsed', !open)
-}
 function openStoreCreate() {
   createStoreError.value = ''
   createStoreDialog.name = ''
@@ -722,9 +708,6 @@ async function syncStoreContextOcclusion() {
   const viewport = document.querySelector('[data-test="dashboard-browser-viewport"]') as HTMLElement | null
   if (!menu || !viewport) { await bridge.browser.setViewsObscured(false); return }
   const m = menu.getBoundingClientRect(); const v = viewport.getBoundingClientRect()
-  const sidebar = document.querySelector('.dashboard-sidebar')?.getBoundingClientRect()
-  // 店铺列表位于固定左栏；右键点在左栏时菜单不会盖住原生店铺视图，即使浏览器布局尚未完成一次测量也不能误隐藏。
-  if (storeContext.x < (sidebar?.right || 268)) { await bridge.browser.setViewsObscured(false); return }
   const overlap = !(m.right <= v.left || m.left >= v.right || m.bottom <= v.top || m.top >= v.bottom)
   await bridge.browser.setViewsObscured(overlap)
 }
@@ -753,7 +736,6 @@ function onKeydown(event: KeyboardEvent) {
   // 两个工作区共存时，快捷键只归当前可见的经营工作台处理。
   if (!props.active) return
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); openCommandPalette() }
-  if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'e') { event.preventDefault(); setLeftSidebarOpen(leftSidebarCollapsed.value); return }
   if (event.key === 'Escape') {
     if (confirmDialog.open) { dismissConfirmDialog(); event.preventDefault() }
     else if (renameDialog.open) { renameDialog.open = false; event.preventDefault() }
@@ -761,7 +743,6 @@ function onKeydown(event: KeyboardEvent) {
     else if (storeContext.open) { closeStoreContext(); event.preventDefault() }
     else if (agent.ui.drawerOpen) { agent.setDrawerOpen(false); event.preventDefault() }
     commandOpen.value = false
-    mobileNavOpen.value = false
   }
 }
 function onDocumentMouseDown(event: MouseEvent) {
@@ -830,8 +811,6 @@ onMounted(async () => {
   // DashboardView 现在是应用的真实入口，必须自行完成工作区初始化，不能依赖旧 WorkbenchView 的生命周期。
   await ws.init()
   await waitForWorkspaceReady(ws)
-  const savedSidebar = await window.shopilot.settings.get('ui.leftSidebarCollapsed')
-  if (savedSidebar.ok && savedSidebar.data?.value === true) leftSidebarCollapsed.value = true
   if (ws.displayedStoreId) { activePage.value = 'browser'; activeNav.value = '经营总览' }
 })
 // 概览数据（快照/采集指标/趋势）的加载、定时刷新与采集完成监听都在子组件 + use-dashboard-overview 里，

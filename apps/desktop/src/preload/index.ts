@@ -110,6 +110,7 @@ const api = {
   download: {
     list: (storeId: string, limit?: number): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOAD_LIST, { storeId, limit }),
     showInFolder: (downloadId: string): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOAD_SHOW_IN_FOLDER, { downloadId }),
+    open: (downloadId: string): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOAD_OPEN, { downloadId }),
     // 进行中下载的控制（2026-11-08）：只对主进程里仍在跑的实例生效，
     // 历史记录会返回 not-active，界面据此提示"该记录已结束，无法继续"。
     pause: (downloadId: string): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOAD_PAUSE, { downloadId }),

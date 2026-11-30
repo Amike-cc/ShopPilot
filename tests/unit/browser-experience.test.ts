@@ -142,6 +142,20 @@ describe('浏览器：核心导航能力', () => {
     expect(isolation).toContain("webContents.on('zoom-changed'")
     expect(readFileSync('apps/desktop/src/main/index.ts', 'utf8')).toContain('Menu.setApplicationMenu(null)')
   })
+
+  it('下载使用 Chrome 风格工具栏浮层，不再占用右侧栏', () => {
+    expect(surface).toContain('data-test="chrome-download-bubble"')
+    expect(surface).toContain('class="cdb-progress"')
+    expect(surface).toContain('data-test="download-bubble-folder"')
+    expect(surface).toContain('data-test="download-bubble-open"')
+    expect(surface).toContain('window.shopilot.download.open(')
+    expect(surface).not.toContain("panel === 'downloads'")
+    expect(surface).not.toContain('rail-downloads')
+    // 左侧栏状态与 Ctrl+Shift+E 都已从外壳移除
+    expect(dashboard).not.toContain('leftSidebarCollapsed')
+    expect(dashboard).not.toContain('mobileNavOpen')
+    expect(dashboard).not.toContain("key.toLowerCase() === 'e'")
+  })
 })
 
 /**
@@ -211,12 +225,12 @@ describe('Chrome 外壳：omnibox / 书签栏 / AI 侧面板', () => {
     expect(surface).toMatch(/onStoreMenuOutside[\s\S]*?siteInfoOpen\.value = false/)
   })
 
-  it('工具栏下载入口显示进行中数量并打开下载面板', () => {
+  it('工具栏下载入口显示进行中数量并打开 Chrome 浮层', () => {
     expect(surface).toContain('data-test="chrome-downloads"')
     expect(surface).toContain('const activeDownloadCount = computed')
     expect(surface).toContain("['in_progress', 'progressing', 'paused']")
-    expect(surface).toContain('function toggleDownloadsPanel(): void')
-    expect(surface).toContain("openPanel('downloads')")
+    expect(surface).toContain('function toggleDownloadBubble(): void')
+    expect(surface).toContain('data-test="chrome-download-bubble"')
     expect(surface).toContain('chrome-count-badge')
   })
 })
