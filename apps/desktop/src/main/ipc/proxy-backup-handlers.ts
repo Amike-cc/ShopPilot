@@ -43,6 +43,10 @@ function rid(): string { return randomUUID() }
 function proxyError(errObj: any, requestId: string): IPCResult {
   const msg = String(errObj?.message || errObj)
   if (msg.includes('PROXY_INVALID')) return err(ERROR_CODES.PROXY_INVALID.code, ERROR_CODES.PROXY_INVALID.message, requestId)
+  if (msg.includes('PROXY_BOUND_TO_OTHER_STORE')) {
+    // 严格隔离：把冲突店铺直接告诉用户，而不是一句泛化的"参数不合法"
+    return err(ERROR_CODES.INVALID_ARGUMENT.code, msg.replace(/^PROXY_BOUND_TO_OTHER_STORE:\s*/, ''), requestId)
+  }
   if (msg.includes('PROXY_BATCH_TOO_LARGE') || msg.includes('PROXY_SOCKS5_CREDENTIAL_TOO_LONG')) return err(ERROR_CODES.INVALID_ARGUMENT.code, '代理批量或凭据参数超出限制', requestId)
   // 兜底走共享脱敏（P1-2）：代理探测异常常带底层网络错误串
   return ipcErrFromUnknown(errObj, requestId, { fallback: '代理操作失败' })

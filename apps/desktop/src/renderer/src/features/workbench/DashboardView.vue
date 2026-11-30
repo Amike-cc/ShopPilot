@@ -144,9 +144,6 @@
       <button type="button" class="ui-menu__item" data-test="ctx-readname" role="menuitem" @click="storeContextAction('readname')">
         <AppIcon name="refresh" :size="14" />读取并更新店铺名（从页面）
       </button>
-      <button type="button" class="ui-menu__item" data-test="ctx-copycfg" role="menuitem" :disabled="otherStoreOptions.length === 0" @click="storeContextAction('copycfg')">
-        <AppIcon name="copy" :size="14" />复制环境配置到其他店铺…
-      </button>
       <button type="button" class="ui-menu__item" data-test="ctx-copyid" role="menuitem" @click="storeContextAction('copyid')">
         <AppIcon name="tag" :size="14" />复制店铺 ID
       </button>
@@ -173,28 +170,7 @@
       </section>
     </div>
 
-    <!-- 复制环境配置 -->
-    <div v-if="copyConfigDialog.open" class="ui-overlay" data-test="copy-config-dialog" @click.self="copyConfigDialog.open = false">
-      <section class="ui-dialog" role="dialog" aria-modal="true" aria-label="复制环境配置">
-        <div class="ui-dialog__head">
-          <div><h2>复制环境配置</h2><p>只复制环境指纹配置，不含 Cookie 会话和代理凭据。</p></div>
-          <button type="button" class="ui-icon-btn" aria-label="关闭" @click="copyConfigDialog.open = false"><AppIcon name="close" :size="15" /></button>
-        </div>
-        <div class="ui-dialog__body">
-          <div class="pick-list">
-            <label v-for="store in otherStoreOptions" :key="store.id" class="pick-row">
-              <input v-model="copyConfigDialog.targets" type="checkbox" :value="store.id" data-test="pick-target">
-              <PlatformIcon :name="store.platform" :size="15" />
-              <span>{{ store.name }}</span>
-            </label>
-          </div>
-        </div>
-        <div class="ui-dialog__foot">
-          <button type="button" class="ui-btn ui-btn--secondary" @click="copyConfigDialog.open = false">取消</button>
-          <button type="button" class="ui-btn ui-btn--primary" data-test="copy-apply" :disabled="!copyConfigDialog.targets.length" @click="applyStoreConfigCopy">复制到选中店铺</button>
-        </div>
-      </section>
-    </div>
+    <!-- 复制环境配置已移除：严格隔离要求每店独立指纹，禁止跨店克隆 -->
 
     <!-- 通用确认：可能叠在回收站浮层之上（点「彻底删除」），必须显式抬高层级 -->
     <div v-if="confirmDialog.open" class="ui-overlay ui-overlay--stacked" data-test="confirm-dialog" @click.self="dismissConfirmDialog">
@@ -422,7 +398,6 @@ const profileInitial = computed(() => {
 })
 const storeContext = reactive({ open: false, x: 0, y: 0, store: null as StoreRow | null })
 const renameDialog = reactive({ open: false, value: '' })
-const copyConfigDialog = reactive({ open: false, sourceId: '', sourceName: '', targets: [] as string[] })
 const confirmDialog = reactive({ open: false, title: '', message: '', action: null as null | (() => Promise<void>) })
 const createStoreDialog = reactive({ open: false, name: '', platform: '拼多多', adminUrl: '' })
 const createStoreError = ref('')
@@ -459,7 +434,6 @@ async function runNotification(item: WorkbenchNotificationItem) {
     emit('open-customer-service')
   }
 }
-const otherStoreOptions = computed(() => ws.stores.filter(store => store.id !== storeContext.store?.id))
 const canOpenStandalone = computed(() => !!storeContext.store && ws.displayedStoreId === storeContext.store.id && !!ws.activeTab)
 
 type PendingInvoiceItem = { id: string; name: string; badge: string; tone: string }
@@ -675,7 +649,7 @@ async function confirmPurge(store: StoreRow) {
   confirmDialog.open = true
 }
 function closeStoreContext() { storeContext.open = false }
-async function storeContextAction(kind: 'toggle' | 'standalone' | 'rename' | 'readname' | 'copycfg' | 'copyid' | 'trash') {
+async function storeContextAction(kind: 'toggle' | 'standalone' | 'rename' | 'readname' | 'copyid' | 'trash') {
   const store = storeContext.store
   closeStoreContext()
   if (!store) return
@@ -711,7 +685,6 @@ async function storeContextAction(kind: 'toggle' | 'standalone' | 'rename' | 're
     ws.toast(`店铺名已更新：「${store.name}」→「${data.name}」（来源：${data.sourceLabel || '页面'}）`, 'success', 6000)
     return
   }
-  if (kind === 'copycfg') { copyConfigDialog.sourceId = store.id; copyConfigDialog.sourceName = store.name; copyConfigDialog.targets = []; copyConfigDialog.open = true; return }
   if (kind === 'copyid') {
     try { await navigator.clipboard.writeText(store.id); showNotice('已复制店铺 ID') } catch { showNotice(`复制失败：${store.id}`) }
     return
@@ -730,15 +703,6 @@ async function saveStoreRename() {
   renameDialog.open = false
   await ws.refreshStores()
   showNotice('已重命名')
-}
-async function applyStoreConfigCopy() {
-  if (!copyConfigDialog.sourceId || !copyConfigDialog.targets.length) return
-  const result = await window.shopilot.profile.copyConfig(copyConfigDialog.sourceId, [...copyConfigDialog.targets])
-  if (!result.ok) { showNotice(`复制环境配置失败：${result.error.message}`); return }
-  copyConfigDialog.open = false
-  await ws.refreshStores()
-  const skipped = result.data?.skipped || []
-  showNotice(skipped.length ? `已复制 ${result.data?.copied || 0} 个，跳过 ${skipped.length} 个` : `已复制环境配置到 ${result.data?.copied || 0} 个店铺`)
 }
 async function runConfirmDialog() {
   const action = confirmDialog.action
@@ -793,7 +757,6 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     if (confirmDialog.open) { dismissConfirmDialog(); event.preventDefault() }
     else if (renameDialog.open) { renameDialog.open = false; event.preventDefault() }
-    else if (copyConfigDialog.open) { copyConfigDialog.open = false; event.preventDefault() }
     else if (notificationOpen.value) { notificationOpen.value = false; event.preventDefault() }
     else if (storeContext.open) { closeStoreContext(); event.preventDefault() }
     else if (agent.ui.drawerOpen) { agent.setDrawerOpen(false); event.preventDefault() }

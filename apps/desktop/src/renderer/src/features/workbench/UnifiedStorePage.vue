@@ -156,6 +156,7 @@
       <form class="unified-dialog" data-test="store-bulk-proxy-dialog" @submit.prevent="submitBulkProxy">
         <div class="unified-dialog-head"><div><span class="dashboard-eyebrow">BULK PROXY</span><h2>批量绑定代理</h2></div><button type="button" class="unified-icon-button" @click="bulkProxyOpen = false"><AppIcon name="close" :size="16" /></button></div>
         <p class="unified-muted">为所选 {{ selectedIds.length }} 家店铺统一设置网络出口；选「直连」= 解除现有代理绑定。</p>
+        <p v-if="bulkProxyId && selectedIds.length > 1" class="unified-alert error" data-test="store-bulk-proxy-guard">严格隔离：同一代理出口只能绑定一家店铺。多店请分别使用不同代理；批量操作仅支持「直连/解绑」。</p>
         <label>网络出口
           <select v-model="bulkProxyId" data-test="store-bulk-proxy-select">
             <option value="">直连（不使用代理 / 解绑）</option>
@@ -163,7 +164,7 @@
           </select>
         </label>
         <div v-if="!bulkProxyList.length" class="unified-muted">暂无已保存代理；先到店铺工作台「环境与安全」添加。</div>
-        <div class="unified-dialog-actions"><button type="button" class="unified-button ghost" @click="bulkProxyOpen = false"><AppIcon name="close" :size="15" />取消</button><button type="submit" class="unified-button primary" data-test="store-bulk-proxy-save" :disabled="bulkBusy"><AppIcon name="folder" :size="15" />{{ bulkBusy ? '应用中…' : '应用到所选店铺' }}</button></div>
+        <div class="unified-dialog-actions"><button type="button" class="unified-button ghost" @click="bulkProxyOpen = false"><AppIcon name="close" :size="15" />取消</button><button type="submit" class="unified-button primary" data-test="store-bulk-proxy-save" :disabled="bulkBusy || (!!bulkProxyId && selectedIds.length > 1)"><AppIcon name="folder" :size="15" />{{ bulkBusy ? '应用中…' : '应用到所选店铺' }}</button></div>
       </form>
     </div>
     <div v-if="bulkGroupOpen" class="unified-overlay" @click.self="bulkGroupOpen = false">
@@ -249,6 +250,7 @@ const form = ref({ name: '', platform: platformDefs[0]?.name || '拼多多', adm
 const environmentProxies = ref<ProxyOption[]>([])
 const createEnv = ref<StoreEnvironmentDraft>(emptyStoreEnvironment())
 const editEnv = ref<StoreEnvironmentDraft>(emptyStoreEnvironment())
+const editEnvOriginal = ref<StoreEnvironmentDraft>(emptyStoreEnvironment())
 const editEnvOriginalProxy = ref('')
 const editEnvLocked = ref(false)
 const editEnvLoading = ref(false)
@@ -431,6 +433,10 @@ async function openBulkProxy(): Promise<void> {
 }
 async function submitBulkProxy(): Promise<void> {
   if (bulkBusy.value || !selectedIds.value.length) return
+  if (bulkProxyId.value && selectedIds.value.length > 1) {
+    ws.toast('严格隔离：同一代理出口只能绑定一家店铺；多店请分别使用不同代理', 'error')
+    return
+  }
   bulkBusy.value = true
   try {
     await ws.bindStoresProxy([...selectedIds.value], bulkProxyId.value || null)
@@ -668,6 +674,7 @@ async function openEdit(store: StoreRow): Promise<void> {
     notes: store.notes || ''
   }
   editEnv.value = emptyStoreEnvironment()
+  editEnvOriginal.value = emptyStoreEnvironment()
   editEnvOriginalProxy.value = ''
   editEnvLocked.value = false
   editEnvLoading.value = true
@@ -684,6 +691,7 @@ async function openEdit(store: StoreRow): Promise<void> {
     const binding = sessionResult.ok ? (sessionResult.data as { binding?: { mode?: string; proxyId?: string } } | undefined)?.binding : null
     const proxyId = binding?.mode === 'bound' ? (binding.proxyId || '') : ''
     editEnv.value = fillStoreEnvironment(profileResult.data, proxyId)
+    editEnvOriginal.value = { ...editEnv.value }
     editEnvOriginalProxy.value = proxyId
     editEnvLocked.value = (profileResult.data as { locked?: boolean } | undefined)?.locked === true
   } else {
@@ -720,7 +728,7 @@ async function submitEdit(): Promise<void> {
   })
   if (!result.ok) { editSaving.value = false; editError.value = result.message || '保存失败'; return }
   // 店铺资料已落库；环境失败时保持在弹层里，重试保存是幂等的（不会重复建店）。
-  const envError = await applyStoreEnvironment(editStoreId.value, editEnv.value, editEnvOriginalProxy.value, { skipProfile: editEnvLocked.value })
+  const envError = await applyStoreEnvironment(editStoreId.value, editEnv.value, editEnvOriginalProxy.value, { skipProfile: editEnvLocked.value, baseline: editEnvOriginal.value })
   editSaving.value = false
   if (envError) { editError.value = `店铺信息已保存，但环境保存失败：${envError}`; return }
   ws.toast(`已更新「${current.name.trim()}」`, 'success')

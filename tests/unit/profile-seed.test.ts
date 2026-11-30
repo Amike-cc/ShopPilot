@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { CORE_POOL, createSeededRandom, hashSeed, seedProfileValues } from '../../apps/desktop/src/main/stores/profile-seed'
+import { CORE_POOL, createSeededRandom, hashSeed, seedProfileValues, seedUniqueProfileValues } from '../../apps/desktop/src/main/stores/profile-seed'
 
 /**
  * 「每店独立指纹」播种的回归网（2026-10-16 指纹审查 P0）。
@@ -42,6 +42,16 @@ describe('播种：跨店不同（这才是"去匿名化"的关键）', () => {
     expect(new Set(signatures).size).toBe(ids.length)
   })
 
+  it('已占用的组合会被确定性避开（严格隔离建店）', () => {
+    const digest = (v: ReturnType<typeof seedProfileValues>) => `${v.screenWidth}x${v.screenHeight}|${v.hardwareConcurrency}|${v.webglRenderer}`
+    const base = seedProfileValues('store_aa11', CHROME)
+    const used = new Set([digest(base)])
+    const next = seedUniqueProfileValues('store_aa11', CHROME, used, digest)
+    expect(digest(next)).not.toBe(digest(base))
+    // 同样的已用集合 → 同样的结果（建店重试不会每次换）
+    expect(seedUniqueProfileValues('store_aa11', CHROME, used, digest)).toEqual(next)
+  })
+
   it('噪声种子必须逐店不同（canvas/audio 噪声的种子，撞了就等于没噪声）', () => {
     const seeds = ids.map(id => seedProfileValues(id, CHROME).noiseSeed)
     expect(new Set(seeds).size).toBe(ids.length)
@@ -80,9 +90,9 @@ describe('接线：建店时真的用了播种值（不许回退成常量与 nul
     return fn![0]
   }
 
-  it('建店走 seedProfileValues，且不再写 null 的硬件字段', () => {
+  it('建店走 seedUniqueProfileValues，且不再写 null 的硬件字段', () => {
     const fn = body()
-    expect(fn).toContain('seedProfileValues(storeId')
+    expect(fn).toContain('seedUniqueProfileValues(storeId')
     for (const field of ['seeded.screenWidth', 'seeded.screenHeight', 'seeded.hardwareConcurrency', 'seeded.webglVendor', 'seeded.webglRenderer']) {
       expect(fn).toContain(field)
     }

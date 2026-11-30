@@ -22,6 +22,7 @@ import { assertNavigableUrl } from '@shared/navigation'
 import { getSession } from './shop-session-manager'
 import { getStorePartition } from './session-manager'
 import { registerFingerprintTarget, unregisterFingerprintTarget } from './fingerprint-injector'
+import { applyStoreIsolationPolicies } from './isolation'
 import {
   browserStates,
   generateTabId,
@@ -97,7 +98,7 @@ function webPreferences(storeId: string): Electron.WebPreferences {
 }
 
 function createHiddenWindow(storeId: string, opts: BackgroundPageOptions): BrowserWindow {
-  return new BrowserWindow({
+  const win = new BrowserWindow({
     show: false,
     width: opts.width || 1440,
     height: opts.height || 900,
@@ -105,6 +106,8 @@ function createHiddenWindow(storeId: string, opts: BackgroundPageOptions): Brows
     autoHideMenuBar: true,
     webPreferences: webPreferences(storeId)
   })
+  applyStoreIsolationPolicies(win.webContents)
+  return win
 }
 
 /** 把隐藏窗口的 webContents 登记成一个 worker 标签页（不落库、不广播、不激活）。 */

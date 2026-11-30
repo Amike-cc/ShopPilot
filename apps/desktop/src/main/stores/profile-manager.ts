@@ -5,7 +5,7 @@
 
 import { randomBytes, createHash } from 'crypto'
 import { getDatabase } from '../db/database'
-import { seedProfileValues } from './profile-seed'
+import { seedUniqueProfileValues, type SeededProfileValues } from './profile-seed'
 import { parseUaClientHints } from '../browser/fingerprint-injector'
 
 export interface BrowserProfile {
@@ -96,8 +96,26 @@ export function ensureProfileForStore(storeId: string, storeName: string): Brows
   const partition = `persist:store_${storeId}`
   // 每店独立播种（2026-10-16 指纹审查 P0）：UA/分辨率/核心数/显卡都从档位池按 storeId 取值，
   // 同店永远同值、跨店互不相同；不再给 hardware_concurrency/webgl_* 写 null（那是"不覆盖"，
-  // 页面会读到宿主真实的核数与显卡）
-  const seeded = seedProfileValues(storeId, process.versions.chrome || '')
+  // 页面会读到宿主真实的核数与显卡）。
+  //
+  // 2026-11-30 严格隔离：哈希取档位会碰撞，建店时再查一次已用 config_digest，
+  // 碰撞就按确定性顺序换一组，避免两家店拿到同一套 UA/屏幕/显卡组合。
+  const usedDigests = new Set(
+    (db.prepare('SELECT config_digest FROM browser_profiles WHERE store_id <> ?').all(storeId) as Array<{ config_digest: string }>)
+      .map(row => row.config_digest)
+  )
+  const digestForSeed = (values: SeededProfileValues): string => profileConfigDigest({
+    userAgent: values.userAgent,
+    language: values.language,
+    timezone: values.timezone,
+    screenWidth: values.screenWidth,
+    screenHeight: values.screenHeight,
+    colorDepth: values.colorDepth,
+    hardwareConcurrency: values.hardwareConcurrency,
+    webglVendor: values.webglVendor,
+    webglRenderer: values.webglRenderer
+  })
+  const seeded = seedUniqueProfileValues(storeId, process.versions.chrome || '', usedDigests, digestForSeed)
   const defaults = {
     browserVersion: process.versions.chrome || '126.0.0.0',
     osDisplay: seeded.osDisplay,
@@ -221,11 +239,26 @@ export function updateProfile(storeId: string, patch: ProfilePatch): BrowserProf
 
   const nextVersion = current.configVersion + 1
   const merged = { ...current, ...patch }
+  const nextDigest = profileConfigDigest(merged)
+  /**
+   * 严格店铺隔离（2026-11-30）：手工把两家店的环境改成完全相同，会让平台多一条
+   * 设备关联线索。建店时已经避开碰撞；编辑时同样拒绝与另一家店完全相同的组合。
+   * 只比较指纹配置摘要，不比较 canvas/audio 噪声种子（它本来就逐店不同）。
+   */
+  const duplicate = db.prepare(`
+    SELECT s.name AS name FROM browser_profiles p
+    LEFT JOIN stores s ON s.id = p.store_id
+    WHERE p.config_digest = ? AND p.store_id <> ?
+    LIMIT 1
+  `).get(nextDigest, storeId) as { name?: string } | undefined
+  if (duplicate) {
+    throw new Error(`PROFILE_DUPLICATE: 该环境与「${duplicate.name || '另一家店铺'}」完全相同；严格隔离要求每家店铺使用不同指纹`)
+  }
   // UA-CH 是 UA 的派生配置，不能让旧的落库 JSON 继续代表新 UA。
   updates.push('ua_client_hints_json = ?', 'config_version = ?', 'config_digest = ?', 'updated_at = ?')
   const hints = merged.userAgent ? parseUaClientHints(merged.userAgent) : null
   values.push(hints ? JSON.stringify(hints) : null,
-    nextVersion, profileConfigDigest(merged), Date.now(), storeId)
+    nextVersion, nextDigest, Date.now(), storeId)
 
   db.prepare(`UPDATE browser_profiles SET ${updates.join(', ')} WHERE store_id = ?`).run(...values)
   return getProfile(storeId)!
@@ -272,6 +305,11 @@ export function copyProfileConfig(
   sourceStoreId: string,
   targetStoreIds: string[]
 ): { copied: number; skipped: Array<{ storeId: string; reason: string }> } {
+  // 严格隔离（2026-11-30）：跨店复制指纹配置就是主动制造关联，入口整体拒绝。
+  // 需要相似机型时请分别建店（播种会给出不同组合）或手工逐店配置。
+  if (targetStoreIds.some(storeId => storeId !== sourceStoreId)) {
+    throw new Error('ISOLATION_BLOCKED: 严格隔离禁止跨店铺复制指纹配置；每家店请单独设置环境')
+  }
   const db = getDatabase()
   const source = getProfile(sourceStoreId)
   if (!source) throw new Error('PROFILE_NOT_FOUND')

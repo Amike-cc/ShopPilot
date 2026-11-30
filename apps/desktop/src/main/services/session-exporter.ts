@@ -219,6 +219,16 @@ export async function importSessionPackage(
       }
     })()
 
+    /**
+     * 严格店铺隔离（2026-11-30）：会话包带着来源店铺的 Cookie 与指纹，跨店导入
+     * 等于把另一家店的登录态/设备身份复制过来，平台侧会直接并成一个实体。
+     * 只允许"同一家店"的备份还原；换机迁移走整机备份/恢复。
+     */
+    if (payload.srcStoreId && payload.srcStoreId !== storeId) {
+      writeAudit('session.import', 'failure', { storeId, requestId: JSON.stringify({ reason: 'cross-store-package' }) })
+      throw invalid('严格隔离：该会话包来自另一家店铺，不能导入当前店铺；换机迁移请使用整机备份/恢复')
+    }
+
     const storageCount = Array.isArray(payload.storage) ? payload.storage.length : 0
     const confirmed = await askConfirm({
       title: `导入会话到「${store.name}」？`,

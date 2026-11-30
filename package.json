@@ -1,6 +1,6 @@
 {
   "name": "shopilot",
-  "version": "0.9.55",
+  "version": "0.9.56",
   "description": "ShopPilot - 电商店铺浏览器工作台",
   "private": true,
   "packageManager": "pnpm@10.34.7",
@@ -66,7 +66,8 @@
     "test:product-image-cancel": "node tools/acceptance/product-image-cancel-verify.js",
     "test:store-import": "node tools/acceptance/store-import-cdp-verify.js",
     "test:chrome-shell": "node tools/acceptance/chrome-shell-cdp-verify.js",
-    "test:store-env": "node tools/acceptance/store-environment-cdp-verify.js"
+    "test:store-env": "node tools/acceptance/store-environment-cdp-verify.js",
+    "test:store-isolation": "node tools/acceptance/store-isolation-cdp-verify.js"
   },
   "dependencies": {
     "better-sqlite3": "13.0.3",

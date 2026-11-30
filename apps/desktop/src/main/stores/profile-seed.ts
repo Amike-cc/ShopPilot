@@ -39,11 +39,19 @@ const SCREEN_POOL: ReadonlyArray<{ width: number; height: number }> = [
   { width: 1600, height: 900 },
   { width: 2560, height: 1440 },
   { width: 1366, height: 768 },
-  { width: 1440, height: 900 }
+  { width: 1440, height: 900 },
+  { width: 1920, height: 1200 },
+  { width: 1680, height: 1050 },
+  { width: 2560, height: 1600 },
+  { width: 3840, height: 2160 },
+  { width: 2048, height: 1152 },
+  { width: 1600, height: 1024 },
+  { width: 1440, height: 960 },
+  { width: 1728, height: 1080 }
 ]
 
 /** 逻辑核心数档位（Chromium 报的是逻辑核） */
-export const CORE_POOL: ReadonlyArray<number> = [4, 6, 8, 12, 16]
+export const CORE_POOL: ReadonlyArray<number> = [2, 4, 6, 8, 10, 12, 16, 20, 24, 32]
 
 /** 显卡档位：都是真实存在的 ANGLE 串（Windows + D3D11） */
 const GPU_POOL: ReadonlyArray<{ vendor: string; renderer: string }> = [
@@ -106,4 +114,27 @@ export function seedProfileValues(storeId: string, chromeVersion: string): Seede
     webglRenderer: gpu.renderer,
     noiseSeed: hashSeed(`noise:${storeId}`)
   }
+}
+
+/**
+ * 建店时选一套**未被其他店铺占用**的指纹组合（严格隔离）。
+ *
+ * 单靠 hash(storeId) 在档位池里取值会有碰撞：两家店可能拿到同一分辨率/核心数/显卡，
+ * 平台侧就多了一条关联线索。这里按确定性顺序重试（storeId#isolation:1,2…），
+ * 只在建店时查一次已用摘要；同一家店重建/重试仍然得到同一结果。
+ * 池子（14 屏 × 10 核 × 6 显卡 = 840 组）足够覆盖常见店铺数量；极端耗尽时回落原值，
+ * 但 Canvas/Audio 噪声种子仍逐店不同。
+ */
+export function seedUniqueProfileValues(
+  storeId: string,
+  chromeVersion: string,
+  usedDigests: ReadonlySet<string>,
+  digestOfValues: (values: SeededProfileValues) => string,
+  maxAttempts = 64
+): SeededProfileValues {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const values = seedProfileValues(attempt === 0 ? storeId : `${storeId}#isolation:${attempt}`, chromeVersion)
+    if (!usedDigests.has(digestOfValues(values))) return values
+  }
+  return seedProfileValues(storeId, chromeVersion)
 }

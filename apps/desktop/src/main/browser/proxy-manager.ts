@@ -494,7 +494,32 @@ function recordCheck(proxyId: string, result: ProxyCheckResult): void {
  */
 export async function bindProxy(storeId: string, proxyId: string | null): Promise<void> {
   const db = getDatabase()
-  if (proxyId && !getProxy(proxyId)) throw new Error('PROXY_NOT_FOUND')
+  const proxy = proxyId ? getProxy(proxyId) : null
+  if (proxyId && !proxy) throw new Error('PROXY_NOT_FOUND')
+  if (proxy) {
+    /**
+     * 严格店铺隔离（2026-11-30）：同一代理出口只能绑定一家店铺。
+     * 共用同一 IP/出口会让平台把两家店并成一个实体；用户要换店复用代理时，
+     * 必须先给原店铺换绑或解绑（这里不做静默抢占）。
+     *
+     * 不能只比 proxy_id：同 host/port 建两条代理记录（甚至换账号）仍然是同一个
+     * 代理服务器/出口，必须一起拦；否则"换条记录"就能绕过隔离。
+     */
+    const conflict = db.prepare(`
+      SELECT s.name AS name FROM store_proxies sp
+      JOIN proxies p ON p.id = sp.proxy_id
+      LEFT JOIN stores s ON s.id = sp.store_id
+      WHERE sp.mode = 'bound' AND sp.store_id <> ?
+        AND (
+          sp.proxy_id = ?
+          OR (p.type = ? AND lower(p.host) = lower(?) AND p.port = ?)
+        )
+      LIMIT 1
+    `).get(storeId, proxyId, proxy.type, proxy.host, proxy.port) as { name?: string } | undefined
+    if (conflict) {
+      throw new Error(`PROXY_BOUND_TO_OTHER_STORE: 该代理出口已绑定「${conflict.name || '另一家店铺'}」；严格隔离要求每家店铺使用独立代理出口`)
+    }
+  }
   const previous = db.prepare('SELECT * FROM store_proxies WHERE store_id = ?').get(storeId) as any
   const mode = proxyId ? 'bound' : 'direct'
   db.transaction(() => {

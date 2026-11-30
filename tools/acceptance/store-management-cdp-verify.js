@@ -307,14 +307,18 @@ async function main() {
       await click(ui, '[data-test="store-bulk-proxy"]')
       await sleep(400)
       await setValue(ui, '[data-test="store-bulk-proxy-select"]', bulkProxy.data.id)
+      const batchGuard = await ui.eval(`return {
+        guard: !!document.querySelector('[data-test="store-bulk-proxy-guard"]'),
+        disabled: document.querySelector('[data-test="store-bulk-proxy-save"]')?.disabled === true
+      }`)
       await click(ui, '[data-test="store-bulk-proxy-save"]')
-      await sleep(900)
+      await sleep(700)
       const statusB = await ui.eval(`return await window.shopilot.session.status(${JSON.stringify(storeB)})`)
       const statusC = await ui.eval(`return await window.shopilot.session.status(${JSON.stringify(storeC)})`)
-      check('批量绑定代理应用到所选店铺',
-        statusB.ok && statusB.data?.binding?.mode === 'bound' && statusB.data?.binding?.proxyId === bulkProxy.data.id
-        && statusC.ok && statusC.data?.binding?.mode === 'bound' && statusC.data?.binding?.proxyId === bulkProxy.data.id,
-        JSON.stringify({ b: statusB.data?.binding, c: statusC.data?.binding }))
+      check('批量给多店绑定同一代理被严格隔离拦截（不产生共享出口）',
+        batchGuard.guard && batchGuard.disabled &&
+        statusB.data?.binding?.mode !== 'bound' && statusC.data?.binding?.mode !== 'bound',
+        JSON.stringify({ guard: batchGuard, b: statusB.data?.binding, c: statusC.data?.binding }))
 
       await clickCardCheckbox(ui, '验收店B')
       await clickCardCheckbox(ui, '验收店C')
@@ -327,7 +331,7 @@ async function main() {
       check('批量选择直连可解除代理绑定', directB.ok && directB.data?.binding?.mode !== 'bound', JSON.stringify(directB.data?.binding))
       await ui.eval(`return await window.shopilot.proxy.delete(${JSON.stringify(bulkProxy.data.id)})`)
     } else {
-      check('批量绑定代理应用到所选店铺', false, '创建代理失败')
+      check('批量给多店绑定同一代理被严格隔离拦截（不产生共享出口）', false, '创建代理失败')
     }
     await clickCardCheckbox(ui, '验收店C')
     await click(ui, '[data-test="store-bulk-trash"]')

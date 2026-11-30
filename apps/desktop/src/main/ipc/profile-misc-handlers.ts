@@ -181,6 +181,11 @@ export function registerProfileAndMiscHandlers(): void {
         writeAudit('profile.update', 'failure', { storeId: parsed.data.storeId, requestId })
         return error(ERROR_CODES.PROFILE_LOCKED.code, ERROR_CODES.PROFILE_LOCKED.message, requestId)
       }
+      // 严格隔离：与另一家店指纹完全相同会被拒绝，界面直接展示冲突店铺名
+      if (String(err?.message || '').startsWith('PROFILE_DUPLICATE:')) {
+        writeAudit('profile.update', 'failure', { storeId: parsed.data.storeId, requestId: JSON.stringify({ reason: 'duplicate-profile' }) })
+        return error(ERROR_CODES.INVALID_ARGUMENT.code, String(err.message).replace(/^PROFILE_DUPLICATE:\s*/, ''), requestId)
+      }
       return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
     }
   })
@@ -222,6 +227,10 @@ export function registerProfileAndMiscHandlers(): void {
       writeAudit('profile.copyConfig', 'success', { storeId: parsed.data.sourceStoreId, requestId })
       return success(result, requestId)
     } catch (err: any) {
+      if (String(err?.message || '').startsWith('ISOLATION_BLOCKED:')) {
+        writeAudit('profile.copyConfig', 'failure', { storeId: parsed.data.sourceStoreId, requestId: JSON.stringify({ reason: 'isolation' }) })
+        return error(ERROR_CODES.INVALID_ARGUMENT.code, String(err.message).replace(/^ISOLATION_BLOCKED:\s*/, ''), requestId)
+      }
       return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
     }
   })

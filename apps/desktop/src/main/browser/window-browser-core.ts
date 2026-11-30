@@ -32,6 +32,7 @@ import { isStoreDownloadActive } from './download-manager'
 import { planTabClose } from './tab-close-plan'
 import { selectKeepAliveTabIds } from './tab-keep-alive'
 import { restoreTabsFromRows } from './tab-restore'
+import { applyStoreIsolationPolicies } from './isolation'
 import { peekClosedTab, popClosedTab, pushClosedTab, shouldRememberClosedTab } from './closed-tab-stack'
 import type { ClosedTabEntry } from './closed-tab-stack'
 import {
@@ -879,6 +880,7 @@ function attachGuestWebContents(tab: Tab, wc: Electron.WebContents): void {
   tab.guestWebContentsId = wc.id
   tab.guestAttached = true
   guestTabs.set(wc.id, tab)
+  applyStoreIsolationPolicies(wc)
   applyBackgroundThrottling(tab)
 
   wc.setWindowOpenHandler(({ url: targetUrl, disposition }) => {
@@ -1656,6 +1658,7 @@ export function openStandaloneWindow(storeId: string, tabId?: string): void {
       partition: `persist:store_${storeId}`
     }
   })
+  applyStoreIsolationPolicies(win.webContents)
   const fingerprintTargetId = `standalone:${win.webContents.id}`
   try { registerFingerprintTarget(storeId, fingerprintTargetId, win.webContents) } catch (error) {
     logMain('warn', `[fingerprint] 独立窗口注入注册失败 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)

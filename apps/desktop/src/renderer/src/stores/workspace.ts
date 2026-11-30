@@ -758,6 +758,12 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     /** 批量绑定/解绑代理：逐店调现有 proxy.bind，只刷新一次；失败按家数回报。 */
     async bindStoresProxy(storeIds: string[], proxyId: string | null): Promise<{ ok: number; failed: number }> {
+      // 严格隔离：同一代理出口只能绑定一家店铺。多选时只允许"直连/解绑"；
+      // 批量给多店绑同一个代理会造成 IP 关联，必须在发 IPC 前整体拒绝。
+      if (proxyId && storeIds.length > 1) {
+        this.toast('严格隔离：同一代理出口只能绑定一家店铺；多店请分别使用不同代理，批量操作仅支持直连/解绑', 'error')
+        return { ok: 0, failed: storeIds.length }
+      }
       let ok = 0
       let failed = 0
       for (const storeId of storeIds) {

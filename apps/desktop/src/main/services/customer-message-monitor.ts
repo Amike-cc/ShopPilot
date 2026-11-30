@@ -3,6 +3,7 @@ import { BrowserWindow } from 'electron'
 import type { WebContents } from 'electron'
 import { onCustomerServiceSessionClosed, registerCustomerServiceWebContents, waitForCustomerServiceSessionReady } from '../browser/session-manager'
 import { registerFingerprintTarget, unregisterFingerprintTarget } from '../browser/fingerprint-injector'
+import { applyStoreIsolationPolicies } from '../browser/isolation'
 import { getStore, listStores } from '../stores/store-manager'
 import { getDatabase } from '../db/database'
 import { displayStore as displayStoreInMain, emitToRenderer, getDisplayedStoreId, isHostWindowFocused } from '../browser/window-manager'
@@ -260,6 +261,7 @@ function getCustomerServiceMonitorWindow(storeId: string): BrowserWindow {
       backgroundThrottling: false
     }
   })
+  applyStoreIsolationPolicies(monitorWindow.webContents)
   monitorWindow.webContents.setBackgroundThrottling(false)
   const fingerprintTargetId = `customer-monitor:${storeId}:${monitorWindow.webContents.id}`
   try { registerFingerprintTarget(storeId, fingerprintTargetId, monitorWindow.webContents) } catch (error) {

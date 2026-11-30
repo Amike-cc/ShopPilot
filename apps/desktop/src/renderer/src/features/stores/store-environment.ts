@@ -143,10 +143,18 @@ export async function applyStoreEnvironment(
   storeId: string,
   draft: StoreEnvironmentDraft,
   initialProxyId: string,
-  options: { skipProfile?: boolean } = {}
+  options: { skipProfile?: boolean; baseline?: StoreEnvironmentDraft } = {}
 ): Promise<string | null> {
   const { patch, error } = buildStoreEnvironmentPatch(draft)
   if (error) return error
+  // 编辑时只提交真正改动的字段：避免"只改店铺名"也把整套指纹重写一遍，
+  // 更避免历史遗留的重复指纹导致改店铺资料被环境校验挡住。
+  if (options.baseline) {
+    const baseline = buildStoreEnvironmentPatch(options.baseline).patch
+    for (const key of Object.keys(patch)) {
+      if (baseline[key] === patch[key]) delete patch[key]
+    }
+  }
   if (!options.skipProfile && Object.keys(patch).length > 0) {
     const result = await window.shopilot.profile.update(storeId, patch)
     if (!result.ok) return result.error?.message || '环境配置保存失败'

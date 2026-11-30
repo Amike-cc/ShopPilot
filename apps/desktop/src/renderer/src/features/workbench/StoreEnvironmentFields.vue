@@ -4,6 +4,7 @@
     <p class="env-hint">
       {{ mode === 'create' ? '留空 = 自动生成；创建后可在店铺管理中继续修改。' : '留空 = 保持当前值；修改后对下次打开/刷新的页面生效。' }}
       <span v-if="locked">环境已锁定，需先在店铺工作台解锁后再改指纹。</span>
+      <span v-else-if="!modelValue.proxyId">当前为直连：所有店铺共用本机公网出口。严格隔离建议每家店绑定独立代理。</span>
     </p>
     <label>User-Agent
       <input :value="modelValue.userAgent" :disabled="locked" maxlength="512" spellcheck="false" data-test="store-env-user-agent" placeholder="留空自动生成" @input="set('userAgent', $event)" />

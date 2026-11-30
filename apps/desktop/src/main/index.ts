@@ -42,6 +42,7 @@ import { setBrowserHostWindow, setBrowserViewsVisible, setStoreWarmCacheLimit, s
 import { customerMessageMonitor } from './services/customer-message-monitor'
 import { clearProxyAuthTracking, applyDefaultSessionPermissions, registerCustomerServiceWebContents, getStoreSession } from './browser/session-manager'
 import { verifyStoreFingerprint, registerFingerprintTarget, unregisterFingerprintTarget } from './browser/fingerprint-injector'
+import { applyStoreIsolationPolicies } from './browser/isolation'
 import { createStore, deleteStorePermanent, getStore, listStores } from './stores/store-manager'
 import { updateProfile } from './stores/profile-manager'
 import { assertNavigableUrl } from '@shared/navigation'
@@ -379,6 +380,7 @@ function createWindow(): void {
         return
       }
       registerCustomerServiceWebContents(guestWebContents, customerServiceStoreId)
+      applyStoreIsolationPolicies(guestWebContents)
       const fingerprintTargetId = `customer-webview:${guestWebContents.id}`
       registerFingerprintTarget(customerServiceStoreId, fingerprintTargetId, guestWebContents)
       guestWebContents.once('destroyed', () => {

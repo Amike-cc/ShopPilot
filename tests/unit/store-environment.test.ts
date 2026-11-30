@@ -80,6 +80,7 @@ describe('店铺环境表单', () => {
     expect(PAGE).toContain('buildStoreEnvironmentPatch(createEnv.value)')
     expect(PAGE).toContain('await applyStoreEnvironment(storeId, createEnv.value, \'\')')
     expect(PAGE).toContain('await applyStoreEnvironment(editStoreId.value, editEnv.value, editEnvOriginalProxy.value')
+    expect(PAGE).toContain('baseline: editEnvOriginal.value')
     // 编辑时先读取已保存环境；锁定时只允许改代理，不把未变的指纹再发一次
     expect(PAGE).toContain('window.shopilot.profile.get(storeId)')
     expect(PAGE).toContain('window.shopilot.session.status(storeId)')
