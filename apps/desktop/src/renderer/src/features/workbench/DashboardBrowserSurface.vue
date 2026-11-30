@@ -260,7 +260,8 @@
           type="button"
           class="chrome-bookmark"
           :title="String(bookmark.url || '')"
-          @click="openBookmark(String(bookmark.url || ''))"
+          @click="onBookmarkClick(bookmark, $event)"
+          @auxclick="onBookmarkAuxClick(bookmark, $event)"
           @contextmenu.prevent.stop="openBookmarkMenu(bookmark, $event)"
         >
           <span class="chrome-bookmark-dot" :style="{ background: store ? platformColor(store.platform) : '#6d4aff' }"></span>
@@ -770,6 +771,20 @@ function newStoreTab(): void {
 function openBookmark(url: string): void {
   if (props.appActive) { emit('open-url', url); return }
   void ws.navigate(url)
+}
+/** Chrome 行为：Ctrl/Cmd+点击或中键点击书签在后台新标签打开，不切走当前页。 */
+function onBookmarkClick(bookmark: { url?: string | null }, event: MouseEvent): void {
+  const url = String(bookmark.url || '')
+  if (!url) return
+  if (event.ctrlKey || event.metaKey) { event.preventDefault(); void ws.newTab(url, { background: true }); return }
+  openBookmark(url)
+}
+function onBookmarkAuxClick(bookmark: { url?: string | null }, event: MouseEvent): void {
+  if (event.button !== 1) return
+  const url = String(bookmark.url || '')
+  if (!url) return
+  event.preventDefault()
+  void ws.newTab(url, { background: true })
 }
 function onStoreMenuOutside(event: MouseEvent): void {
   const target = event.target as HTMLElement | null

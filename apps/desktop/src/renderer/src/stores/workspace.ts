@@ -573,9 +573,9 @@ export const useWorkspaceStore = defineStore('workspace', {
       }
     },
 
-    async newTab(url?: string) {
+    async newTab(url?: string, options: { background?: boolean } = {}) {
       if (!this.displayedStoreId) return
-      const res = await window.shopilot.browser.tab.create(this.displayedStoreId, url || 'about:blank')
+      const res = await window.shopilot.browser.tab.create(this.displayedStoreId, url || 'about:blank', { activate: !options.background })
       if (!res.ok) this.toast('新建标签页失败: ' + res.error.message, 'error')
     },
 

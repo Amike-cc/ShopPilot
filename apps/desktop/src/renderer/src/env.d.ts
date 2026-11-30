@@ -58,7 +58,7 @@ declare global {
         partitionUsage: () => Promise<IPCResult>
         partitionClean: (storeId: string) => Promise<IPCResult>
         tab: {
-          create: (storeId: string, url?: string) => Promise<IPCResult>
+          create: (storeId: string, url?: string, options?: { activate?: boolean }) => Promise<IPCResult>
           activate: (storeId: string, tabId: string) => Promise<IPCResult>
           close: (storeId: string, tabId: string) => Promise<IPCResult>
           closeMany: (input: { storeId: string, mode: 'ids' | 'others' | 'all', tabIds?: string[], keepTabId?: string, includePinned?: boolean }) => Promise<IPCResult>

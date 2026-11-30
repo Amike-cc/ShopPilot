@@ -86,6 +86,8 @@ Run-Step 'renderer-entries' 'node tools/acceptance/renderer-entries-cdp-verify.j
 # Asset library (AI tool): import via file input, search/tag/edit, use as chat-image reference,
 # delete, AI-source filter, persistence. Ports 9416 (SHOPILOT_ASSETS_CDP_PORT).
 Run-Step 'asset-library' 'node tools/acceptance/asset-library-cdp-verify.js'
+# 浏览器扩展：安装/启停/重载/删除、Chrome 工具栏扩展菜单与管理页、本地加载（验收构建）。
+Run-Step 'extensions' 'node tools/acceptance/extensions-cdp-verify.js'
 Run-Step 'm4-full' 'node tools/acceptance/m4-runner.js'
 Run-Step 'custom-local' 'node tools/acceptance/custom-task-local-verify.js'
 # AI suites (2026-11-29 audit): these were package.json-only aliases; without them the

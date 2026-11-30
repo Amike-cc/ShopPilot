@@ -42,6 +42,35 @@
             </button>
           </div>
         </div>
+        <div class="chrome-extensions-wrap">
+          <button type="button" class="chrome-tool-btn" data-test="chrome-extensions-btn" :aria-expanded="extensionsMenuOpen" title="扩展程序" @click.stop="toggleExtensionsMenu">
+            <AppIcon name="puzzle" :size="17" />
+            <i v-if="extensionMenuEnabledCount" class="chrome-tool-dot"></i>
+          </button>
+          <div v-show="extensionsMenuOpen" class="chrome-popover chrome-extensions-menu" data-test="chrome-extensions-menu" @click.stop>
+            <div class="chrome-popover-label">扩展程序</div>
+            <div v-if="extensionsMenuLoading" class="chrome-extensions-note">正在读取扩展…</div>
+            <div v-else-if="!extensionMenuItems.length" class="chrome-extensions-note">暂无扩展。可加载本地已解压的扩展程序。</div>
+            <button
+              v-for="item in extensionMenuItems"
+              :key="item.id"
+              type="button"
+              class="chrome-extensions-row"
+              :class="{ on: item.enabled }"
+              :data-test="'chrome-extension-row-' + item.id"
+              :title="item.enabled ? '点击停用' : '点击启用'"
+              @click="toggleExtensionFromMenu(item)"
+            >
+              <span class="chrome-extensions-icon"><AppIcon name="puzzle" :size="15" /></span>
+              <span class="chrome-extensions-copy"><b>{{ item.name }}</b><small>{{ item.enabled ? '已启用' : '已停用' }} · v{{ item.version }}</small></span>
+              <span class="chrome-extensions-switch" :class="{ on: item.enabled }"><i></i></span>
+            </button>
+            <div class="chrome-popover-sep"></div>
+            <button type="button" class="chrome-menu-item" data-test="chrome-extensions-manage" @click="openExtensionsPage">管理扩展程序</button>
+            <button type="button" class="chrome-menu-item" data-test="chrome-extensions-import" :disabled="extensionsMenuBusy" @click="importExtensionFromMenu">加载已解压的扩展程序</button>
+            <p v-if="extensionsMenuError" class="chrome-extensions-error">{{ extensionsMenuError }}</p>
+          </div>
+        </div>
         <div class="chrome-notice-wrap">
           <button type="button" class="chrome-tool-btn" data-test="notification-bell" :aria-expanded="notificationOpen" title="通知" @click="notificationOpen = !notificationOpen">
             <AppIcon name="bell" :size="17" />
@@ -98,6 +127,7 @@
         <UnifiedAssetLibraryPage v-else-if="activePage === 'assets'" @go-home="navigateTo('overview')" @use-as-reference="navigateTo('chat-image')" />
         <UnifiedAssistantPage v-else-if="activePage === 'assistant'" />
         <UnifiedAppsPage v-else-if="activePage === 'apps'" @navigate="navigateTo" />
+        <UnifiedExtensionsPage v-else-if="activePage === 'extensions'" />
         <DashboardOverviewPage
           v-else-if="activePage === 'overview'"
           :invoice-todo-state="invoiceTodoState"
@@ -275,6 +305,7 @@ const UnifiedProductMainImagePage = defineAsyncComponent(() => import('./Unified
 const UnifiedAssetLibraryPage = defineAsyncComponent(() => import('./UnifiedAssetLibraryPage.vue'))
 const UnifiedAssistantPage = defineAsyncComponent(() => import('./UnifiedAssistantPage.vue'))
 const UnifiedAppsPage = defineAsyncComponent(() => import('./UnifiedAppsPage.vue'))
+const UnifiedExtensionsPage = defineAsyncComponent(() => import('./UnifiedExtensionsPage.vue'))
 const NewTabPage = defineAsyncComponent(() => import('./NewTabPage.vue'))
 import DashboardOverviewPage from './components/DashboardOverviewPage.vue'
 import { waitForWorkspaceReady } from './use-dashboard-overview'
@@ -283,6 +314,7 @@ import { buildWorkbenchNotifications, type WorkbenchNotificationItem } from './n
 import { useAgentStore } from '../../stores/agent'
 import { useWorkspaceStore, type StoreRow } from '../../stores/workspace'
 import { EVENT_CHANNELS } from '@shared/contracts/ipc'
+import type { BrowserExtensionItem, BrowserExtensionListResult } from '@shared/contracts/extensions'
 
 type LoadState = 'loading' | 'ready' | 'empty' | 'error'
 
@@ -332,6 +364,7 @@ void ensureAppModulesLoaded()
 const PAGE_TITLES: Record<string, string> = {
   overview: '经营总览', browser: '店铺工作台', stores: '店铺管理',
   assistant: 'AI 电商助手', analytics: '数据分析', invoices: '发票中心', tax: '涉税信息', apps: '应用商城', settings: '设置中心',
+  extensions: '扩展程序',
   'chat-image': '对话生图', 'product-main': '商品主图', assets: '素材库', newtab: '新标签页'
 }
 /**
@@ -349,7 +382,7 @@ function tickClock() {
   const pad = (n: number) => String(n).padStart(2, '0')
   nowLabel.value = `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
-type DashboardPage = 'overview' | 'browser' | 'stores' | 'analytics' | 'apps' | 'settings' | 'invoices' | 'tax' | 'assistant' | 'chat-image' | 'product-main' | 'assets' | 'newtab'
+type DashboardPage = 'overview' | 'browser' | 'stores' | 'analytics' | 'apps' | 'extensions' | 'settings' | 'invoices' | 'tax' | 'assistant' | 'chat-image' | 'product-main' | 'assets' | 'newtab'
 type SettingsTab = 'entry' | 'ai' | 'security' | 'extensions' | 'maintenance' | 'about'
 const activePage = ref<DashboardPage>('overview')
 /** 对话生图生成中：消息与结果只在页面内存里，切走会丢。 */
@@ -366,6 +399,13 @@ const chromeAppTabs = computed(() => chromeAppTabKeys.value.map(key => ({ key, l
 const chromeAppActive = computed(() => props.active && activePage.value !== 'browser')
 const appLauncherOpen = ref(false)
 const profileOpen = ref(false)
+/** Chrome 工具栏「扩展程序」菜单：列表/启停直接走现有 extensions IPC。 */
+const extensionsMenuOpen = ref(false)
+const extensionsMenuLoading = ref(false)
+const extensionsMenuBusy = ref(false)
+const extensionsMenuError = ref('')
+const extensionMenuItems = ref<BrowserExtensionItem[]>([])
+const extensionMenuEnabledCount = computed(() => extensionMenuItems.value.filter(item => item.enabled).length)
 const profileInitial = computed(() => {
   const current = ws.stores.find(item => item.id === ws.displayedStoreId) || ws.stores.find(item => item.status !== 'archived')
   return (current?.name || 'S').slice(0, 1)
@@ -529,6 +569,63 @@ function profileAction(action: 'customer-service' | 'add-store' | 'trash' | 'set
   if (action === 'trash') { openTrash(); return }
   if (action === 'settings') { navigateTo('settings'); return }
   navigateTo('apps')
+}
+
+async function refreshExtensionsMenu(): Promise<void> {
+  extensionsMenuLoading.value = true
+  extensionsMenuError.value = ''
+  try {
+    const result = await window.shopilot.extensions.list()
+    if (!result.ok) throw new Error(result.error?.message || '读取扩展失败')
+    extensionMenuItems.value = (result.data as BrowserExtensionListResult | undefined)?.items || []
+  } catch (error) {
+    extensionsMenuError.value = String((error as Error)?.message || error)
+  } finally {
+    extensionsMenuLoading.value = false
+  }
+}
+function toggleExtensionsMenu(): void {
+  extensionsMenuOpen.value = !extensionsMenuOpen.value
+  if (extensionsMenuOpen.value) {
+    appLauncherOpen.value = false
+    notificationOpen.value = false
+    profileOpen.value = false
+    void refreshExtensionsMenu()
+  }
+}
+function openExtensionsPage(): void {
+  extensionsMenuOpen.value = false
+  navigateTo('extensions')
+}
+async function toggleExtensionFromMenu(item: BrowserExtensionItem): Promise<void> {
+  if (extensionsMenuBusy.value) return
+  extensionsMenuBusy.value = true
+  extensionsMenuError.value = ''
+  try {
+    const result = await window.shopilot.extensions.setEnabled(item.id, !item.enabled)
+    if (!result.ok) throw new Error(result.error?.message || '切换扩展失败')
+    extensionMenuItems.value = (result.data as BrowserExtensionListResult | undefined)?.items || []
+    ws.toast(item.enabled ? `已停用「${item.name}」` : `已启用「${item.name}」`, 'success')
+  } catch (error) {
+    extensionsMenuError.value = String((error as Error)?.message || error)
+  } finally {
+    extensionsMenuBusy.value = false
+  }
+}
+async function importExtensionFromMenu(): Promise<void> {
+  if (extensionsMenuBusy.value) return
+  extensionsMenuBusy.value = true
+  extensionsMenuError.value = ''
+  try {
+    const result = await window.shopilot.extensions.import()
+    if (!result.ok) throw new Error(result.error?.message || '导入扩展失败')
+    await refreshExtensionsMenu()
+    ws.toast('扩展已导入；启用后打开/重载店铺页生效', 'success')
+  } catch (error) {
+    extensionsMenuError.value = String((error as Error)?.message || error)
+  } finally {
+    extensionsMenuBusy.value = false
+  }
 }
 /** 应用页签的地址栏输入/书签点击：切回浏览器页并在当前店铺导航（没有店铺时先打开一家）。 */
 async function openUrlFromChrome(url: string): Promise<void> {
@@ -702,7 +799,8 @@ function onKeydown(event: KeyboardEvent) {
   // 两个工作区共存时，快捷键只归当前可见的经营工作台处理。
   if (!props.active) return
   if (event.key === 'Escape') {
-    if (confirmDialog.open) { dismissConfirmDialog(); event.preventDefault() }
+    if (extensionsMenuOpen.value) { extensionsMenuOpen.value = false; event.preventDefault() }
+    else if (confirmDialog.open) { dismissConfirmDialog(); event.preventDefault() }
     else if (renameDialog.open) { renameDialog.open = false; event.preventDefault() }
     else if (notificationOpen.value) { notificationOpen.value = false; event.preventDefault() }
     else if (storeContext.open) { closeStoreContext(); event.preventDefault() }
@@ -718,6 +816,7 @@ function onDocumentMouseDown(event: MouseEvent) {
   if (appLauncherOpen.value && !target?.closest('[data-test="chrome-apps-btn"]') && !target?.closest('[data-test="chrome-apps-menu"]')) {
     appLauncherOpen.value = false
   }
+  if (extensionsMenuOpen.value && !target?.closest('.chrome-extensions-wrap')) extensionsMenuOpen.value = false
   if (profileOpen.value && !target?.closest('[data-test="chrome-profile"]') && !target?.closest('[data-test="chrome-profile-menu"]')) {
     profileOpen.value = false
   }
@@ -1646,7 +1745,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKeydown); docume
 /* ===== Chrome 外壳槽位（工具按钮 / 应用菜单 / 通知 / 头像菜单） ===== */
 .dashboard-shell { display: flex; flex-direction: column; min-height: 0; }
 .dashboard-shell > .dashboard-browser-surface { flex: 1; min-height: 0; }
-.chrome-apps-wrap, .chrome-notice-wrap, .chrome-profile-wrap { position: relative; display: flex; align-items: center; }
+.chrome-apps-wrap, .chrome-notice-wrap, .chrome-profile-wrap, .chrome-extensions-wrap { position: relative; display: flex; align-items: center; }
 .chrome-tool-btn {
   position: relative;
   width: 32px; height: 32px;
@@ -1673,6 +1772,38 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKeydown); docume
 .chrome-apps-menu { width: 236px; }
 .chrome-profile-menu { width: 252px; }
 .chrome-notice-menu { width: 320px; max-height: 420px; overflow: auto; }
+.chrome-extensions-menu { width: 320px; max-height: 440px; overflow: auto; }
+.chrome-extensions-note { padding: 8px 9px 10px; color: #5f6368; font-size: 11px; line-height: 1.5; }
+.chrome-extensions-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #202124;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.chrome-extensions-row:hover { background: rgba(60, 64, 67, .08); }
+.chrome-extensions-icon {
+  width: 26px; height: 26px; flex: 0 0 auto;
+  display: grid; place-items: center;
+  border-radius: 7px;
+  background: #f1f3f4;
+  color: #5f6368;
+}
+.chrome-extensions-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.chrome-extensions-copy b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 600; }
+.chrome-extensions-copy small { color: #5f6368; font-size: 9.5px; }
+.chrome-extensions-switch { position: relative; width: 28px; height: 16px; flex: 0 0 auto; border-radius: 999px; background: #dadce0; transition: background .15s; }
+.chrome-extensions-switch i { position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform .15s; }
+.chrome-extensions-switch.on { background: #6d4aff; }
+.chrome-extensions-switch.on i { transform: translateX(12px); }
+.chrome-extensions-error { margin: 6px 9px; color: #b42318; font-size: 10.5px; line-height: 1.5; }
 .chrome-popover-label { padding: 6px 9px 5px; color: #5f6368; font-size: 10px; }
 .chrome-popover-sep { height: 1px; margin: 5px 4px; background: #e8eaed; }
 .chrome-menu-item {

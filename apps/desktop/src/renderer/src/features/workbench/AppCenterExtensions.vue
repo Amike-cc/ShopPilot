@@ -17,6 +17,7 @@ import type {
 
 const catalog = ref<BrowserExtensionCatalogItem[]>([])
 const extensions = ref<BrowserExtensionItem[]>([])
+const props = withDefaults(defineProps<{ standalone?: boolean }>(), { standalone: false })
 const master = ref(false)
 const loading = ref(true)
 const busyKey = ref('')
@@ -177,8 +178,7 @@ async function uninstallExtension(item: BrowserExtensionItem): Promise<void> {
   }
 }
 
-async function openDir(item?: BrowserExtensionItem): Promise<void> {
-  busyKey.value = 'dir:' + (item?.id || 'root')
+async function openDir(item?: BrowserExtensionItem): Promise<void> {  busyKey.value = 'dir:' + (item?.id || 'root')
   error.value = ''
   try {
     const result = await window.shopilot.extensions.openDir(item?.id)
@@ -193,6 +193,22 @@ async function openDir(item?: BrowserExtensionItem): Promise<void> {
   }
 }
 
+/** 加载本地解压扩展（Chrome「加载已解压的扩展程序」）：主进程负责目录选择与清单校验。 */
+async function importLocalExtension(): Promise<void> {
+  busyKey.value = 'import-local'
+  error.value = ''
+  try {
+    const result = await window.shopilot.extensions.import()
+    if (!result.ok) throw new Error(responseError(result, '导入扩展失败'))
+    await refresh()
+    setNotice('扩展已导入；启用后打开/重载店铺页生效')
+  } catch (e) {
+    error.value = String((e as Error)?.message || e)
+  } finally {
+    busyKey.value = ''
+  }
+}
+
 onMounted(() => { void refresh() })
 </script>
 
@@ -200,8 +216,9 @@ onMounted(() => { void refresh() })
   <section class="ace" data-test="apps-plugins">
     <div class="ace-head">
       <div class="ace-head-copy">
-        <h2>插件</h2>
-        <p>随应用内置、离线可装；支持下载安装与卸载（复制/删除本机副本）。插件能读写店铺页面，只安装你信任的来源；本地导入请到设置中心。</p>
+        <h2>{{ props.standalone ? '扩展程序' : '插件' }}</h2>
+        <p v-if="props.standalone">管理已安装的浏览器扩展：启用/停用、重载、查看权限与来源。支持加载本地解压扩展，或从内置目录安装；扩展能读写店铺页面，请只安装可信来源。</p>
+        <p v-else>随应用内置、离线可装；支持下载安装与卸载（复制/删除本机副本）。插件能读写店铺页面，只安装你信任的来源；本地导入请到设置中心。</p>
       </div>
       <div class="ace-head-actions">
         <label class="ace-master">
@@ -215,6 +232,8 @@ onMounted(() => { void refresh() })
             @click="toggleMaster"
           ><i></i></button>
         </label>
+        <button v-if="props.standalone" type="button" class="ace-btn ghost" data-test="extensions-local-import" :disabled="loading || !!busyKey" @click="importLocalExtension">加载已解压的扩展程序</button>
+        <button v-if="props.standalone" type="button" class="ace-btn ghost" data-test="extensions-local-dir" :disabled="loading || !!busyKey" @click="openDir()">打开扩展目录</button>
         <button type="button" class="ace-btn ghost" data-test="apps-plugins-refresh" :disabled="loading || !!busyKey" @click="refresh">刷新</button>
       </div>
     </div>

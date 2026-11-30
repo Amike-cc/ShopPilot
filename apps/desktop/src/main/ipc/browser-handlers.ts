@@ -138,12 +138,12 @@ export function registerBrowserHandlers(): void {
   })
   
   // browser:tab:create
-  handle(IPC_CHANNELS.BROWSER_TAB_CREATE, async (_event: IpcMainInvokeEvent, input: { storeId: string, url?: string }): Promise<IPCResult> => {
+  handle(IPC_CHANNELS.BROWSER_TAB_CREATE, async (_event: IpcMainInvokeEvent, input: { storeId: string, url?: string, activate?: boolean }): Promise<IPCResult> => {
     const requestId = generateRequestId()
     const parsed = browserTabCreateSchema.safeParse(input)
     if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '新建标签页参数不合法', requestId)
     try {
-      const tabId = WindowManager.createTab(parsed.data.storeId, parsed.data.url)
+      const tabId = WindowManager.createTab(parsed.data.storeId, parsed.data.url, { activate: parsed.data.activate !== false })
       return success({ tabId }, requestId)
     } catch (err: any) {
       return browserError(err, requestId)

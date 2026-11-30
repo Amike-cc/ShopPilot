@@ -7,7 +7,7 @@
  */
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdirSync, mkdtempSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, existsSync, cpSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -126,6 +126,10 @@ const server = createServer((req, res) => {
 await new Promise(resolveServer => server.listen(MOCK_PORT, '127.0.0.1', resolveServer))
 if (!existsSync(RUNTIME)) throw new Error(`找不到 Electron runtime: ${RUNTIME}`)
 const userData = mkdtempSync(join(tmpdir(), 'shopilot-chrome-live-'))
+try {
+  mkdirSync(join(userData, 'extensions'), { recursive: true })
+  cpSync(join(ROOT, 'tests/fixtures/extensions/dom-marker'), join(userData, 'extensions', 'ext_demo0001'), { recursive: true })
+} catch { /* 截图环境没有 fixture 时仍继续 */ }
 mkdirSync(OUT, { recursive: true })
 const childEnv = { ...process.env, NODE_ENV: 'production', SHOPILOT_ACCEPTANCE: '1', SHOPILOT_DISABLE_CDP_FP: '1' }
 delete childEnv.ELECTRON_RUN_AS_NODE
@@ -438,6 +442,26 @@ try {
   console.log('CHECK download-bubble', JSON.stringify(downloadBubble))
   await shot(ui, 'live-download-bubble.png')
   await ui.eval(`document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); return true`)
+
+  // ---- Chrome 扩展开关 / 管理页 ----
+  await ui.eval(`
+    document.querySelector('[data-test="chrome-extensions-btn"]')?.click()
+    await new Promise(r => setTimeout(r, 600))
+    return true
+  `)
+  const extensionsMenu = await ui.eval(`return {
+    open: !!document.querySelector('[data-test="chrome-extensions-menu"]'),
+    rows: document.querySelectorAll('[data-test^="chrome-extension-row-"]').length
+  }`)
+  console.log('CHECK extensions-menu', JSON.stringify(extensionsMenu))
+  await shot(ui, 'live-extensions-menu.png')
+  await ui.eval(`
+    document.querySelector('[data-test="chrome-extensions-manage"]')?.click()
+    await new Promise(r => setTimeout(r, 1000))
+    return true
+  `)
+  await shot(ui, 'live-extensions-page.png')
+  await ui.eval(`document.querySelector('[data-test="chrome-app-tab-extensions"] .browser-tab-close')?.click(); await new Promise(r => setTimeout(r, 400)); return true`)
 
   // ---- 窄窗：1280 / 1200（CSS 视口模拟；主窗最小内宽由 main/index.ts 约束为 1200）----
   async function resizeWindow(width) {

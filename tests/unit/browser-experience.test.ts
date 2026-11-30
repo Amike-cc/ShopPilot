@@ -166,6 +166,26 @@ describe('浏览器：核心导航能力', () => {
     expect(newTab).toContain("@click=\"$emit('focus-address')\"")
     expect(dashboard).toContain('@focus-address="focusChromeAddress"')
   })
+
+  it('Chrome 扩展菜单/管理页接线：列出扩展、启停、本地加载与管理页签', () => {
+    expect(dashboard).toContain('data-test="chrome-extensions-btn"')
+    expect(dashboard).toContain('data-test="chrome-extensions-menu"')
+    expect(dashboard).toContain('window.shopilot.extensions.setEnabled(')
+    expect(dashboard).toContain('window.shopilot.extensions.import()')
+    expect(dashboard).toContain("navigateTo('extensions')")
+    const page = readFileSync('apps/desktop/src/renderer/src/features/workbench/UnifiedExtensionsPage.vue', 'utf8')
+    expect(page).toContain('<AppCenterExtensions standalone />')
+    expect(page).toContain('data-test="unified-extensions-page"')
+    expect(readFileSync('apps/desktop/src/renderer/src/features/workbench/AppCenterExtensions.vue', 'utf8'))
+      .toContain('data-test="extensions-local-import"')
+  })
+
+  it('书签 Ctrl/中键点击在后台新标签打开（Chrome 行为）', () => {
+    expect(surface).toContain('onBookmarkAuxClick')
+    expect(surface).toContain("if (event.button !== 1) return")
+    expect(surface).toContain('ws.newTab(url, { background: true })')
+    expect(surface).toContain('@auxclick="onBookmarkAuxClick(bookmark, $event)"')
+  })
 })
 
 /**

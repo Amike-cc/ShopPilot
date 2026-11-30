@@ -339,6 +339,29 @@ async function main() {
     `)
     check('Ctrl+Shift+B 显隐书签栏并持久化设置', bookmarkToggle.hidden && bookmarkToggle.saved === false && bookmarkToggle.shown, json(bookmarkToggle))
 
+    const bookmarkBackground = await ui.eval(`
+      const read = async () => {
+        const state = await window.shopilot.browser.state()
+        const store = state.ok ? state.data.stores.find(item => item.storeId === ${json(created.a)}) : null
+        return { tabs: (store?.tabs || []).filter(tab => tab.internal !== true), active: store?.activeTabId || null }
+      }
+      const before = await read()
+      document.querySelector('.chrome-bookmark')?.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
+      await new Promise(r => setTimeout(r, 900))
+      const after = await read()
+      const createdTab = after.tabs.find(tab => !before.tabs.some(old => old.id === tab.id))
+      if (createdTab) await window.shopilot.browser.tab.close(${json(created.a)}, createdTab.id)
+      await new Promise(r => setTimeout(r, 300))
+      return {
+        added: after.tabs.length === before.tabs.length + 1,
+        activeSame: after.active === before.active,
+        newUrl: createdTab?.url || ''
+      }
+    `)
+    check('Ctrl+点击书签在后台新标签打开，当前页不被切走',
+      bookmarkBackground.added && bookmarkBackground.activeSame && bookmarkBackground.newUrl.startsWith('http'),
+      json(bookmarkBackground))
+
     // ---------- 8. 站点信息 + Chrome 下载浮层 ----------
     const siteInfo = await ui.eval(`
       document.querySelector('[data-test="chrome-site-info"]')?.click()

@@ -11,7 +11,7 @@ export const browserRegisterWebviewSchema = z.object({
   tabId,
   webContentsId: z.number().int().positive()
 }).strict()
-export const browserTabCreateSchema = z.object({ storeId, url: url.optional() }).strict()
+export const browserTabCreateSchema = z.object({ storeId, url: url.optional(), activate: z.boolean().optional() }).strict()
 export const browserTabInputSchema = z.object({ storeId, tabId }).strict()
 export const browserTabPinnedSchema = z.object({ storeId, tabId, pinned: z.boolean() }).strict()
 

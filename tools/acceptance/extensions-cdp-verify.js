@@ -157,6 +157,39 @@ async function main() {
         enabled.data.items.find(item => item.id === 'ext_bad00001')?.status === 'invalid',
       JSON.stringify({ good: goodEnabled?.status, bad: enabled.data?.items?.find(i => i.id === 'ext_bad00001')?.status }))
 
+    const extensionMenu = await ui.eval(`
+      document.querySelector('[data-test="chrome-extensions-btn"]')?.click()
+      await new Promise(r => setTimeout(r, 500))
+      return {
+        open: !!document.querySelector('[data-test="chrome-extensions-menu"]'),
+        rows: document.querySelectorAll('[data-test^="chrome-extension-row-"]').length,
+        manage: !!document.querySelector('[data-test="chrome-extensions-manage"]'),
+        importLocal: !!document.querySelector('[data-test="chrome-extensions-import"]')
+      }
+    `)
+    check('Chrome 工具栏扩展菜单列出已装扩展并可管理/加载本地扩展',
+      extensionMenu.open && extensionMenu.rows >= 2 && extensionMenu.manage && extensionMenu.importLocal,
+      JSON.stringify(extensionMenu))
+
+    const extensionPage = await ui.eval(`
+      document.querySelector('[data-test="chrome-extensions-manage"]')?.click()
+      await new Promise(r => setTimeout(r, 900))
+      return {
+        page: !!document.querySelector('[data-test="unified-extensions-page"]'),
+        tab: !!document.querySelector('[data-test="chrome-app-tab-extensions"]'),
+        importLocal: !!document.querySelector('[data-test="extensions-local-import"]'),
+        rows: document.querySelectorAll('[data-test^="apps-plugin-row-"]').length
+      }
+    `)
+    check('「管理扩展程序」打开内部页签（含本地加载入口与已装列表）',
+      extensionPage.page && extensionPage.tab && extensionPage.importLocal && extensionPage.rows >= 1,
+      JSON.stringify(extensionPage))
+    await ui.eval(`
+      document.querySelector('[data-test="chrome-app-tab-extensions"] .browser-tab-close')?.click()
+      await new Promise(r => setTimeout(r, 400))
+      return true
+    `)
+
     const store = await ui.eval(`return await window.shopilot.store.create({ name: '扩展验收店', platform: '抖店', adminUrl: 'http://127.0.0.1:${SITE}/' })`)
     if (!store.ok) throw new Error('创建店铺失败：' + JSON.stringify(store.error))
     const storeId = store.data.id

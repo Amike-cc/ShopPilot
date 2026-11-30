@@ -1,3 +1,24 @@
+# ShopPilot 0.9.60 变更说明（Chrome 扩展入口与细节补齐）
+
+> **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。
+
+## 本次更新
+
+- **Chrome 工具栏扩展菜单**：新增拼图图标（有已启用扩展时带红点），点开可查看已装扩展、直接启用/停用、刷新；底部可「管理扩展程序」或「加载已解压的扩展程序」。
+- **扩展程序内部页签**：新增 `shopilot://extensions` 管理页，展示名称/版本/状态/权限/加载错误，支持启用/停用、重载、打开目录、删除、总开关和本地解压扩展加载。
+- **书签细节**：`Ctrl/Cmd+点击` 或中键点击书签在**后台新标签页**打开，不切走当前页。
+- 扩展仍按现有安全边界：只从应用管理目录加载、导入时校验 manifest、禁用 nativeMessaging 等受限权限；**不支持 Chrome Web Store 在线安装与 `.crx`**，本地安装请使用解压目录。
+- 扩展对所有店铺 Session 生效，但每个店铺仍使用自己的 `persist:store_<id>` 分区、环境与代理。
+
+## 验证
+
+- `pnpm typecheck` / `pnpm typecheck:tests` / `pnpm lint:ci`：0 error；
+- `pnpm test`：161 个测试文件 / **1662 项通过**；
+- 打包产物真机验收：`extensions` **17/17**（列表/启停/注入/Chrome 菜单/管理页/本地加载）、`chrome-shell` **23/23**（含书签后台新标签）、`browser-tools` **30/30**；
+- 截图：`design/chrome-ui/live-extensions-menu.png` / `live-extensions-page.png`。
+
+---
+
 # ShopPilot 0.9.59 变更说明（移除右上角搜索）
 
 > **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。

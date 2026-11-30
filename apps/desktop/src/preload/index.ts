@@ -60,7 +60,7 @@ const api = {
     setViewsObscured: (obscured: boolean, reason: 'modal' | 'agent' = 'modal') => invoke(IPC_CHANNELS.BROWSER_SET_VIEWS_OBSCURED, { obscured, reason }),
     
     tab: {
-      create: (storeId: string, url?: string) => invoke(IPC_CHANNELS.BROWSER_TAB_CREATE, { storeId, url }),
+      create: (storeId: string, url?: string, options?: { activate?: boolean }) => invoke(IPC_CHANNELS.BROWSER_TAB_CREATE, { storeId, url, activate: options?.activate }),
       activate: (storeId: string, tabId: string) => invoke(IPC_CHANNELS.BROWSER_TAB_ACTIVATE, { storeId, tabId }),
       close: (storeId: string, tabId: string) => invoke(IPC_CHANNELS.BROWSER_TAB_CLOSE, { storeId, tabId }),
       /** 批量关闭：mode=ids（多选）/ others（关闭其他）/ all（关闭全部） */
