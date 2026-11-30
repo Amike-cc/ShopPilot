@@ -33,52 +33,114 @@
         </div>
       </div>
 
-      <div class="chrome-tabs" role="tablist" aria-label="标签页" @wheel="onTabsWheel">
-        <button
-          v-for="(tab, tabIndex) in ws.displayedTabs"
-          :key="tab.id"
-          type="button"
-          draggable="true"
-          :class="['chrome-tab', 'dashboard-browser-tab', { active: !appActive && ws.activeTab?.id === tab.id, 'multi-selected': isTabSelected(tab.id), pinned: tab.isPinned, dragging: dragTabId === tab.id }]"
-          role="tab"
-          :aria-selected="!appActive && ws.activeTab?.id === tab.id"
-          :data-test="'browser-tab-' + tabIndex"
-          :data-tab-id="tab.id"
-          :title="tab.isPinned ? '已固定：一键关闭会保留' : (tab.title || tab.url)"
-          @click="onStoreTabClick(tab, $event)"
-          @auxclick="onTabAuxClick(tab, $event)"
-          @contextmenu.prevent.stop="openTabMenu(tab, $event)"
-          @dragstart="onTabDragStart(tab, $event)"
-          @dragover.prevent
-          @drop.prevent="onTabDrop(tab, $event)"
-          @dragend="onTabDragEnd"
-        >
-          <span v-if="tab.isPinned" class="browser-tab-pin" aria-hidden="true">●</span>
-          <span v-if="tab.loading" class="browser-tab-spinner" aria-hidden="true"></span>
-          <span class="chrome-tab-favicon" :style="{ background: store ? platformColor(store.platform) : '#6d4aff' }">{{ store ? store.name.slice(0, 1) : 'S' }}</span>
-          <span class="browser-tab-title" :title="tab.title || tab.url">{{ tab.title || '新标签页' }}</span>
-          <span class="browser-tab-close" title="关闭标签页" @click.stop="ws.closeTab(tab.id)"><AppIcon name="close" :size="12" /></span>
-        </button>
-        <button
-          v-for="app in appTabs"
-          :key="'app-' + app.key"
-          type="button"
-          :class="['chrome-tab', 'chrome-app-tab', { active: appActive && activeApp === app.key }]"
-          role="tab"
-          :aria-selected="appActive && activeApp === app.key"
-          :data-test="'chrome-app-tab-' + app.key"
-          :title="app.label"
-          @click="$emit('navigate-app', app.key)"
-        >
-          <span class="chrome-tab-favicon shopilot">SP</span>
-          <span class="browser-tab-title">{{ app.label }}</span>
-          <span class="browser-tab-close" title="关闭标签页" @click.stop="$emit('close-app-tab', app.key)"><AppIcon name="close" :size="12" /></span>
-        </button>
-        <button type="button" class="chrome-tab-add" title="新标签页（Ctrl+T）" data-test="browser-new-tab" @click="$emit('new-tab')"><AppIcon name="plus" :size="15" /></button>
-        <div v-if="selectedTabIds.length" class="dashboard-tabs-batch" data-test="tabs-batch-bar">
-          <span class="tabs-batch-count" data-test="tabs-batch-count">已选 {{ selectedTabIds.length }} 个</span>
-          <button type="button" class="tabs-batch-close" data-test="tabs-batch-close" @click="requestCloseSelected">关闭选中</button>
-          <button type="button" class="tabs-batch-clear" data-test="tabs-batch-clear" @click="clearTabSelection">取消</button>
+      <div class="chrome-tabs" role="tablist" aria-label="标签页">
+        <div ref="tabScrollEl" class="chrome-tab-scroll" @wheel="onTabsWheel">
+          <button
+            v-for="(tab, tabIndex) in ws.displayedTabs"
+            :key="tab.id"
+            type="button"
+            draggable="true"
+            :class="['chrome-tab', 'dashboard-browser-tab', { active: !appActive && ws.activeTab?.id === tab.id, 'multi-selected': isTabSelected(tab.id), pinned: tab.isPinned, dragging: dragTabId === tab.id }]"
+            role="tab"
+            :aria-selected="!appActive && ws.activeTab?.id === tab.id"
+            :aria-label="tab.title || '新标签页'"
+            :data-test="'browser-tab-' + tabIndex"
+            :data-tab-id="tab.id"
+            :title="tab.isPinned ? `${tab.title || tab.url || '新标签页'}（已固定）` : (tab.title || tab.url)"
+            @click="onStoreTabClick(tab, $event)"
+            @auxclick="onTabAuxClick(tab, $event)"
+            @contextmenu.prevent.stop="openTabMenu(tab, $event)"
+            @dragstart="onTabDragStart(tab, $event)"
+            @dragover.prevent
+            @drop.prevent="onTabDrop(tab, $event)"
+            @dragend="onTabDragEnd"
+          >
+            <span v-if="tab.isPinned" class="browser-tab-pin" aria-hidden="true">●</span>
+            <span v-if="tab.loading" class="browser-tab-spinner" aria-hidden="true"></span>
+            <span class="chrome-tab-favicon" :style="{ background: store ? platformColor(store.platform) : '#6d4aff' }">{{ store ? store.name.slice(0, 1) : 'S' }}</span>
+            <span class="browser-tab-title" :title="tab.title || tab.url">{{ tab.title || '新标签页' }}</span>
+            <span class="browser-tab-close" title="关闭标签页" @click.stop="ws.closeTab(tab.id)"><AppIcon name="close" :size="12" /></span>
+          </button>
+          <button
+            v-for="app in appTabs"
+            :key="'app-' + app.key"
+            type="button"
+            :class="['chrome-tab', 'chrome-app-tab', { active: appActive && activeApp === app.key }]"
+            role="tab"
+            :aria-selected="appActive && activeApp === app.key"
+            :data-test="'chrome-app-tab-' + app.key"
+            :title="app.label"
+            @click="$emit('navigate-app', app.key)"
+            @auxclick="onAppTabAuxClick(app, $event)"
+          >
+            <span class="chrome-tab-favicon shopilot">SP</span>
+            <span class="browser-tab-title">{{ app.label }}</span>
+            <span class="browser-tab-close" title="关闭标签页" @click.stop="$emit('close-app-tab', app.key)"><AppIcon name="close" :size="12" /></span>
+          </button>
+        </div>
+        <div class="chrome-tab-actions">
+          <button type="button" class="chrome-tab-add" title="新标签页（Ctrl+T）" data-test="browser-new-tab" @click="$emit('new-tab')"><AppIcon name="plus" :size="15" /></button>
+          <div class="chrome-tab-list-wrap">
+            <button
+              type="button"
+              class="chrome-tab-add chrome-tab-list-btn"
+              data-test="tabs-list-open"
+              :aria-expanded="tabListOpen"
+              title="所有标签页：搜索、切换与关闭"
+              @click.stop="toggleTabList"
+            ><AppIcon name="chevron-down" :size="14" /></button>
+            <div v-if="tabListOpen" class="chrome-tab-list" data-test="tab-list-popover" @click.stop>
+              <div class="chrome-tab-list-head">
+                <strong>打开的标签页</strong>
+                <span>{{ totalOpenTabs }}</span>
+              </div>
+              <input
+                ref="tabListInput"
+                v-model="tabListQuery"
+                class="chrome-tab-list-search"
+                data-test="tab-list-search"
+                spellcheck="false"
+                placeholder="搜索标签页"
+                @keydown.esc.prevent="closeTabList"
+              />
+              <div class="chrome-tab-list-section">店铺标签</div>
+              <button
+                v-for="tab in filteredStoreTabs"
+                :key="'list-' + tab.id"
+                type="button"
+                class="chrome-tab-list-row"
+                :class="{ active: !appActive && ws.activeTab?.id === tab.id }"
+                :data-test="'tab-list-item-' + tab.id"
+                @click="activateTabFromList(tab)"
+              >
+                <span class="chrome-tab-favicon" :style="{ background: store ? platformColor(store.platform) : '#6d4aff' }">{{ store ? store.name.slice(0, 1) : 'S' }}</span>
+                <span class="chrome-tab-list-copy">
+                  <b>{{ tab.title || '新标签页' }}</b>
+                  <small>{{ hostLabelForUrl(tab.url) }}<template v-if="tab.isPinned"> · 已固定</template></small>
+                </span>
+                <span class="chrome-tab-list-close" title="关闭标签页" @click.stop="closeTabFromList(tab)"><AppIcon name="close" :size="12" /></span>
+              </button>
+              <div v-if="filteredAppTabs.length" class="chrome-tab-list-section">应用页</div>
+              <button
+                v-for="app in filteredAppTabs"
+                :key="'list-app-' + app.key"
+                type="button"
+                class="chrome-tab-list-row"
+                :class="{ active: appActive && activeApp === app.key }"
+                :data-test="'tab-list-app-' + app.key"
+                @click="activateAppFromList(app)"
+              >
+                <span class="chrome-tab-favicon shopilot">SP</span>
+                <span class="chrome-tab-list-copy"><b>{{ app.label }}</b><small>ShopPilot 内部页</small></span>
+              </button>
+              <div v-if="!filteredStoreTabs.length && !filteredAppTabs.length" class="chrome-tab-list-empty">没有匹配的标签页</div>
+            </div>
+          </div>
+          <div v-if="selectedTabIds.length" class="dashboard-tabs-batch" data-test="tabs-batch-bar">
+            <span class="tabs-batch-count" data-test="tabs-batch-count">已选 {{ selectedTabIds.length }} 个</span>
+            <button type="button" class="tabs-batch-close" data-test="tabs-batch-close" @click="requestCloseSelected">关闭选中</button>
+            <button type="button" class="tabs-batch-clear" data-test="tabs-batch-clear" @click="clearTabSelection">取消</button>
+          </div>
         </div>
       </div>
     </div>
@@ -586,6 +648,7 @@ import { platformHomeUrl } from '@shared/constants/platforms'
 // 页面内工具的口径（缩放档位 / 下载状态 / 查找计数）与主进程、单测同源
 import { canControlDownload, downloadStateLabel, formatFindProgress } from '@shared/browser-tools'
 import { useBrowserTabs } from './use-browser-tabs'
+import type { TabInfo } from '../../env'
 
 import { useStoreWebviews, type OpenWebviewEntry, type ViewDiagnostic } from './use-store-webviews'
 import { resolveBrowserAddress } from './browser-address'
@@ -803,6 +866,7 @@ function onStoreMenuOutside(event: MouseEvent): void {
   if (!target?.closest('.chrome-bookmark-overflow')) bookmarksOverflowOpen.value = false
   if (!target?.closest('.chrome-bookmark-context')) bookmarkMenu.open = false
   if (!target?.closest('.chrome-download-wrap')) downloadBubbleOpen.value = false
+  if (!target?.closest('.chrome-tab-list-wrap')) tabListOpen.value = false
 }
 /** 点店铺页签时必须离开应用页签：否则 tab 激活了但内容区还停留在应用页。 */
 function onStoreTabClick(tab: { id: string }, event: MouseEvent): void {
@@ -868,6 +932,92 @@ function onTabCloseRequested(payload: { storeId?: string, tabId?: string, mode?:
   else if (payload.mode === 'others') requestCloseOthers(payload.tabId || undefined)
 }
 
+// ---------- 标签页滚动与「所有标签页」列表 ----------
+// Chrome 的标签栏在标签多时会把页签压缩到最小宽度，再提供右侧入口查看全部标签；
+// 这里把页签放进独立滚动区，保证 + / 全部标签入口 / 批量操作条不会被裁掉。
+const tabScrollEl = ref<HTMLElement | null>(null)
+const tabListOpen = ref(false)
+const tabListQuery = ref('')
+const tabListInput = ref<HTMLInputElement | null>(null)
+const totalOpenTabs = computed(() => visibleTabs.value.length + (props.appTabs?.length || 0))
+const filteredStoreTabs = computed(() => {
+  const query = tabListQuery.value.trim().toLowerCase()
+  if (!query) return visibleTabs.value
+  return visibleTabs.value.filter(tab => `${tab.title || ''} ${tab.url || ''}`.toLowerCase().includes(query))
+})
+const filteredAppTabs = computed(() => {
+  const query = tabListQuery.value.trim().toLowerCase()
+  const apps = props.appTabs || []
+  if (!query) return apps
+  return apps.filter(app => `${app.label} ${app.key}`.toLowerCase().includes(query))
+})
+function hostLabelForUrl(url?: string): string {
+  if (!url || url === 'about:blank') return '空白页'
+  try {
+    return new URL(url).hostname || url
+  } catch {
+    return url
+  }
+}
+function ensureTabVisible(selector: string): void {
+  const scroller = tabScrollEl.value
+  if (!scroller) return
+  const target = scroller.querySelector(selector) as HTMLElement | null
+  if (!target) return
+  const viewport = scroller.getBoundingClientRect()
+  const rect = target.getBoundingClientRect()
+  let delta = 0
+  if (rect.left < viewport.left) delta = rect.left - viewport.left - 6
+  else if (rect.right > viewport.right) delta = rect.right - viewport.right + 6
+  if (delta) scroller.scrollBy({ left: delta, behavior: 'auto' })
+}
+function ensureActiveTabVisible(): void {
+  if (props.appActive && props.activeApp) {
+    ensureTabVisible(`[data-test="chrome-app-tab-${props.activeApp}"]`)
+    return
+  }
+  if (ws.activeTab?.id) ensureTabVisible(`[data-tab-id="${ws.activeTab.id}"]`)
+}
+function toggleTabList(): void {
+  tabListOpen.value = !tabListOpen.value
+  if (!tabListOpen.value) return
+  closeTabMenu()
+  void nextTick(() => tabListInput.value?.focus())
+}
+function closeTabList(): void {
+  tabListOpen.value = false
+  tabListQuery.value = ''
+}
+function activateTabFromList(tab: TabInfo): void {
+  closeTabList()
+  emit('navigate-browser')
+  void ws.activateTab(tab.id)
+}
+function closeTabFromList(tab: TabInfo): void {
+  void ws.closeTab(tab.id)
+}
+function activateAppFromList(app: { key: string; label: string }): void {
+  closeTabList()
+  emit('navigate-app', app.key)
+}
+function onAppTabAuxClick(app: { key: string }, event: MouseEvent): void {
+  if (event.button !== 1) return
+  event.preventDefault()
+  emit('close-app-tab', app.key)
+}
+watch(
+  [() => ws.activeTab?.id, () => ws.displayedStoreId, () => props.appActive, () => props.activeApp, () => visibleTabs.value.length, () => (props.appTabs || []).length],
+  async () => {
+    await nextTick()
+    ensureActiveTabVisible()
+  },
+  { flush: 'post', immediate: true }
+)
+watch(() => ws.displayedStoreId, () => closeTabList())
+watch([() => ws.activeTab?.id, () => props.appActive, () => props.activeApp], () => {
+  if (tabListOpen.value) closeTabList()
+})
+
 const store = computed(() => ws.stores.find(item => item.id === ws.displayedStoreId) || null)
 
 // ---------- 浏览器常用动作：地址栏聚焦 / 收藏当前页 / 标签切换 ----------
@@ -923,13 +1073,14 @@ function onTabAuxClick(tab: { id: string }, event: MouseEvent): void {
   event.preventDefault()
   void ws.closeTab(tab.id)
 }
-/** 标签多到溢出时，鼠标滚轮横向滚动标签栏（与浏览器一致），不触发页面滚动 */
+/** 标签多到溢出时，鼠标滚轮/触控板横向滚动标签栏（与浏览器一致），不触发页面滚动 */
 function onTabsWheel(event: WheelEvent): void {
   const el = event.currentTarget as HTMLElement | null
   if (!el || el.scrollWidth <= el.clientWidth + 1) return
-  if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+  const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+  if (!delta) return
   event.preventDefault()
-  el.scrollLeft += event.deltaY
+  el.scrollLeft += delta
 }
 const platformHomeUrls = ref<Record<string, string>>({})
 const homeUrl = computed(() => store.value
@@ -1172,6 +1323,7 @@ function dismissTransientOverlays(): void {
   bookmarksOverflowOpen.value = false
   bookmarkMenu.open = false
   storeMenuOpen.value = false
+  tabListOpen.value = false
   if (tabMenu.open) closeTabMenu()
 }
 function onGuestFocused(payload: { storeId?: string }): void {
@@ -1490,6 +1642,7 @@ function onBrowserKeydown(event: KeyboardEvent) {
     if (bookmarkMenu.open) { event.preventDefault(); bookmarkMenu.open = false; return }
     if (bookmarksOverflowOpen.value) { event.preventDefault(); bookmarksOverflowOpen.value = false; return }
     if (suggestionsOpen.value) { event.preventDefault(); suggestionsOpen.value = false; return }
+    if (tabListOpen.value) { event.preventDefault(); closeTabList(); return }
     if (pendingPanelConfirmation.value) { event.preventDefault(); cancelPanelConfirmation(); return }
     if (pendingTabClose.value) { event.preventDefault(); pendingTabClose.value = null; return }
     if (tabMenu.open) { event.preventDefault(); closeTabMenu(); return }
@@ -2455,12 +2608,86 @@ onBeforeUnmount(() => {
 
 .chrome-tabs {
   min-width: 0;
-  flex: 0 1 auto;
-  max-width: calc(100% - 44px);
+  flex: 1 1 auto;
   display: flex;
   align-items: flex-end;
-  overflow: hidden;
+  gap: 2px;
+  overflow: visible;
 }
+.chrome-tab-scroll {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: flex-end;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.chrome-tab-scroll::-webkit-scrollbar { display: none; }
+.chrome-tab-actions { position: relative; display: flex; align-items: center; flex: 0 0 auto; min-width: 0; }
+.chrome-tab-list-wrap { position: relative; display: flex; align-items: center; }
+.chrome-tab-list-btn { width: 26px; min-width: 26px; margin-left: 0; }
+.chrome-tab-list {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  z-index: 120;
+  width: 310px;
+  max-height: 380px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid #dadce0;
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: 0 16px 40px -14px rgba(32, 38, 50, .45);
+}
+.chrome-tab-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 9px 4px;
+  color: #202124;
+  font-size: 11px;
+}
+.chrome-tab-list-head span { color: #5f6368; font-size: 10px; }
+.chrome-tab-list-search {
+  width: 100%;
+  height: 30px;
+  margin: 4px 0 5px;
+  padding: 0 9px;
+  border: 1px solid #dadce0;
+  border-radius: 7px;
+  background: #f8f9fa;
+  color: #202124;
+  font: inherit;
+  font-size: 11px;
+  outline: none;
+}
+.chrome-tab-list-search:focus { border-color: #8b5cf6; background: #fff; }
+.chrome-tab-list-section { padding: 6px 9px 3px; color: #5f6368; font-size: 10px; }
+.chrome-tab-list-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #202124;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.chrome-tab-list-row:hover { background: rgba(60, 64, 67, .08); }
+.chrome-tab-list-row.active { background: rgba(109, 74, 255, .10); }
+.chrome-tab-list-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.chrome-tab-list-copy b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 500; }
+.chrome-tab-list-copy small { overflow: hidden; color: #5f6368; font-size: 9.5px; text-overflow: ellipsis; white-space: nowrap; }
+.chrome-tab-list-close { width: 20px; height: 20px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; color: #5f6368; opacity: 0; }
+.chrome-tab-list-row:hover .chrome-tab-list-close { opacity: 1; }
+.chrome-tab-list-close:hover { background: rgba(60, 64, 67, .12); color: #202124; }
+.chrome-tab-list-empty { padding: 14px 10px; color: #5f6368; font-size: 11px; text-align: center; }
 .chrome-tab {
   position: relative;
   height: 32px;
@@ -2494,6 +2721,19 @@ onBeforeUnmount(() => {
 .chrome-tab .browser-tab-close { width: 17px; height: 17px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; color: #5f6368; opacity: 0; }
 .chrome-tab:hover .browser-tab-close, .chrome-tab.active .browser-tab-close { opacity: 1; }
 .chrome-tab .browser-tab-close:hover { background: rgba(60, 64, 67, .12); color: #202124; }
+/* 固定标签按 Chrome 的窄标签处理：只留站点图标，关闭走右键/中键，避免误关。 */
+.chrome-tab.pinned {
+  flex: 0 0 42px;
+  width: 42px;
+  min-width: 42px;
+  max-width: 42px;
+  padding: 0 6px;
+  justify-content: center;
+  gap: 4px;
+}
+.chrome-tab.pinned .browser-tab-title,
+.chrome-tab.pinned .browser-tab-pin,
+.chrome-tab.pinned .browser-tab-close { display: none; }
 .chrome-tab-favicon {
   width: 16px; height: 16px; flex: 0 0 auto;
   display: grid; place-items: center;

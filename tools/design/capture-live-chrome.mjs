@@ -443,6 +443,21 @@ try {
   await shot(ui, 'live-download-bubble.png')
   await ui.eval(`document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); return true`)
 
+  // ---- 所有标签页列表（标签搜索/切换） ----
+  await ui.eval(`
+    document.querySelector('[data-test="tabs-list-open"]')?.click()
+    await new Promise(r => setTimeout(r, 450))
+    return true
+  `)
+  const tabList = await ui.eval(`return {
+    open: !!document.querySelector('[data-test="tab-list-popover"]'),
+    rows: document.querySelectorAll('[data-test^="tab-list-item-"]').length,
+    focused: document.activeElement?.getAttribute('data-test') === 'tab-list-search'
+  }`)
+  console.log('CHECK tab-list', JSON.stringify(tabList))
+  await shot(ui, 'live-tab-list.png')
+  await ui.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await new Promise(r => setTimeout(r, 200)); return true`)
+
   // ---- Chrome 扩展开关 / 管理页 ----
   await ui.eval(`
     document.querySelector('[data-test="chrome-extensions-btn"]')?.click()

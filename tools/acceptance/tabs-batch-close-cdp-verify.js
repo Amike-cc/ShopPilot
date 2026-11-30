@@ -590,19 +590,23 @@ async function main() {
       await new Promise(r => setTimeout(r, 450))
       const state = await window.shopilot.browser.tab.list(${json(aId)})
       const pinnedIds = state.ok ? state.data.tabs.filter(t => t.isPinned).map(t => t.id) : []
+      const pinnedEl = document.querySelector('.dashboard-browser-tab.pinned')
       return {
         label,
         targetId: target.dataset.tabId,
         pinnedIds,
         domPinned: document.querySelectorAll('.dashboard-browser-tab.pinned').length,
         menuClosed: !document.querySelector('[data-test="tabs-context-menu"]'),
-        draggable: tabs.every(el => el.getAttribute('draggable') === 'true')
+        draggable: tabs.every(el => el.getAttribute('draggable') === 'true'),
+        pinnedWidth: pinnedEl ? Math.round(pinnedEl.getBoundingClientRect().width) : 0,
+        pinnedTitleDisplay: pinnedEl ? getComputedStyle(pinnedEl.querySelector('.browser-tab-title')).display : ''
       }
     `)
     check('右键菜单「固定标签页」写进主进程，标签栏同步显示固定标记',
       /^固定标签页$/.test(pinViaMenu.label) && pinViaMenu.pinnedIds.length === 1 &&
         pinViaMenu.pinnedIds[0] === pinViaMenu.targetId && pinViaMenu.domPinned === 1 &&
-        pinViaMenu.menuClosed === true && pinViaMenu.draggable === true,
+        pinViaMenu.menuClosed === true && pinViaMenu.draggable === true &&
+        pinViaMenu.pinnedWidth > 0 && pinViaMenu.pinnedWidth <= 44 && pinViaMenu.pinnedTitleDisplay === 'none',
       json(pinViaMenu))
 
     const unpinViaMenu = await ui_(`

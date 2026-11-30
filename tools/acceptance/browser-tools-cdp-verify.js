@@ -325,6 +325,29 @@ async function main() {
     `, { label: 'reopen tab' })
     check('Ctrl+Shift+T 恢复最近关闭的标签页并回到原网址', Boolean(reopened), json(reopened))
 
+    // 「所有标签页」入口：标签多时仍能搜索/切换，不依赖横向滚轮找隐藏页签
+    const tabList = await ui.eval(`
+      document.querySelector('[data-test="tabs-list-open"]')?.click()
+      await new Promise(r => setTimeout(r, 250))
+      const open = !!document.querySelector('[data-test="tab-list-popover"]')
+      const rowsBefore = document.querySelectorAll('[data-test^="tab-list-item-"]').length
+      const input = document.querySelector('[data-test="tab-list-search"]')
+      const focused = document.activeElement === input
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(input, 'reopen-me')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await new Promise(r => setTimeout(r, 250))
+      const rows = [...document.querySelectorAll('[data-test^="tab-list-item-"]')]
+      const filtered = rows.length
+      rows[0]?.click()
+      await new Promise(r => setTimeout(r, 900))
+      const active = [...document.querySelectorAll('webview')].find(el => el.classList.contains('active'))
+      return { open, focused, rowsBefore, filtered, closed: !document.querySelector('[data-test="tab-list-popover"]'), url: String(active?.getURL?.() || '') }
+    `)
+    check('「所有标签页」列表可搜索并切换到目标页签',
+      tabList.open && tabList.focused && tabList.rowsBefore >= 2 && tabList.filtered === 1 && tabList.closed && tabList.url.includes('/reopen-me'),
+      json(tabList))
+
     // 停止加载：/hang 不结束响应，停止按钮应稳定出现且可点
     const stopShown = await ui.eval(`
       const input = document.querySelector('[data-test="browser-url-input"]')
@@ -380,6 +403,57 @@ async function main() {
       return tabs.length === ${beforeTabs} && el && !String(el.getURL?.() || '').includes('/second') ? { count: tabs.length, url: String(el.getURL?.() || '') } : null
     `, { label: 'restore single tab' })
     check('恢复测试收尾：回到单标签原页', Boolean(backToSingle), json(backToSingle))
+
+    // 标签溢出：+ / 全部标签入口不能被挤出视口；激活靠后的标签要自动滚入视野
+    const overflowTabs = await ui.eval(`
+      const storeId = ${JSON.stringify(storeId)}
+      const created = []
+      for (let i = 0; i < 26; i++) {
+        const r = await window.shopilot.browser.tab.create(storeId, 'http://127.0.0.1:${SITE}/?overflow=' + i, { activate: false })
+        if (r.ok) created.push(r.data.tabId)
+      }
+      await new Promise(r => setTimeout(r, 900))
+      const scroller = document.querySelector('.chrome-tab-scroll')
+      const add = document.querySelector('[data-test="browser-new-tab"]')
+      const addRect = add?.getBoundingClientRect()
+      const scrollerRect = scroller?.getBoundingClientRect()
+      const overflowed = !!scroller && scroller.scrollWidth > scroller.clientWidth + 1
+      const lastId = created[created.length - 1]
+      await window.shopilot.browser.tab.activate(storeId, lastId)
+      await new Promise(r => setTimeout(r, 500))
+      const activeEl = document.querySelector('.dashboard-browser-tab.active')
+      const activeRect = activeEl?.getBoundingClientRect()
+      const activeVisible = !!activeRect && !!scrollerRect &&
+        activeRect.left >= scrollerRect.left - 1 && activeRect.right <= scrollerRect.right + 1
+      document.querySelector('[data-test="tabs-list-open"]')?.click()
+      await new Promise(r => setTimeout(r, 250))
+      const listRows = document.querySelectorAll('[data-test^="tab-list-item-"]').length
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await new Promise(r => setTimeout(r, 150))
+      const ids = [...document.querySelectorAll('[data-test^="browser-tab-"]')].map(el => el.dataset.tabId)
+      const keep = ids[0]
+      const closeResult = await window.shopilot.browser.tab.closeMany({ storeId, mode: 'ids', tabIds: ids.slice(1), includePinned: true })
+      const closeDeadline = Date.now() + 8000
+      while (Date.now() < closeDeadline && document.querySelectorAll('[data-test^="browser-tab-"]').length > 1) {
+        await new Promise(r => setTimeout(r, 150))
+      }
+      await window.shopilot.browser.tab.activate(storeId, keep)
+      await new Promise(r => setTimeout(r, 700))
+      return {
+        created: created.length,
+        overflowed,
+        addVisible: !!addRect && addRect.width > 0 && addRect.right <= innerWidth,
+        activeVisible,
+        listRows,
+        closeOk: closeResult.ok === true,
+        closeError: closeResult.error?.message || '',
+        remaining: document.querySelectorAll('[data-test^="browser-tab-"]').length
+      }
+    `)
+    check('标签溢出时 + 仍在视口内、活动标签自动滚入、全部标签列表可用',
+      overflowTabs.created === 26 && overflowTabs.overflowed && overflowTabs.addVisible &&
+        overflowTabs.activeVisible && overflowTabs.listRows >= 26 && overflowTabs.closeOk && overflowTabs.remaining === 1,
+      json(overflowTabs))
 
     // ---------- 标签页保活：切走再切回，页面状态不能丢 ----------
     const rootTarget = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json())

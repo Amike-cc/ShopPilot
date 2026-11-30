@@ -54,12 +54,16 @@ describe('浏览器：快捷键与标签操作', () => {
     expect(surface).toContain('activateTabAt(')
   })
 
-  it('中键关标签、双击标签栏空白新建标签、滚轮横滚标签栏', () => {
+  it('中键关标签、双击标签栏空白新建标签、滚轮横滚标签栏、全部标签入口', () => {
     expect(surface).toContain('@auxclick="onTabAuxClick(tab, $event)"')
     expect(surface).toContain('if (event.button !== 1) return')
     expect(surface).toContain('@dblclick.self="$emit(\'new-tab\')"')
     expect(surface).toContain('@wheel="onTabsWheel"')
-    expect(surface).toContain('el.scrollLeft += event.deltaY')
+    expect(surface).toContain('el.scrollLeft += delta')
+    expect(surface).toContain('chrome-tab-scroll')
+    expect(surface).toContain('ensureActiveTabVisible()')
+    expect(surface).toContain('data-test="tabs-list-open"')
+    expect(surface).toContain('data-test="tab-list-search"')
   })
 
   it('焦点在店铺页面里时，快捷键由主进程 before-input-event 转发', () => {
