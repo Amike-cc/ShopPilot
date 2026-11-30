@@ -102,6 +102,8 @@
 }
 .dy-row b.dy-green { color: var(--dy-success); }
 .dy-row b.dy-orange { color: var(--dy-warn); }
+.dy-row.dy-compat { line-height: 18px; padding-top: 4px; border-top: 1px dashed var(--dy-border-soft); margin-top: 4px; }
+.dy-row.dy-compat b { color: var(--dy-warn); font-size: 10px; font-weight: 500; white-space: normal; text-align: right; }
 
 /* 建联权益多档位 */
 .dy-row.dy-quota { align-items: flex-start; }

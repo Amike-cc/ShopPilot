@@ -387,27 +387,50 @@ window.DY = window.DY || {};
   }
 
   // ShopPilot 兼容版：debugger 不可用时的 DOM 事件兜底。
+  function elementAtPoint(x, y) {
+    const hits = typeof document.elementsFromPoint === 'function'
+      ? document.elementsFromPoint(x, y)
+      : [document.elementFromPoint(x, y)];
+    return hits.find(node => node instanceof Element &&
+      !node.closest('#dy-invite-panel, [id^="dy-peer"], [id^="dy-im"], [id^="dy-badge"]')) || null;
+  }
+
   function domClickAt(x, y) {
-    const el = document.elementFromPoint(x, y);
-    if (!el) return false;
-    const target = el.closest('button,a,[role="button"],input,label,[onclick]') || el;
+    const hit = elementAtPoint(x, y);
+    if (!hit) return false;
+    const target = hit.closest('button,a,[role="button"],input,label,[onclick]') || hit;
     try { target.scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignore */ }
     try { target.click(); return true; } catch (e) { return false; }
   }
 
   function domTypeAt(x, y, text, enter) {
-    const hit = document.elementFromPoint(x, y);
+    const hit = elementAtPoint(x, y);
     if (!hit) return false;
-    const el = hit.closest('input,textarea,[contenteditable="true"],[contenteditable=""]') || hit;
-    try { el.focus(); } catch (e) { /* ignore */ }
+    const labelField = hit.closest('label')?.querySelector('input,textarea,[contenteditable="true"],[contenteditable=""]');
+    const el = hit.closest('input,textarea,[contenteditable="true"],[contenteditable=""]') || labelField || hit;
+    try { el.focus({ preventScroll: false }); } catch (e) { /* ignore */ }
     const value = String(text == null ? '' : text);
     try {
+      try {
+        el.dispatchEvent(new InputEvent('beforeinput', {
+          bubbles: true, cancelable: true, inputType: 'insertText', data: value
+        }));
+      } catch (e) { /* 旧环境没有 InputEvent */ }
       if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
         const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
         const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
         if (setter) setter.call(el, value); else el.value = value;
+        try { el.setSelectionRange(value.length, value.length); } catch (e) { /* number 类型等 */ }
       } else if (el.isContentEditable) {
         el.textContent = value;
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          range.collapse(false);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+        } catch (e) { /* ignore */ }
       } else {
         return false;
       }
@@ -761,20 +784,28 @@ window.DY = window.DY || {};
     // 优先通过后台 debugger 注入可信滚轮；ShopPilot 拒绝 debugger 时在滚动容器上派发 wheel。
     async trustedScroll() {
       const pos = listWheelTarget();
-      const fallback = () => {
+      // 分多帧派发 wheel：虚拟列表通常要等滚动事件被处理后才渲染下一批，
+      // 同步连发 8 次会被浏览器合并成一次。
+      const fallback = () => new Promise(resolve => {
         try {
           const cont = findScrollContainer();
-          if (cont) {
-            for (let i = 0; i < 8; i++) {
-              cont.dispatchEvent(new WheelEvent('wheel', { deltaY: 900, bubbles: true, cancelable: true }));
-            }
-            cont.scrollBy(0, 900);
-            return true;
+          if (!cont) {
+            window.scrollBy(0, 900);
+            resolve(true);
+            return;
           }
-          window.scrollBy(0, 900);
-          return true;
-        } catch (e) { return false; }
-      };
+          let count = 0;
+          const timer = setInterval(() => {
+            cont.dispatchEvent(new WheelEvent('wheel', { deltaY: 900, bubbles: true, cancelable: true }));
+            cont.scrollBy(0, 900);
+            count++;
+            if (count >= 8) {
+              clearInterval(timer);
+              setTimeout(() => resolve(true), 150);
+            }
+          }, 80);
+        } catch (e) { resolve(false); }
+      });
       return new Promise(resolve => {
         let done = false;
         const finish = v => { if (!done) { done = true; resolve(v); } };

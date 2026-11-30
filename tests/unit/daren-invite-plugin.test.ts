@@ -29,7 +29,7 @@ describe('内置插件：达人邀约助手（daren-invite）', () => {
     const validated = validateExtensionManifest(MANIFEST)
     expect(validated.ok).toBe(true)
     if (!validated.ok) return
-    expect(validated.manifest.version).toBe('1.7.2.1')
+    expect(validated.manifest.version).toBe('1.7.2.2')
     expect(validated.manifest.permissions).not.toContain('debugger')
     expect(validated.manifest.permissions).toContain('scripting')
     expect(validated.manifest.hostPermissions).toEqual(expect.arrayContaining([
@@ -66,8 +66,18 @@ describe('内置插件：达人邀约助手（daren-invite）', () => {
 
   it('可信点击/输入/滚动都有 DOM 兜底', () => {
     const invite = read('content/invite.js')
+    expect(invite).toContain('function elementAtPoint')
     expect(invite).toContain('function domClickAt')
     expect(invite).toContain('function domTypeAt')
+    expect(invite).toContain("new InputEvent('beforeinput'")
     expect(invite).toContain("new WheelEvent('wheel'")
+    expect(invite).toContain('setInterval(() =>')
+  })
+
+  it('面板与工具栏弹窗明确提示兼容模式限制', () => {
+    expect(read('content/panel.js')).toContain('ShopPilot 兼容模式')
+    expect(read('content/panel.js')).toContain('必要时手动确认')
+    expect(read('popup.html')).toContain('ShopPilot 兼容版')
+    expect(read('popup.html')).toContain('不使用 debugger')
   })
 })

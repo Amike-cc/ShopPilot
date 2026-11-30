@@ -42,6 +42,7 @@ window.DY = window.DY || {};
         <div class="dy-row"><span>今日已邀</span><b id="dyToday">0</b></div>
         <div class="dy-row dy-quota" id="dyQuotaRow" style="display:none"><span>建联权益</span><b id="dyQuota"></b></div>
         <div class="dy-row"><span>本批统计</span><b id="dyStats">批次0 · 发送0</b></div>
+        <div class="dy-row dy-compat"><span>ShopPilot 兼容模式</span><b title="ShopPilot 安全边界不加载 debugger；按钮无反应时请手动点一次">DOM 兜底 · 必要时手动确认</b></div>
       </div>
 
       <div class="dy-sec-title">筛选与节奏</div>
@@ -99,7 +100,7 @@ window.DY = window.DY || {};
       <div class="dy-mini-row"><span class="dy-tip">运行日志</span><span class="dy-link" id="dyCopyDiag">复制诊断信息</span></div>
       <div id="dyLogs" class="dy-logs"></div>
     </div>
-    <div class="dy-foot">数据仅存本地浏览器 · 遇验证码请人工处理</div>
+    <div class="dy-foot">数据仅存本地浏览器 · 遇验证码请人工处理 · ShopPilot 兼容版 v1.7.2.2</div>
   `;
   document.documentElement.appendChild(root);
 

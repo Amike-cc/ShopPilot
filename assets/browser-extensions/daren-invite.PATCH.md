@@ -1,10 +1,10 @@
-# daren-invite 1.7.2.1（达人邀约助手）适配说明
+# daren-invite 1.7.2.2（达人邀约助手）适配说明
 
 ## 来源
 
 - 用户提供：`达人邀约插件_源码_v1.7.2.zip`
 - 原版：MV3，`permissions: ["storage", "tabs", "debugger"]`，`content/bridge.js` 使用 `world: "MAIN"`。
-- 内置版版本号：`1.7.2.1`（manifest name 保持原样，便于识别为同一插件）。
+- 内置版版本号：`1.7.2.2`（manifest name 保持原样，便于识别为同一插件）。
 
 ## 为什么不能直接上架原版
 

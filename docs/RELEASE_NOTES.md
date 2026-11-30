@@ -1,3 +1,32 @@
+# ShopPilot 0.9.65 变更说明（达人邀约助手 1.7.2.2 优化）
+
+> **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。
+
+## 本次更新
+
+- **达人邀约助手升级到 1.7.2.2**（应用商城内置插件）：
+  - 面板新增「ShopPilot 兼容模式」提示，明确当前不加载 debugger、按钮无反应时可手动点一次；
+  - 工具栏弹窗同步显示兼容版说明；
+  - 固定标签 42px 图标模式、全部标签搜索、标签栏滚动等 0.9.64 能力继续可用。
+- **DOM 兜底加强**：
+  - 点击/输入时过滤插件自身浮层，避免 `elementFromPoint` 点到面板；
+  - 输入框支持从 `<label>` 反查控件，输入前派发 `beforeinput`，光标移到末尾；
+  - 滚动兜底改为多帧 `wheel` + `scrollBy`，避免虚拟列表把同步事件合并成一次；
+  - 兼容版面板/弹窗可直接看到版本号与限制说明。
+- **应用商城更新**：已安装 1.7.2.1 的用户会在插件卡片看到可更新版本，点「重新安装」覆盖到 1.7.2.2（固定目录，不产生第二份）。
+
+## 验证
+
+- `pnpm typecheck` / `pnpm typecheck:tests` / `pnpm lint:ci`：0 error；
+- `pnpm test`：163 个测试文件 / **1674 项通过**；
+- 打包产物真机验收：
+  - `extensions` **35/35**（含内置 1.7.2.2 安装、无加载错误）；
+  - 兼容版 mock 验收 **7/7**（严格 CSP 下 bridge、面板、兼容模式提示）；
+  - `browser-tools` **32/32**、`tabs-batch-close` **43/43**、`chrome-shell` **23/23** 回归通过；
+- 截图：`design/chrome-ui/live-extensions-page.png`（已显示 v1.7.2.2）。
+
+---
+
 # ShopPilot 0.9.64 变更说明（浏览器标签页优化）
 
 > **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。
