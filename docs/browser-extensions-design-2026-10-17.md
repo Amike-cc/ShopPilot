@@ -287,7 +287,7 @@ interface ExtensionItem {
 | P0 | manifest 校验 + 管理目录 + Session 加载/卸载 + IPC + 单测 | ✅ 已实施（含 6 个 IPC + 审计 + 路径边界） |
 | P1 | 设置页新页签 + 列表/开关/删除 + fixture 真机验收 | ✅ 已实施（第 6 页签；验收 15/15） |
 | P1.5 | **自研插件工作流**：打开扩展目录（根/单个）+ 模板 + 导入全链路验收 | ✅ 已实施（`docs/extension-template/`、`extensions:openDir`） |
-| P2 | 真实扩展兼容性记录、webRequest 冲突提示、清单哈希/完整性 | ⬜ 未做（需要具体目标扩展才能逐项实测） |
+| P2 | 真实扩展兼容性记录、webRequest 冲突提示、清单哈希/完整性 | 🟡 部分完成：webRequest/可选权限提示、逐店失败态、原子安装已做；真实扩展兼容性记录与清单哈希仍待做 |
 
 风险缓冲：Electron 扩展 API 的行为差异（尤其 MV3 service worker）需要按目标扩展实测，不能只靠单测。
 

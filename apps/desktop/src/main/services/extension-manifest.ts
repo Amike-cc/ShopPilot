@@ -13,9 +13,15 @@ export interface NormalizedExtensionManifest {
   name: string
   version: string
   manifestVersion: 2 | 3
+  /** 必选 API 权限（不含 host pattern；host 统一进 hostPermissions） */
   permissions: string[]
+  /** 可选 API 权限（未授权前不生效） */
+  optionalPermissions: string[]
+  /** 必选站点范围：host_permissions + MV2 permissions 中的 host pattern + content_scripts.matches */
   hostPermissions: string[]
-  /** 仅用于界面展示（是否声明了会改请求头的权限） */
+  /** 可选站点范围 */
+  optionalHostPermissions: string[]
+  /** 是否声明了可读取/改写网络请求的权限 */
   requestsHeaders: boolean
 }
 
@@ -137,6 +143,10 @@ export function validateExtensionManifest(raw: unknown): ManifestValidation {
       return fail('EXTENSION_INVALID', `host_permissions 含不允许的地址范围：${pattern.slice(0, 80)}`)
     }
   }
+  const requiredCapabilities = permissions.filter(permission => !isAllowedInjectionPattern(permission))
+  const optionalCapabilities = optionalPermissions.filter(permission => !isAllowedInjectionPattern(permission))
+  const requiredHostPatterns = permissions.filter(isAllowedInjectionPattern)
+  const optionalHostPatterns = optionalPermissions.filter(isAllowedInjectionPattern)
 
   const contentScripts = manifest.content_scripts
   const contentScriptHosts: string[] = []
@@ -170,11 +180,16 @@ export function validateExtensionManifest(raw: unknown): ManifestValidation {
       name,
       version,
       manifestVersion,
-      permissions: [...new Set([...permissions, ...optionalPermissions])],
-      // 用户看到的“能访问哪些站点”必须同时包含 API host_permissions 与内容脚本 matches；
-      // 只列前者会让“只靠 content_scripts 注入”的扩展看起来不碰任何站点。
-      hostPermissions: [...new Set([...allHostPermissions, ...contentScriptHosts])],
-      requestsHeaders: permissions.includes('webRequest') || permissions.includes('declarativeNetRequest')
+      permissions: [...new Set(requiredCapabilities)],
+      optionalPermissions: [...new Set(optionalCapabilities)],
+      // 用户看到的“能访问哪些站点”必须同时包含 API host_permissions、MV2 permissions
+      // 里的 host pattern 与内容脚本 matches；只列前者会让“只靠 content_scripts 注入”
+      // 的扩展看起来不碰任何站点。
+      hostPermissions: [...new Set([...hostPermissions, ...requiredHostPatterns, ...contentScriptHosts])],
+      optionalHostPermissions: [...new Set([...optionalHostPermissions, ...optionalHostPatterns])],
+      requestsHeaders: requiredCapabilities.some(permission => [
+        'webRequest', 'webRequestBlocking', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess'
+      ].includes(permission))
     }
   }
 }

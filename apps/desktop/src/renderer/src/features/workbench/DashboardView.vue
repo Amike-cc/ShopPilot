@@ -59,13 +59,13 @@
               type="button"
               class="chrome-extensions-row"
               :class="{ on: item.enabled }"
-              :disabled="!extensionMenuMaster || item.status === 'invalid' || item.status === 'load_failed'"
+              :disabled="!extensionMenuMaster || item.status === 'invalid'"
               :data-test="'chrome-extension-row-' + item.id"
               :title="item.loadError || (extensionMenuMaster ? (item.enabled ? '点击停用' : '点击启用') : '请先开启扩展总开关')"
               @click="toggleExtensionFromMenu(item)"
             >
               <span class="chrome-extensions-icon"><AppIcon name="puzzle" :size="15" /></span>
-              <span class="chrome-extensions-copy"><b>{{ item.name }}</b><small>{{ item.loadError || `${item.enabled ? '已启用' : '已停用'} · v${item.version}` }}</small></span>
+              <span class="chrome-extensions-copy"><b>{{ item.name }}</b><small>{{ item.loadError || `${item.enabled ? '已启用' : '已停用'} · v${item.version}${item.requestsHeaders ? ' · 可改请求头' : ''}` }}</small></span>
               <span class="chrome-extensions-switch" :class="{ on: item.enabled }"><i></i></span>
             </button>
             <div class="chrome-popover-sep"></div>
@@ -635,8 +635,8 @@ async function toggleExtensionFromMenu(item: BrowserExtensionItem): Promise<void
     extensionsMenuError.value = '扩展总开关已关闭，请先开启总开关再启用扩展'
     return
   }
-  if (item.status === 'invalid' || item.status === 'load_failed') {
-    extensionsMenuError.value = item.loadError || '该扩展加载失败，请先修复清单'
+  if (item.status === 'invalid') {
+    extensionsMenuError.value = item.loadError || '该扩展清单不合法，请先修复'
     return
   }
   extensionsMenuBusy.value = true

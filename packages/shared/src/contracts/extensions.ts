@@ -13,9 +13,18 @@ export interface BrowserExtensionItem {
   manifestVersion: 2 | 3
   enabled: boolean
   status: BrowserExtensionStatus
+  /** 必选 API 权限（不含 host pattern） */
   permissions: string[]
-  /** MV3 host_permissions / content_scripts 能访问的站点范围（脱敏摘要） */
+  /** 可选 API 权限（用户未授权前不生效，单独展示避免误报为已授予） */
+  optionalPermissions?: string[]
+  /** 必选站点范围：host_permissions + content_scripts.matches */
   hostPermissions?: string[]
+  /** 可选站点范围（optional_host_permissions 等） */
+  optionalHostPermissions?: string[]
+  /** 是否声明了可读取/改写网络请求的权限（webRequest / declarativeNetRequest） */
+  requestsHeaders?: boolean
+  /** 本次加载失败的店铺数（多店时用于“部分店铺失败”提示） */
+  loadErrorStores?: number
   sizeBytes: number
   updatedAt: number
   /** 加载失败的脱敏原因；成功时为空 */
@@ -60,6 +69,10 @@ export interface BrowserExtensionCatalogItem {
   description?: string
   tags: string[]
   permissions: string[]
+  optionalPermissions?: string[]
+  hostPermissions?: string[]
+  optionalHostPermissions?: string[]
+  requestsHeaders?: boolean
   sizeBytes: number
   installed: boolean
   enabled: boolean

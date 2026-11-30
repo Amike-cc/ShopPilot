@@ -1,9 +1,11 @@
 {
   "manifest_version": 3,
   "name": "ShopPilot Fixture Marker",
-  "version": "1.0.0",
-  "description": "Acceptance fixture: marks the page with data-shopilot-fixture.",
-  "permissions": ["storage"],
+  "version": "1.1.0",
+  "description": "Acceptance fixture: marks the page, exposes permission metadata, and probes per-store storage.",
+  "permissions": ["storage", "webRequest"],
+  "optional_permissions": ["tabs"],
+  "optional_host_permissions": ["https://*.optional.example/*"],
   "content_scripts": [
     {
       "matches": ["http://127.0.0.1/*"],

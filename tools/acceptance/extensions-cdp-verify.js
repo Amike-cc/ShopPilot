@@ -66,11 +66,12 @@ async function targets() {
   return (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
 }
 
-async function findStorePage(timeoutMs = 20000) {
+async function findStorePage(urlPart = '', timeoutMs = 20000) {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
     const list = await targets().catch(() => [])
-    const target = list.find(item => item.webSocketDebuggerUrl && item.url.includes(`127.0.0.1:${SITE}`))
+    const target = list.find(item => item.webSocketDebuggerUrl &&
+      item.url.includes(`127.0.0.1:${SITE}`) && (!urlPart || item.url.includes(urlPart)))
     if (target) {
       const page = new CDP(target.webSocketDebuggerUrl)
       await page.ready
@@ -101,6 +102,15 @@ async function main() {
     name: 'Bad Fixture',
     version: '1.0.0',
     permissions: ['nativeMessaging']
+  }))
+  // 清单能过本应用校验，但 Chromium 加载时找不到 service worker，用来验证 load_failed 的逐店标记。
+  fs.mkdirSync(path.join(extRoot, 'ext_fail0001'), { recursive: true })
+  fs.writeFileSync(path.join(extRoot, 'ext_fail0001', 'manifest.json'), JSON.stringify({
+    manifest_version: 3,
+    name: 'Broken Worker Fixture',
+    version: '1.0.0',
+    permissions: [],
+    background: { service_worker: 'missing-worker.js' }
   }))
 
   const site = http.createServer((_req, res) => {
@@ -230,6 +240,24 @@ async function main() {
     check('扩展页展示内容脚本可访问的站点范围（不只能力权限）',
       /站点：/.test(permissionUi.text) && /127\.0\.0\.1/.test(permissionUi.text),
       JSON.stringify(permissionUi))
+    check('扩展页区分必选/可选权限，并提示可改请求头',
+      /可选：tabs/.test(permissionUi.text) &&
+        /可选站点：https:\/\/\*\.optional\.example\/\*/.test(permissionUi.text) &&
+        /可改请求头/.test(permissionUi.text),
+      JSON.stringify(permissionUi))
+
+    const catalogUi = await ui.eval(`
+      const card = document.querySelector('[data-test="apps-plugin-catalog"] .ace-card')
+      return { text: card?.innerText || '' }
+    `)
+    check('插件中心安装前展示站点范围',
+      /站点：/.test(catalogUi.text), JSON.stringify(catalogUi))
+
+    const invalidEnable = await ui.eval(`return await window.shopilot.extensions.setEnabled('ext_bad00001', true)`)
+    check('清单不合法的扩展不能通过 IPC 启用（后端同样拒绝）',
+      invalidEnable.ok === false &&
+        (String(invalidEnable.error?.code || '').includes('EXTENSION') || String(invalidEnable.error?.message || '').includes('不合法')),
+      JSON.stringify(invalidEnable))
 
     // 管理页与工具栏菜单互相同步：任一侧启停都要通过 extensions-changed 事件刷新另一侧。
     const pageToggle = await ui.eval(`
@@ -282,7 +310,7 @@ async function main() {
       return true
     `)
 
-    const store = await ui.eval(`return await window.shopilot.store.create({ name: '扩展验收店', platform: '抖店', adminUrl: 'http://127.0.0.1:${SITE}/' })`)
+    const store = await ui.eval(`return await window.shopilot.store.create({ name: '扩展验收店', platform: '抖店', adminUrl: 'http://127.0.0.1:${SITE}/?store=a' })`)
     if (!store.ok) throw new Error('创建店铺失败：' + JSON.stringify(store.error))
     const storeId = store.data.id
     const opened = await ui.eval(`return await window.shopilot.browser.open(${JSON.stringify(storeId)})`)
@@ -302,6 +330,32 @@ async function main() {
       verifiedFields.length === 4 && verifiedFields.every(item => item.state === 'verified'),
       JSON.stringify(verifiedFields.map(item => item.field + ':' + item.state)))
 
+    // load_failed：清单能过本应用校验，但 Chromium 实际加载失败。必须逐店标记，
+    // 且 UI 仍允许“停用/重载”，否则用户只能卸载才能摆脱失败状态。
+    const failEnabled = await ui.eval(`return await window.shopilot.extensions.setEnabled('ext_fail0001', true)`)
+    await sleep(1500)
+    const failList = await ui.eval(`return await window.shopilot.extensions.list()`)
+    const failItem = failList.ok ? failList.data.items.find(item => item.id === 'ext_fail0001') : null
+    check('加载失败按店铺标记 load_failed，并给出脱敏原因',
+      failEnabled.ok === true && failItem?.status === 'load_failed' &&
+        failItem?.enabled === true && Number(failItem?.loadErrorStores) >= 1 &&
+        !!failItem?.loadError && !/[A-Za-z]:\\/.test(String(failItem?.loadError)),
+      JSON.stringify(failItem || failEnabled.error))
+    const failMenu = await ui.eval(`
+      document.querySelector('[data-test="chrome-extensions-btn"]')?.click()
+      await new Promise(r => setTimeout(r, 500))
+      const row = document.querySelector('[data-test="chrome-extension-row-ext_fail0001"]')
+      const result = { open: !!document.querySelector('[data-test="chrome-extensions-menu"]'), disabled: row?.disabled === true, title: row?.getAttribute('title') || '' }
+      document.querySelector('[data-test="chrome-extensions-btn"]')?.click()
+      await new Promise(r => setTimeout(r, 200))
+      return result
+    `)
+    check('加载失败的扩展在菜单里仍可操作（可点击停用）',
+      failMenu.open && failMenu.disabled === false && /加载|失败|worker|service/i.test(failMenu.title),
+      JSON.stringify(failMenu))
+    await ui.eval(`return await window.shopilot.extensions.setEnabled('ext_fail0001', false)`)
+    await ui.eval(`return await window.shopilot.extensions.remove('ext_fail0001')`)
+
     await ui.eval(`return await window.shopilot.extensions.setEnabled('ext_fix00001', false)`)
     await sleep(2500)
     page.close()
@@ -315,6 +369,22 @@ async function main() {
     page = await findStorePage()
     const markerBack = page ? await page.eval(`return document.documentElement.getAttribute('data-shopilot-fixture')`) : 'no-target'
     check('重新启用 → 标记恢复', markerBack === '1', String(markerBack))
+
+    // 关闭店铺再重开：persist Session 不会立刻销毁，忘记卸载会让重开时 loadExtension
+    // 报“已加载”或重复注入。这里验证关店会卸载、重开能正常恢复。
+    const closed = await ui.eval(`return await window.shopilot.browser.close(${JSON.stringify(storeId)})`)
+    await sleep(1200)
+    page.close()
+    const reopened = await ui.eval(`return await window.shopilot.browser.open(${JSON.stringify(storeId)})`)
+    await sleep(1800)
+    page = await findStorePage()
+    const markerReopen = page ? await page.eval(`return document.documentElement.getAttribute('data-shopilot-fixture')`) : 'no-target'
+    const listReopen = await ui.eval(`return await window.shopilot.extensions.list()`)
+    const fixtureReopen = listReopen.ok ? listReopen.data.items.find(item => item.id === 'ext_fix00001') : null
+    check('关闭并重开店铺后扩展重新加载（不残留已加载状态）',
+      closed.ok === true && reopened.ok === true && markerReopen === '1' &&
+        fixtureReopen?.status !== 'load_failed' && !fixtureReopen?.loadError,
+      JSON.stringify({ closed: closed.ok, reopened: reopened.ok, marker: markerReopen, status: fixtureReopen?.status, error: fixtureReopen?.loadError }))
 
     const masterOff = await ui.eval(`return await window.shopilot.extensions.setMaster(false)`)
     await sleep(2500)
@@ -344,11 +414,17 @@ async function main() {
       return {
         pane: !!document.querySelector('[data-test="settings-extensions"]'),
         openRoot: !!document.querySelector('[data-test="extensions-open-root"]'),
-        openRow: !!document.querySelector('[data-test="extensions-open-dir"]')
+        openRow: !!document.querySelector('[data-test="extensions-open-dir"]'),
+        toggleDisabled: document.querySelector('[data-test="extensions-toggle"]')?.disabled === true,
+        reloadDisabled: document.querySelector('[data-test="extensions-reload"]')?.disabled === true,
+        master: document.querySelector('[data-test="extensions-master"]')?.getAttribute('aria-pressed')
       }
     `)
     check('扩展页签提供「打开扩展目录」入口（根目录 + 单个扩展）',
       settingsUi.pane === true && settingsUi.openRoot === true && settingsUi.openRow === true,
+      JSON.stringify(settingsUi))
+    check('设置页在总开关关闭时禁用扩展启停/重载',
+      settingsUi.master === 'false' && settingsUi.toggleDisabled === true && settingsUi.reloadDisabled === true,
       JSON.stringify(settingsUi))
 
     // 「自己制作插件」全链路：模板 → 导入校验 → 复制入管理目录 → 启用 → 页面注入 → 删除。
@@ -360,6 +436,11 @@ async function main() {
       JSON.stringify(importedItem
         ? { id: importedItem.id, name: importedItem.name, status: importedItem.status }
         : imported.error))
+
+    const duplicateImport = await ui.eval(`return await window.shopilot.extensions.import()`)
+    check('同名扩展重复导入被拒绝（不产生第二份 content script）',
+      duplicateImport.ok === false && /已安装/.test(String(duplicateImport.error?.message || '')),
+      JSON.stringify(duplicateImport.error))
 
     if (importedItem) {
       await ui.eval(`return await window.shopilot.extensions.setMaster(true)`)
@@ -380,6 +461,71 @@ async function main() {
           removedTemplate.data.items.every(item => item.id !== importedItem.id),
         JSON.stringify({ count: removedTemplate.data?.items?.length }))
     }
+
+    // 每店独立 Session 的关键承诺：chrome.storage.local 不能跨店共享。
+    // 先在 A 店（前台，setTimeout 不会被后台节流）写入探针，再开 B 店读取；B 必须读到 empty。
+    // 删除自研插件会触发页面重载，先等 A 店文档与扩展脚本重新就绪。
+    let markerA = null
+    for (let i = 0; i < 20 && markerA !== '1'; i += 1) {
+      markerA = await page.eval(`return document.documentElement?.getAttribute('data-shopilot-fixture') || null`)
+      if (markerA !== '1') await sleep(250)
+    }
+    const setProbeA = await page.eval(`
+      return await new Promise(resolve => {
+        document.dispatchEvent(new Event('shopilot-fixture-storage-set'))
+        const start = Date.now()
+        const tick = () => {
+          const value = document.documentElement?.getAttribute('data-shopilot-storage')
+          if (value && value !== 'empty') return resolve(value)
+          if (Date.now() - start > 5000) return resolve(null)
+          setTimeout(tick, 100)
+        }
+        tick()
+      })
+    `)
+    const storeB = await ui.eval(`
+      return await window.shopilot.store.create({ name: '扩展隔离店B', platform: '抖店', adminUrl: 'http://127.0.0.1:${SITE}/?store=b' })
+    `)
+    if (!storeB.ok) throw new Error('创建隔离店 B 失败：' + JSON.stringify(storeB.error))
+    const openB = await ui.eval(`return await window.shopilot.browser.open(${JSON.stringify(storeB.data.id)})`)
+    const pageB = await findStorePage('?store=b')
+    await sleep(1200)
+    let markerB = null
+    for (let i = 0; i < 20 && markerB !== '1'; i += 1) {
+      markerB = pageB ? await pageB.eval(`return document.documentElement.getAttribute('data-shopilot-fixture')`) : null
+      if (markerB !== '1') await sleep(250)
+    }
+    await sleep(200)
+    const getProbeB = pageB ? await pageB.eval(`
+      return await new Promise(resolve => {
+        document.dispatchEvent(new Event('shopilot-fixture-storage-get'))
+        const start = Date.now()
+        const tick = () => {
+          const value = document.documentElement?.getAttribute('data-shopilot-storage')
+          if (value) return resolve(value)
+          if (Date.now() - start > 5000) return resolve(null)
+          setTimeout(tick, 100)
+        }
+        tick()
+      })
+    `) : null
+    check('A 店扩展 storage 写入成功，B 店读到空（按店铺 Session 隔离）',
+      openB.ok === true && markerB === '1' && !!setProbeA && getProbeB === 'empty',
+      JSON.stringify({ openB: openB.ok, markerB, setProbeA, getProbeB }))
+
+    // 插件中心按条目 key 固定 slug：重复安装是覆盖，不产生第二份。
+    const catalogFirst = await ui.eval(`return await window.shopilot.extensions.installFromCatalog('product-image-downloader')`)
+    const catalogSecond = await ui.eval(`return await window.shopilot.extensions.installFromCatalog('product-image-downloader')`)
+    const catalogItems = catalogSecond.ok
+      ? catalogSecond.data.list.items.filter(item => item.name === '商品图片下载器')
+      : []
+    check('插件中心同一插件重复安装复用固定目录（不产生第二份）',
+      catalogFirst.ok === true && catalogSecond.ok === true &&
+        catalogFirst.data.id === catalogSecond.data.id && catalogItems.length === 1,
+      JSON.stringify({ first: catalogFirst.data?.id, second: catalogSecond.data?.id, count: catalogItems.length }))
+    if (catalogSecond.ok) await ui.eval(`return await window.shopilot.extensions.remove(${JSON.stringify(catalogSecond.data.id)})`)
+    try { await ui.eval(`return await window.shopilot.browser.close(${JSON.stringify(storeB.data.id)})`) } catch { /* 收尾失败不影响断言 */ }
+    try { pageB?.close() } catch { /* ignore */ }
   } finally {
     try { page?.close() } catch { /* ignore */ }
     try { ui?.close() } catch { /* ignore */ }

@@ -25,7 +25,8 @@ const error = ref('')
 const notice = ref('')
 
 const installedCount = computed(() => extensions.value.length)
-const enabledCount = computed(() => extensions.value.filter((item) => item.enabled).length)
+/** 总开关关闭时 enabledIds 仍可能保留，但实际不会加载；计数按“真正生效”算。 */
+const enabledCount = computed(() => master.value ? extensions.value.filter((item) => item.enabled).length : 0)
 const masterOff = computed(() => !master.value)
 /** 内置目录版本 vs 本机已装清单版本：只做本地对比，不联网检查。 */
 const installedVersionById = computed(() => new Map(extensions.value.map(item => [item.id, item.version])))
@@ -42,7 +43,7 @@ const STATUS_LABEL: Record<string, string> = {
   enabled: '已启用（打开店铺后生效）',
   disabled: '未启用',
   invalid: '清单不合法',
-  load_failed: '加载失败',
+  load_failed: '加载失败（可重载/停用）',
   missing: '文件缺失'
 }
 
@@ -65,12 +66,38 @@ function statusLabel(status: string): string {
   return STATUS_LABEL[status] || status
 }
 
-function permissionLabel(item: { permissions: string[]; hostPermissions?: string[] }): string {
-  const api = item.permissions.length ? item.permissions.join(' / ') : '无声明权限'
-  const hosts = item.hostPermissions || []
-  if (!hosts.length) return api
-  const hostLabel = hosts.includes('<all_urls>') || hosts.includes('*://*/*') ? '所有站点' : hosts.slice(0, 3).join(' / ') + (hosts.length > 3 ? ` 等 ${hosts.length} 个` : '')
-  return `${api} · 站点：${hostLabel}`
+interface ExtensionPermissionView {
+  permissions: string[]
+  optionalPermissions?: string[]
+  hostPermissions?: string[]
+  optionalHostPermissions?: string[]
+  requestsHeaders?: boolean
+}
+
+function hostLabel(hosts: string[], max = 3): string {
+  if (hosts.includes('<all_urls>') || hosts.includes('*://*/*')) return '所有站点'
+  return hosts.slice(0, max).join(' / ') + (hosts.length > max ? ` 等 ${hosts.length} 个` : '')
+}
+
+function permissionLabel(item: ExtensionPermissionView): string {
+  const parts: string[] = []
+  parts.push(item.permissions.length ? item.permissions.join(' / ') : '无必选权限')
+  if (item.optionalPermissions?.length) parts.push(`可选：${item.optionalPermissions.join(' / ')}`)
+  if (item.hostPermissions?.length) parts.push(`站点：${hostLabel(item.hostPermissions)}`)
+  if (item.optionalHostPermissions?.length) parts.push(`可选站点：${hostLabel(item.optionalHostPermissions)}`)
+  return parts.join(' · ')
+}
+
+/** 悬停时给完整列表：行内为了布局只截前 3 个站点。 */
+function permissionDetail(item: ExtensionPermissionView): string {
+  const lines = [
+    `必选权限：${item.permissions.length ? item.permissions.join(', ') : '无'}`,
+    ...(item.optionalPermissions?.length ? [`可选权限：${item.optionalPermissions.join(', ')}`] : []),
+    ...(item.hostPermissions?.length ? [`可访问站点：${item.hostPermissions.join(', ')}`] : []),
+    ...(item.optionalHostPermissions?.length ? [`可选站点：${item.optionalHostPermissions.join(', ')}`] : []),
+    ...(item.requestsHeaders ? ['网络请求：声明了 webRequest / declarativeNetRequest，可能读取或改写请求头（包括 UA），与指纹档案可能冲突'] : [])
+  ]
+  return lines.join('\n')
 }
 
 function applyList(result: BrowserExtensionListResult | null | undefined): void {
@@ -158,13 +185,13 @@ function toggleMaster(): Promise<void> {
   return runAction(
     'master',
     () => window.shopilot.extensions.setMaster(next),
-    next ? '已开启浏览器扩展（新打开/重载的店铺生效）' : '已关闭浏览器扩展，已打开的店铺页已重载'
+    next ? '已开启浏览器扩展，并应用到已打开店铺页' : '已关闭浏览器扩展，已打开的店铺页已重载'
   )
 }
 
 function toggleExtension(item: BrowserExtensionItem): Promise<void> {
-  if (!master.value || item.status === 'invalid' || item.status === 'load_failed') {
-    error.value = !master.value ? '扩展总开关已关闭，请先开启' : (item.loadError || '该扩展加载失败，请先修复清单')
+  if (!master.value || item.status === 'invalid') {
+    error.value = !master.value ? '扩展总开关已关闭，请先开启' : (item.loadError || '该扩展清单不合法，请先修复')
     return Promise.resolve()
   }
   const next = !item.enabled
@@ -176,8 +203,8 @@ function toggleExtension(item: BrowserExtensionItem): Promise<void> {
 }
 
 function reloadExtension(item: BrowserExtensionItem): Promise<void> {
-  if (!master.value || item.status === 'invalid' || item.status === 'load_failed') {
-    error.value = !master.value ? '扩展总开关已关闭，请先开启' : (item.loadError || '该扩展加载失败，请先修复清单')
+  if (!master.value || item.status === 'invalid') {
+    error.value = !master.value ? '扩展总开关已关闭，请先开启' : (item.loadError || '该扩展清单不合法，请先修复')
     return Promise.resolve()
   }
   return runAction('reload:' + item.id, () => window.shopilot.extensions.reload(item.id), `已重载「${item.name}」`)
@@ -201,7 +228,8 @@ async function uninstallExtension(item: BrowserExtensionItem): Promise<void> {
   }
 }
 
-async function openDir(item?: BrowserExtensionItem): Promise<void> {  busyKey.value = 'dir:' + (item?.id || 'root')
+async function openDir(item?: BrowserExtensionItem): Promise<void> {
+  busyKey.value = 'dir:' + (item?.id || 'root')
   error.value = ''
   try {
     const result = await window.shopilot.extensions.openDir(item?.id)
@@ -280,13 +308,14 @@ onBeforeUnmount(() => { window.removeEventListener(EXTENSIONS_CHANGED_EVENT, onE
           <div class="ace-card-copy">
             <div class="ace-title-row">
               <h3>{{ entry.name }}</h3>
-              <span class="ace-version">v{{ entry.version }}</span>
-              <span v-if="entry.installed" class="ace-badge" :class="{ on: entry.enabled }">{{ entry.enabled ? '已启用' : '已安装' }}</span>
+              <span class="ace-version">v{{ entry.version }} · MV{{ entry.manifestVersion }}</span>
+              <span v-if="entry.installed" class="ace-badge" :class="{ on: master && entry.enabled }">{{ master && entry.enabled ? '已启用' : statusLabel(entry.status) }}</span>
               <span v-if="updateAvailable(entry)" class="ace-badge update" data-test="apps-plugin-update-badge">可更新 v{{ installedVersion(entry) }} → v{{ entry.version }}</span>
             </div>
             <p>{{ entry.summary }}</p>
             <div class="ace-meta">
-              <span>{{ permissionLabel(entry) }}</span>
+              <span :title="permissionDetail(entry)">{{ permissionLabel(entry) }}</span>
+              <span v-if="entry.requestsHeaders" class="ace-warn" data-test="apps-plugin-network-warning">可改请求头</span>
               <span>{{ formatBytes(entry.sizeBytes) }}</span>
               <span v-for="tag in entry.tags" :key="tag" class="ace-tag">{{ tag }}</span>
             </div>
@@ -317,13 +346,14 @@ onBeforeUnmount(() => { window.removeEventListener(EXTENSIONS_CHANGED_EVENT, onE
       </div>
       <div v-for="item in extensions" :key="item.id" class="ace-row" :data-test="'apps-plugin-row-' + item.id">
         <div class="ace-row-copy">
-          <strong>{{ item.name }} <em>v{{ item.version }}</em></strong>
-          <span>{{ statusLabel(item.status) }} · {{ permissionLabel(item) }} · {{ formatBytes(item.sizeBytes) }}</span>
-          <span v-if="item.loadError" class="ace-error">{{ item.loadError }}</span>
+          <strong>{{ item.name }} <em>v{{ item.version }} · MV{{ item.manifestVersion }}</em></strong>
+          <span :title="permissionDetail(item)">{{ statusLabel(item.status) }} · {{ permissionLabel(item) }} · {{ formatBytes(item.sizeBytes) }}</span>
+          <span v-if="item.requestsHeaders" class="ace-warn" data-test="extension-network-warning">可改请求头：可能读取或改写 UA，导致指纹验证失败</span>
+          <span v-if="item.loadError" class="ace-error" :title="item.loadError" data-test="extension-load-error">{{ item.loadError }}</span>
         </div>
-        <button type="button" class="ace-btn ghost" :disabled="!!busyKey || !master || item.status === 'invalid' || item.status === 'load_failed'" @click="toggleExtension(item)">{{ item.enabled ? '停用' : '启用' }}</button>
+        <button type="button" class="ace-btn ghost" :title="item.loadError || ''" :disabled="!!busyKey || !master || item.status === 'invalid'" @click="toggleExtension(item)">{{ item.enabled ? '停用' : '启用' }}</button>
         <button type="button" class="ace-btn ghost" :disabled="!!busyKey" @click="openDir(item)">目录</button>
-        <button type="button" class="ace-btn ghost" :disabled="!!busyKey || !master || !item.enabled || item.status === 'invalid' || item.status === 'load_failed'" @click="reloadExtension(item)">重载</button>
+        <button type="button" class="ace-btn ghost" :title="item.loadError || ''" :disabled="!!busyKey || !master || !item.enabled || item.status === 'invalid'" @click="reloadExtension(item)">重载</button>
         <button type="button" class="ace-btn danger" :data-test="'apps-plugin-remove-' + item.id" :disabled="!!busyKey" @click="uninstallExtension(item)">{{ busyKey === 'remove:' + item.id ? '卸载中…' : '卸载' }}</button>
       </div>
       <p v-if="masterOff && extensions.length" class="ace-hint">总开关关着：插件还不会加载进店铺页面。</p>
@@ -379,6 +409,7 @@ onBeforeUnmount(() => { window.removeEventListener(EXTENSIONS_CHANGED_EVENT, onE
 .ace-row-copy span{overflow:hidden;color:var(--ui-text-muted);font-size:var(--text-11);text-overflow:ellipsis;white-space:nowrap}
 .ace-note{padding:10px 0;color:var(--ui-text-muted);font-size:var(--text-12)}
 .ace-note.error,.ace-error{color:var(--danger-text)}
+.ace-warn{color:#b54708;font-size:var(--text-11);line-height:var(--leading-snug)}
 .ace-note.ok{color:var(--success-text)}
 .ace-error{font-size:var(--text-11)}
 .ace-hint{margin:8px 0 0;color:var(--ui-text-muted);font-size:var(--text-11)}

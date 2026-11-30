@@ -1,3 +1,33 @@
+# ShopPilot 0.9.62 变更说明（浏览器插件功能审查与完善）
+
+> **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。
+
+## 本次更新
+
+- **权限透明**：
+  - 扩展详情区分**必选权限 / 可选权限 / 必选站点 / 可选站点**，不再把未授权的可选权限当成已授予。
+  - `content_scripts.matches` 与 `host_permissions` 都计入可访问站点；插件中心卡片在安装前也展示站点范围。
+  - 声明 `webRequest` / `webRequestBlocking` / `declarativeNetRequest*` 时显示「可改请求头」警告，并说明可能与指纹档案冲突。
+- **多店加载与失败态**：
+  - 加载失败改为按「扩展 + 店铺」记录，不再由另一家店的成功覆盖；列表显示失败店铺数与脱敏原因。
+  - 关闭店铺时从 persist Session 卸掉已加载扩展再重开，避免残留状态导致重开报“已加载”或重复注入。
+  - 清单不合法的扩展不能通过 IPC 启用/重载；加载失败的扩展仍可停用或重载，不再只能卸载。
+  - 总开关关闭时按 Session 实际加载项卸载，目录被手动删除也能清干净。
+- **安装可靠性**：
+  - 覆盖安装先完整复制到 staging 并校验，再原子替换旧目录；复制失败不会丢掉仍可用的旧版本。
+  - 手动导入与插件中心安装统一按“同名扩展只保留一份”拒绝重复副本，避免 content script 重复注入；插件中心重复安装仍复用固定目录。
+- **设置页一致性**：总开关关闭时设置页同样禁用启停/重载，并与扩展程序页、工具栏菜单通过 `shopilot:extensions-changed` 双向同步。
+- **验收**：新增可选权限/网络权限展示、非法启用拒绝、逐店 load_failed、关店重开、同名重复导入、插件中心重复安装、A/B 店 `chrome.storage.local` 隔离等断言；截图已刷新。
+
+## 验证
+
+- `pnpm typecheck` / `pnpm typecheck:tests` / `pnpm lint:ci`：0 error；
+- `pnpm test`：162 个测试文件 / **1669 项通过**；
+- 打包产物真机验收：`extensions` **33/33**；`store-environment` **8/8**、`store-isolation` **9/9**、`browser-tools` **30/30**、`chrome-shell` **23/23** 回归通过；
+- 截图：`design/chrome-ui/live-extensions-menu.png` / `live-extensions-page.png`。
+
+---
+
 # ShopPilot 0.9.61 变更说明（审查修复：隔离、扩展、下载与浮层）
 
 > **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。

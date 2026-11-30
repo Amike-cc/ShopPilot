@@ -117,12 +117,12 @@
           <div v-for="item in extensions" :key="item.id" class="settings-field-row extension-row" :data-test="'extensions-row-' + item.id">
             <label class="extension-copy">
               <span class="extension-title">{{ item.name }} <b>v{{ item.version }}</b> <em>MV{{ item.manifestVersion }}</em></span>
-              <span class="extension-meta">{{ extensionStatusLabel(item) }} · {{ item.permissions.length ? item.permissions.join(' / ') : '无声明权限' }} · {{ formatBytes(item.sizeBytes) }}</span>
+              <span class="extension-meta">{{ extensionStatusLabel(item) }} · {{ extensionPermissionLabel(item) }} · {{ formatBytes(item.sizeBytes) }}</span>
               <span v-if="item.loadError" class="extension-error">{{ item.loadError }}</span>
             </label>
-            <button type="button" class="unified-button ghost" data-test="extensions-toggle" :disabled="extensionsBusy || item.status === 'invalid'" @click="toggleExtension(item)">{{ item.enabled ? '停用' : '启用' }}</button>
+            <button type="button" class="unified-button ghost" data-test="extensions-toggle" :title="item.loadError || ''" :disabled="extensionsBusy || !extensionsMaster || item.status === 'invalid'" @click="toggleExtension(item)">{{ item.enabled ? '停用' : '启用' }}</button>
             <button type="button" class="unified-button ghost" data-test="extensions-open-dir" :disabled="extensionsBusy" @click="openExtensionDir(item)">目录</button>
-            <button type="button" class="unified-button ghost" data-test="extensions-reload" :disabled="extensionsBusy || !item.enabled" @click="reloadExtension(item)">重载</button>
+            <button type="button" class="unified-button ghost" data-test="extensions-reload" :title="item.loadError || ''" :disabled="extensionsBusy || !extensionsMaster || !item.enabled || item.status === 'invalid'" @click="reloadExtension(item)">重载</button>
             <button type="button" class="unified-button danger" data-test="extensions-remove" :disabled="extensionsBusy" @click="removeExtension(item)">删除</button>
           </div>
         </div>
@@ -986,6 +986,14 @@ const extensionsLoading = ref(false)
 const extensionsLoaded = ref(false)
 const extensionsBusy = ref(false)
 const extensionsError = ref('')
+const EXTENSIONS_CHANGED_EVENT = 'shopilot:extensions-changed'
+function notifyExtensionsChanged(): void {
+  window.dispatchEvent(new Event(EXTENSIONS_CHANGED_EVENT))
+}
+function onExtensionsChanged(): void {
+  // 另一个入口（扩展程序页/工具栏菜单）改了状态：本页若已加载就跟着刷新。
+  if (extensionsLoaded.value && !extensionsBusy.value) void loadExtensions()
+}
 
 function extensionStatusLabel(item: BrowserExtensionItem): string {
   return ({
@@ -993,9 +1001,21 @@ function extensionStatusLabel(item: BrowserExtensionItem): string {
     enabled: '已启用（打开店铺后生效）',
     disabled: '未启用',
     invalid: '清单不合法',
-    load_failed: '加载失败',
+    load_failed: '加载失败（可重载/停用）',
     missing: '文件缺失'
   } as Record<string, string>)[item.status] || item.status
+}
+
+function extensionPermissionLabel(item: BrowserExtensionItem): string {
+  const parts = [item.permissions.length ? item.permissions.join(' / ') : '无必选权限']
+  if (item.optionalPermissions?.length) parts.push(`可选：${item.optionalPermissions.join(' / ')}`)
+  if (item.hostPermissions?.length) {
+    const hosts = item.hostPermissions
+    parts.push(`站点：${hosts.includes('<all_urls>') || hosts.includes('*://*/*') ? '所有站点' : hosts.slice(0, 3).join(' / ') + (hosts.length > 3 ? ` 等 ${hosts.length} 个` : '')}`)
+  }
+  if (item.optionalHostPermissions?.length) parts.push(`可选站点：${item.optionalHostPermissions.length} 个`)
+  if (item.requestsHeaders) parts.push('可改请求头')
+  return parts.join(' · ')
 }
 
 function applyExtensions(result: BrowserExtensionListResult | null | undefined): void {
@@ -1026,6 +1046,7 @@ async function runExtensionAction(action: () => Promise<any>, successMessage: st
     const result = await action()
     if (!result?.ok) throw new Error(responseError(result, '扩展操作失败'))
     applyExtensions(result.data as BrowserExtensionListResult)
+    notifyExtensionsChanged()
     flashSavedMessage(successMessage)
   } catch (error) {
     extensionsError.value = String((error as Error)?.message || error)
@@ -1038,7 +1059,7 @@ function toggleExtensionsMaster(): Promise<void> {
   const next = !extensionsMaster.value
   return runExtensionAction(
     () => window.shopilot.extensions.setMaster(next),
-    next ? '已开启浏览器扩展（新打开/重载的店铺生效）' : '已关闭浏览器扩展，已打开的店铺页已重载'
+    next ? '已开启浏览器扩展，并应用到已打开店铺页' : '已关闭浏览器扩展，已打开的店铺页已重载'
   )
 }
 
@@ -1051,6 +1072,7 @@ async function importExtension(): Promise<void> {
     const data = result.data as { canceled?: boolean }
     if (data?.canceled) return
     await loadExtensions()
+    notifyExtensionsChanged()
     flashSavedMessage('扩展已导入；启用后打开店铺生效')
   } catch (error) {
     extensionsError.value = String((error as Error)?.message || error)
@@ -1060,6 +1082,14 @@ async function importExtension(): Promise<void> {
 }
 
 function toggleExtension(item: BrowserExtensionItem): Promise<void> {
+  if (!extensionsMaster.value) {
+    extensionsError.value = '扩展总开关已关闭，请先开启'
+    return Promise.resolve()
+  }
+  if (item.status === 'invalid') {
+    extensionsError.value = item.loadError || '该扩展清单不合法，请先修复'
+    return Promise.resolve()
+  }
   const next = !item.enabled
   return runExtensionAction(
     () => window.shopilot.extensions.setEnabled(item.id, next),
@@ -1068,6 +1098,14 @@ function toggleExtension(item: BrowserExtensionItem): Promise<void> {
 }
 
 function reloadExtension(item: BrowserExtensionItem): Promise<void> {
+  if (!extensionsMaster.value) {
+    extensionsError.value = '扩展总开关已关闭，请先开启'
+    return Promise.resolve()
+  }
+  if (item.status === 'invalid') {
+    extensionsError.value = item.loadError || '该扩展清单不合法，请先修复'
+    return Promise.resolve()
+  }
   return runExtensionAction(() => window.shopilot.extensions.reload(item.id), `已重载「${item.name}」`)
 }
 
@@ -1813,6 +1851,7 @@ watch(homeDraft, () => { entryValidationError.value = '' }, { deep: true })
 watch(() => props.initialTab, value => { if (value) selectTab(value) })
 
 onMounted(() => {
+  window.addEventListener(EXTENSIONS_CHANGED_EVENT, onExtensionsChanged)
   // 纯渲染预览没有 preload；保持页面可见，但不要在挂载阶段直接调用不存在的桥接。
   if (!window.shopilot) return
   window.shopilot.on(EVENT_CHANNELS.UPDATE_STATUS_CHANGED, onUpdateStatus)
@@ -1825,6 +1864,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener(EXTENSIONS_CHANGED_EVENT, onExtensionsChanged)
   if (savedMessageTimer) clearTimeout(savedMessageTimer)
   window.shopilot?.off?.(EVENT_CHANNELS.UPDATE_STATUS_CHANGED, onUpdateStatus)
   window.shopilot?.off?.(EVENT_CHANNELS.UPDATE_PROGRESS, onUpdateStatus)

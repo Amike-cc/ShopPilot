@@ -19,6 +19,8 @@ describe('browser extension manifest boundary', () => {
     expect(result.manifest.manifestVersion).toBe(3)
     expect(result.manifest.hostPermissions).toEqual(['https://*.example.com/*'])
     expect(result.manifest.permissions).toEqual(['storage'])
+    expect(result.manifest.optionalPermissions).toEqual([])
+    expect(result.manifest.optionalHostPermissions).toEqual([])
     expect(result.manifest.requestsHeaders).toBe(false)
   })
 
@@ -30,7 +32,26 @@ describe('browser extension manifest boundary', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.manifest.hostPermissions).toContain('https://*.example.com/*')
+    expect(result.manifest.permissions).toEqual(['webRequest'])
     expect(result.manifest.requestsHeaders).toBe(true)
+  })
+
+  it('keeps optional permissions and optional sites separate from granted ones', () => {
+    const result = validateExtensionManifest(validManifest({
+      optional_permissions: ['tabs', 'webRequest', 'https://*.opt.example/*'],
+      optional_host_permissions: ['https://*.optional.example/*']
+    }))
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.manifest.permissions).toEqual(['storage'])
+    expect(result.manifest.optionalPermissions).toEqual(['tabs', 'webRequest'])
+    expect(result.manifest.hostPermissions).toEqual(['https://*.example.com/*'])
+    expect(result.manifest.optionalHostPermissions).toEqual([
+      'https://*.optional.example/*',
+      'https://*.opt.example/*'
+    ])
+    // 可选 webRequest 未授权前不算“已获得网络权限”
+    expect(result.manifest.requestsHeaders).toBe(false)
   })
 
   it('exposes content_scripts matches as host permissions (they can read those pages)', () => {
