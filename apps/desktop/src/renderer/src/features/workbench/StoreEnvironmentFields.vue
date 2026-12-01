@@ -1,6 +1,6 @@
 <template>
   <fieldset class="env-fields" data-test="store-env-section">
-    <legend>浏览器环境</legend>
+    <legend>浏览器环境 <button type="button" class="env-random-btn" data-test="store-env-random" :disabled="locked" title="随机生成一套独立设备指纹；语言/时区保持不变" @click="emit('randomize')">随机生成</button></legend>
     <p class="env-hint">
       {{ mode === 'create' ? '留空 = 自动生成；创建后可在店铺管理中继续修改。' : '留空 = 保持当前值；修改后对下次打开/刷新的页面生效。' }}
       <span v-if="locked">环境已锁定，需先在店铺工作台解锁后再改指纹。</span>
@@ -70,7 +70,7 @@ const props = withDefaults(defineProps<{
   mode: 'create' | 'edit'
   locked?: boolean
 }>(), { locked: false })
-const emit = defineEmits<{ 'update:modelValue': [value: StoreEnvironmentDraft] }>()
+const emit = defineEmits<{ 'update:modelValue': [value: StoreEnvironmentDraft]; randomize: [] }>()
 
 function set(key: keyof StoreEnvironmentDraft, event: Event): void {
   const value = (event.target as HTMLInputElement | HTMLSelectElement).value
@@ -86,6 +86,8 @@ function set(key: keyof StoreEnvironmentDraft, event: Event): void {
   border-radius: 10px;
 }
 .env-fields legend { padding: 0 6px; color: var(--dash-text-soft); font-size: 12px; font-weight: 600; }
+.env-random-btn { margin-left: 8px; padding: 2px 8px; border: 1px solid var(--dash-border); border-radius: 6px; background: #ffffff; color: #5b3df5; font: inherit; font-weight: 500; cursor: pointer; }
+.env-random-btn:disabled { opacity: .55; cursor: not-allowed; }
 .env-hint { margin: 0 0 4px; color: var(--dash-text-muted); font-size: 10.5px; line-height: 1.5; }
 .env-hint span { display: block; color: #b54708; }
 .env-fields label { display: flex; flex-direction: column; gap: 5px; margin: 8px 0; color: var(--dash-text-soft); font-size: 11.5px; }

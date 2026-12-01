@@ -5,6 +5,7 @@ import {
   emptyStoreEnvironment,
   fillStoreEnvironment
 } from '../../apps/desktop/src/renderer/src/features/stores/store-environment'
+import { randomStoreEnvironment } from '../../apps/desktop/src/renderer/src/features/stores/store-environment-random'
 
 const PAGE = readFileSync('apps/desktop/src/renderer/src/features/workbench/UnifiedStorePage.vue', 'utf8')
 
@@ -85,5 +86,39 @@ describe('店铺环境表单', () => {
     expect(PAGE).toContain('window.shopilot.profile.get(storeId)')
     expect(PAGE).toContain('window.shopilot.session.status(storeId)')
     expect(PAGE).toContain('skipProfile: editEnvLocked.value')
+  })
+
+  it('随机环境只换设备指纹，语言/时区/代理保持不变且能通过表单校验', () => {
+    const base = {
+      ...emptyStoreEnvironment(),
+      language: 'en-US',
+      timezone: 'America/New_York',
+      proxyId: 'proxy-1'
+    }
+    const generated = randomStoreEnvironment(base)
+    expect(generated.language).toBe('en-US')
+    expect(generated.timezone).toBe('America/New_York')
+    expect(generated.proxyId).toBe('proxy-1')
+    expect(generated.userAgent).toMatch(/^Mozilla\/5\.0 .*Chrome\/\d+\.\d+\.\d+\.\d+/)
+    expect(Number(generated.screenWidth)).toBeGreaterThan(0)
+    expect(Number(generated.screenHeight)).toBeGreaterThan(0)
+    expect(Number(generated.hardwareConcurrency)).toBeGreaterThan(0)
+    expect(generated.webglVendor).toBeTruthy()
+    expect(generated.webglRenderer).toBeTruthy()
+    expect(buildStoreEnvironmentPatch(generated).error).toBeUndefined()
+  })
+
+  it('新店默认随机环境，编辑弹窗可再次随机', () => {
+    expect(PAGE).toContain("createEnv.value = randomStoreEnvironment(emptyStoreEnvironment())")
+    expect(PAGE).toContain('function randomizeCreateEnv()')
+    expect(PAGE).toContain('function randomizeEditEnv()')
+    expect(PAGE).toContain('@randomize="randomizeCreateEnv"')
+    expect(PAGE).toContain('@randomize="randomizeEditEnv"')
+    // 连续生成应能产生不同组合（840 种组合下 12 次全相同的概率可忽略）
+    const combos = new Set(Array.from({ length: 12 }, () => {
+      const env = randomStoreEnvironment(emptyStoreEnvironment())
+      return `${env.userAgent}/${env.screenWidth}x${env.screenHeight}/${env.hardwareConcurrency}/${env.webglRenderer}`
+    }))
+    expect(combos.size).toBeGreaterThan(1)
   })
 })

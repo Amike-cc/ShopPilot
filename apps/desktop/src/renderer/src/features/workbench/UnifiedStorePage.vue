@@ -86,7 +86,7 @@
         <label>店铺名称<input v-model="form.name" data-test="unified-store-name" required placeholder="例如：美国主站" /></label>
         <label>平台<select v-model="form.platform" data-test="unified-platform"><option v-for="platform in platformDefs" :key="platform.name" :value="platform.name">{{ platform.name }}</option><option value="其他">其他（自定义平台）</option></select></label>
         <label>后台地址<input v-model="form.adminUrl" data-test="unified-admin-url" required placeholder="https://…" /></label>
-        <StoreEnvironmentFields v-model="createEnv" :proxies="environmentProxies" mode="create" />
+        <StoreEnvironmentFields v-model="createEnv" :proxies="environmentProxies" mode="create" @randomize="randomizeCreateEnv" />
         <label>标签（逗号分隔）<input v-model="form.tags" placeholder="主账号, 售后组" /></label>
         <label>营业执照主体名称（选填）<input v-model="form.licenseName" placeholder="用于发票中心分账" /></label>
         <label>统一社会信用代码（选填）<input v-model="form.licenseNo" placeholder="18 位信用代码" /></label>
@@ -120,7 +120,7 @@
         <label>后台地址<input v-model="editForm.adminUrl" data-test="store-edit-admin-url" placeholder="https://…" /></label>
         <label>标签（逗号分隔）<input v-model="editForm.tags" data-test="store-edit-tags" placeholder="主账号, 售后组" /></label>
         <p v-if="editEnvLoading" class="unified-muted" data-test="store-edit-env-loading">正在读取已保存的环境配置…</p>
-        <StoreEnvironmentFields v-model="editEnv" :proxies="environmentProxies" mode="edit" :locked="editEnvLocked" />
+        <StoreEnvironmentFields v-model="editEnv" :proxies="environmentProxies" mode="edit" :locked="editEnvLocked" @randomize="randomizeEditEnv" />
         <div class="unified-form-grid">
           <label>分组<input v-model="editForm.groupName" data-test="store-edit-group" maxlength="120" placeholder="留空 = 未分组" /></label>
           <label>负责人<input v-model="editForm.owner" data-test="store-edit-owner" maxlength="120" /></label>
@@ -210,6 +210,7 @@ import {
   type ProxyOption,
   type StoreEnvironmentDraft
 } from '../stores/store-environment'
+import { randomStoreEnvironment } from '../stores/store-environment-random'
 
 const emit = defineEmits<{ 'open-store': [storeId: string] }>()
 const ws = useWorkspaceStore()
@@ -372,9 +373,17 @@ function shortUrl(value: string) { try { return new URL(value).host } catch { re
 function statusClass(value: string) { return value === 'online' ? 'online' : ['needs_login', 'proxy_error'].includes(value) ? 'warning' : 'offline' }
 function openCreate() {
   createError.value = ''
-  createEnv.value = emptyStoreEnvironment()
+  // 新店默认带一套随机设备指纹；用户仍可手动改或再次随机。
+  createEnv.value = randomStoreEnvironment(emptyStoreEnvironment())
   createOpen.value = true
   void refreshEnvironmentProxies()
+}
+function randomizeCreateEnv(): void {
+  createEnv.value = randomStoreEnvironment(createEnv.value)
+}
+function randomizeEditEnv(): void {
+  if (editEnvLocked.value) return
+  editEnv.value = randomStoreEnvironment(editEnv.value)
 }
 function showTrash() { view.value = 'trash'; if (bridgeAvailable) void ws.refreshTrash() }
 function showArchived() { view.value = 'archived'; sortMode.value = false }
