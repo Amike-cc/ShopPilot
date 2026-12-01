@@ -29,7 +29,7 @@ describe('内置插件：达人邀约助手（daren-invite）', () => {
     const validated = validateExtensionManifest(MANIFEST)
     expect(validated.ok).toBe(true)
     if (!validated.ok) return
-    expect(validated.manifest.version).toBe('1.7.2.5')
+    expect(validated.manifest.version).toBe('1.7.2.6')
     expect(validated.manifest.permissions).not.toContain('debugger')
     expect(validated.manifest.permissions).toContain('scripting')
     expect(validated.manifest.hostPermissions).toEqual(expect.arrayContaining([
@@ -119,5 +119,17 @@ describe('内置插件：达人邀约助手（daren-invite）', () => {
     // 引擎里仅剩面板按钮这一处显式启动入口
     expect(invite.match(/engine\.start\(/g) || []).toHaveLength(0)
     expect(read('content/panel.js')).toContain('DY.engine.start()')
+  })
+
+  it('识别平台额度提示弹窗，并给单批勾选加硬超时', () => {
+    const invite = read('content/invite.js')
+    expect(invite).toContain('function dismissBlockingNotice')
+    expect(invite).toContain('已关闭平台额度提示弹窗')
+    expect(invite).toContain('平台提示已达上限')
+    expect(invite).toContain('达到上限|上限为')
+    expect(invite).toContain('const deadline = Date.now() + 120000')
+    expect(invite).toContain('单批勾选超时')
+    expect(invite).toContain('页面出现平台额度提示')
+    expect(invite).toContain('visibleBox(b, 10, 10)')
   })
 })

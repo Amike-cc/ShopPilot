@@ -113,7 +113,7 @@ window.DY = window.DY || {};
         </div>
       </details>
     </div>
-    <div class="dy-foot" title="ShopPilot 兼容模式：不使用 debugger；按钮无反应时请手动确认一次">数据仅存本地浏览器 · 遇验证码请人工处理 · 兼容模式 v1.7.2.5</div>
+    <div class="dy-foot" title="ShopPilot 兼容模式：不使用 debugger；按钮无反应时请手动确认一次">数据仅存本地浏览器 · 遇验证码请人工处理 · 兼容模式 v1.7.2.6</div>
   `;
   document.documentElement.appendChild(root);
 

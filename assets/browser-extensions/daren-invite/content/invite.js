@@ -347,6 +347,65 @@ window.DY = window.DY || {};
     return btns.find(b => (b.textContent || '').replace(/\s/g, '') === CFG.text.cancelBtn && visible(b)) || null;
   }
 
+  // 平台风控/额度提示会以居中弹窗出现（例如「本周向 LV0-LV1 的达人发起邀约带货
+  // 次数上限为 400，当前已达到上限」+「知道啦」），弹窗存在时页面点击会被遮挡。
+  // 这里主动识别并关闭，同时把对应档位标记为已用尽，避免引擎继续空转。
+  function visibleBox(el, minW = 40, minH = 20) {
+    if (!el || !el.isConnected) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < minW || r.height < minH) return false;
+    const cs = getComputedStyle(el);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
+  }
+
+  function dismissBlockingNotice() {
+    const nodes = [...document.querySelectorAll(
+      '[role="dialog"], [role="alertdialog"], [class*="modal"], [class*="Modal"], [class*="dialog"], [class*="Dialog"], [class*="notice"], [class*="Notice"]'
+    )].filter(el => {
+      if (el.closest('#dy-invite-panel') || el.closest('#dy-im-widget')) return false;
+      if (!visibleBox(el)) return false;
+      const text = (el.textContent || '').trim();
+      return text.length > 8 && /达到上限|上限为\s*\d+|知道啦|我知道了/.test(text);
+    }).sort((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      return ra.width * ra.height - rb.width * rb.height;
+    });
+    const modal = nodes[0];
+    if (!modal) return false;
+    const text = (modal.textContent || '').trim().slice(0, 500);
+    // 从提示文案里认出档位（LV0-LV1 / LV2-LV3 ...），直接按已用尽处理。
+    const bucketM = text.match(/向\s*((?:LV|lv)\d+\s*-\s*(?:LV|lv)\d+)\s*的达人/);
+    const totalM = text.match(/上限为\s*(\d+)/);
+    if (bucketM) {
+      const bucket = bucketM[1].replace(/\s/g, '').toUpperCase();
+      const total = totalM ? parseInt(totalM[1], 10) : 0;
+      const prev = DY.data.quotas.get(bucket);
+      if (prev && prev.total > 0) {
+        DY.data.quotas.set(bucket, { ...prev, used: prev.total, text: prev.text + ' · 平台提示已达上限', ts: Date.now() });
+      } else if (total > 0) {
+        DY.data.quotas.set(bucket, { used: total, total, text: '平台提示 · ' + bucket + ' 已达上限', ts: Date.now() });
+      }
+      log(`平台提示 ${bucket} 本周邀约已达上限，已跳过该档位`, 'warn');
+    }
+    const btn = [...modal.querySelectorAll('button, [role="button"]')].find(b => {
+      if (!visibleBox(b, 10, 10)) return false;
+      const t = (b.textContent || '').replace(/\s/g, '');
+      return /^(知道啦|我知道了|知道了|确定)$/.test(t);
+    });
+    if (btn) {
+      try { btn.click(); } catch (e) { /* ignore */ }
+      log('已关闭平台额度提示弹窗', 'warn');
+      return true;
+    }
+    // 有些提示只有遮罩没有可点按钮：标记出来，交给上层暂停，避免整批卡死。
+    if (/达到上限/.test(text)) {
+      log('检测到平台额度提示弹窗（未找到关闭按钮），请人工关闭后继续', 'error');
+      return false;
+    }
+    return false;
+  }
+
   function contactInputs() {
     if (IS_KS) return []; // 快手邀约抽屉无联系方式字段
     // 限定在邀约弹窗容器内,避免匹配到页面其他区域的输入框
@@ -978,7 +1037,14 @@ window.DY = window.DY || {};
       const picked = [];
       let idleRounds = 0;
       let pageFlips = 0; // 快手翻页次数上限,防止候选耗尽时无限翻页
-      for (let round = 0; round < 200 && engine.state !== 'stopping'; round++) {
+      const deadline = Date.now() + 120000; // 单批勾选硬超时:弹窗遮挡/列表不刷新时不能无限等
+      for (let round = 0; round < 200 && Date.now() < deadline && engine.state !== 'stopping'; round++) {
+        // 平台额度提示会盖住列表,导致勾选/滚动全部失效;先识别并关掉。
+        if (dismissBlockingNotice()) {
+          await engine.pSleep(600);
+          idleRounds = 0;
+          continue;
+        }
         // 数据侧候选不够时,滚动/翻页加载
         if (engine.candidates().length < need - picked.length) {
           await engine.collectMore(need - picked.length);
@@ -1014,6 +1080,7 @@ window.DY = window.DY || {};
         if (!IS_KS) scrollBottom();
         await engine.pSleep(Math.round((s.scrollWaitMs || 1500) * (0.85 + Math.random() * 0.5)));
       }
+      if (Date.now() >= deadline) log('单批勾选超时(页面弹窗/列表未继续加载),停止本批等待', 'warn');
       return picked;
     },
 
@@ -1040,6 +1107,8 @@ window.DY = window.DY || {};
         }
         if (!tr) continue;
         const text = tr.textContent || '';
+        // 平台已提示本周上限的达人不可再选;即使数据侧档位还没刷新也先跳过。
+        if (/达到上限|上限为\s*\d+|本周向.*上限/.test(text)) continue;
         let hit = null;
         for (const [nick, cand] of byNick) {
           if (text.includes(nick)) { hit = cand; break; }
@@ -1140,6 +1209,12 @@ window.DY = window.DY || {};
         if (ta) {
           if (IS_KS) engine.parseKsDailyQuota();
           return ta;
+        }
+        // 额度提示/平台通知会代替邀约抽屉出现;关掉后立即结束本批等待,
+        // 由上层暂停并提示人工确认,避免在遮罩下空等完整超时。
+        if (dismissBlockingNotice()) {
+          log('页面出现平台额度提示,已关闭弹窗;本批不再继续,请人工确认后重试', 'warn');
+          return null;
         }
         await engine.pSleep(300);
       }
@@ -1935,6 +2010,8 @@ window.DY = window.DY || {};
       const s = engine.settings;
       let consecutiveEmpty = 0; // 连续无可勾选批数(候选耗尽/配额不足时避免无限循环)
       while (engine.state === 'running') {
+        // 平台额度/风控提示可能在任何一批之间弹出;先关掉再判断配额。
+        if (dismissBlockingNotice()) await engine.pSleep(600);
         // 每日限额
         const today = await DY.store.todayCount();
         const remainingToday = Math.max(0, s.dailyLimit - today);
