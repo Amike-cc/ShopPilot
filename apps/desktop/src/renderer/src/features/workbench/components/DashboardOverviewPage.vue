@@ -72,8 +72,9 @@
         </div>
 
         <div class="ov-statusline">
-          <span :class="['ui-chip', platformOnlineTone]">{{ platformOnlineSummary }}</span>
-          <span class="ov-status-note">自动采集每 10 分钟一次；缺失字段如实显示「—」，不当成 0。</span>
+          <span :class="['ui-chip', platformOnlineTone]" :title="`${platformOnlineSummary} 个平台正常连接`">{{ platformOnlineSummary }}</span>
+          <span :class="['ui-chip', dataStale ? 'ui-chip--warning' : 'ui-chip--soft']" data-test="overview-data-age">{{ latestDataAt ? `数据 ${dataAgeLabel}` : '尚未采集' }}</span>
+          <span class="ov-status-note">{{ !latestDataAt ? '还没有采集记录，点右上角「刷新数据」开始采集。' : dataStale ? '数据较旧，点右上角「刷新数据」重新采集；缺失字段如实显示「—」。' : '自动采集每 10 分钟一次；缺失字段如实显示「—」，不当成 0。' }}</span>
           <button type="button" class="ui-btn ui-btn--ghost ui-btn--sm ov-analytics-link" @click="emit('navigate', 'analytics')">
             数据分析<AppIcon name="arrow-right" :size="13" />
           </button>
@@ -94,12 +95,12 @@
         <div class="ov-trend">
           <div class="ov-trend-head">
             <div class="ov-trend-copy">
-              <h3>销售趋势</h3>
+              <h3>销售趋势 <span class="ov-trend-scope">{{ trendScopeLabel }}</span></h3>
               <p v-if="trendPlot.length">{{ trendCaption }}</p>
             </div>
             <div v-if="trendPlot.length" class="ov-legend">
-              <span><i class="legend-dot gmv"></i>销售额</span>
-              <span><i class="legend-dot orders"></i>订单数</span>
+              <span><i class="legend-dot gmv"></i>销售额（左轴）</span>
+              <span><i class="legend-dot orders"></i>订单数（右轴）</span>
             </div>
           </div>
 
@@ -131,6 +132,9 @@
                   <template v-for="tick in chartYAxis" :key="tick.value">
                     <line x1="62" :y1="tick.y" x2="874" :y2="tick.y" />
                     <text class="chart-y-label" x="48" :y="tick.y + 4" text-anchor="end">{{ tick.label }}</text>
+                  </template>
+                  <template v-if="orderPath">
+                    <text v-for="tick in chartYAxisOrders" :key="`o-${tick.value}`" class="chart-y-label chart-y-label--right" x="882" :y="tick.y + 4" text-anchor="start">{{ tick.label }}</text>
                   </template>
                   <line v-for="point in trendPlot" :key="`v-${point.key}`" class="chart-grid-v" :x1="point.x" y1="18" :x2="point.x" y2="216" />
                 </g>
@@ -190,7 +194,8 @@ const {
   dataState, dataError, snapshotState, collectedState, hoveredPoint,
   kpiRow, deltaClass, formatNumber,
   trendPlot, chartYAxis, gmvAreaPath, orderPath, gmvPath, tooltipStyle,
-  trendCaption, trendEmptyHint,
+  trendCaption, trendEmptyHint, trendScopeLabel,
+  dataAgeLabel, dataStale, latestDataAt, chartYAxisOrders,
   platformOnlineSummary, platformOnlineTone,
   collectState, refreshLabel, refreshData, loadDashboardData, loadSnapshots, loadCollectedMetrics
 } = useDashboardOverview({
@@ -347,6 +352,12 @@ const periodLabel = computed(() => periodOptions.find(option => option.key === p
   font-size: var(--text-14);
   font-weight: var(--weight-semibold);
 }
+.ov-trend-scope {
+  margin-left: 6px;
+  color: var(--ui-text-muted);
+  font-size: var(--text-11);
+  font-weight: var(--weight-regular);
+}
 .ov-trend-copy p {
   margin: 4px 0 0;
   color: var(--ui-text-muted);
@@ -393,6 +404,9 @@ const periodLabel = computed(() => periodOptions.find(option => option.key === p
   fill: var(--ui-text-muted);
   font-size: 10.5px;
   font-family: var(--font-num);
+}
+.chart-y-label--right {
+  fill: var(--ui-text-muted);
 }
 .gmv-stop-top,
 .gmv-stop-bottom {

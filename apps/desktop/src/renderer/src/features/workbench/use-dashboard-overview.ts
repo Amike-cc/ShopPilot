@@ -143,18 +143,20 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
     .map(row => ({ row, metric: row.series[0] as SalesMetrics | undefined }))
     .filter((item): item is { row: CollectedStore; metric: SalesMetrics } => !!item.metric))
 
-  function collectedSum(pick: (metric: SalesMetrics) => number | null, scale = 1): { value: number | null; covered: number; total: number; partial: boolean } {
+  function collectedSum(pick: (metric: SalesMetrics) => number | null, scale = 1): { value: number | null; covered: number; total: number; partial: boolean; freshestAt: number | null } {
     const rows = collectedLatest.value
     let sum = 0
     let covered = 0
     let partial = false
+    let freshestAt = 0
     for (const item of rows) {
       const raw = pick(item.metric)
       if (raw === null || raw === undefined) { partial = true; continue }
       sum += raw * scale
       covered++
+      if (item.metric.collectedAt > freshestAt) freshestAt = item.metric.collectedAt
     }
-    return { value: covered ? sum : null, covered, total: collectedRows.value.length, partial }
+    return { value: covered ? sum : null, covered, total: collectedRows.value.length, partial, freshestAt: freshestAt || null }
   }
   /**
    * 与"上一个采集日"比：采集是按天原地更新，同一天多次采集之间比没有意义（差值为 0 会被误读成"没变化"）。
@@ -179,14 +181,32 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
     if (!hasCurrent || !hasPrevious || previous === 0) return null
     return ((current - previous) / Math.abs(previous)) * 100
   }
-  function collectedNote(stat: { covered: number; total: number; partial: boolean }): string {
+  function collectedNote(stat: { covered: number; total: number; partial: boolean; freshestAt?: number | null }): string {
     if (!stat.total) return '尚无采集计划'
     if (!stat.covered) return `${PERIOD_CAPTION[period.value]}未采集到该字段`
-    return `${stat.covered}/${stat.total} 家 · ${relativeTime(collectedFreshestAt.value)}${stat.partial ? ' · 部分字段' : ''}`
+    return `${stat.covered}/${stat.total} 家 · ${relativeTime(stat.freshestAt ?? null)}${stat.partial ? ' · 部分字段' : ''}`
   }
   const collectedFreshestAt = computed(() => {
     const times = collectedLatest.value.map(item => item.metric.collectedAt).filter((ts): ts is number => Number.isFinite(ts))
     return times.length ? Math.max(...times) : null
+  })
+  const latestSnapshotAt = computed(() => {
+    const times = snapshots.value.map(row => row.capturedAt).filter((ts): ts is number => Number.isFinite(ts))
+    return times.length ? Math.max(...times) : null
+  })
+  /** 页面所有来源里最新的一条时间；用于顶部“数据 x 天前”与陈旧提醒。 */
+  const latestDataAt = computed(() => {
+    const times = [collectedFreshestAt.value, latestSnapshotAt.value].filter((ts): ts is number => ts != null)
+    return times.length ? Math.max(...times) : null
+  })
+  const dataAgeLabel = computed(() => {
+    void collectedFetchedAt.value // 每 5 分钟重新加载后更新“多久前”，避免陈旧提示一直停在旧值
+    return relativeTime(latestDataAt.value)
+  })
+  const dataStale = computed(() => {
+    void collectedFetchedAt.value
+    if (!latestDataAt.value) return true
+    return Date.now() - latestDataAt.value > 30 * 60 * 1000
   })
   const collectedMoney = computed(() => collectedSum(m => m.grossSalesAmountMinor, 0.01))
   const collectedOrders = computed(() => collectedSum(m => m.paidOrderCount))
@@ -210,6 +230,7 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
     let gross = 0
     let spend = 0
     let covered = 0
+    let freshestAt = 0
     for (const item of collectedLatest.value) {
       const gmv = item.metric.grossSalesAmountMinor
       const adSpend = item.metric.adSpendMinor
@@ -217,8 +238,9 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
       gross += gmv
       spend += adSpend
       covered++
+      if (item.metric.collectedAt > freshestAt) freshestAt = item.metric.collectedAt
     }
-    return { value: covered && spend > 0 ? gross / spend : null, covered, total: collectedRows.value.length }
+    return { value: covered && spend > 0 ? gross / spend : null, covered, total: collectedRows.value.length, freshestAt: freshestAt || null }
   })
   const legacyRefundAmount = computed(() => metricAggregate('biz.refundAmount'))
   const legacyRefundOrders = computed(() => metricAggregate('biz.refundOrders'))
@@ -226,7 +248,7 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
   const kpiRow = computed<KpiRowItem[]>(() => {
     const build = (
       key: string, label: string, tone: string,
-      stat: { value: number | null; covered: number; total: number; partial: boolean },
+      stat: { value: number | null; covered: number; total: number; partial: boolean; freshestAt?: number | null },
       legacy: number | null, formatter: (value: number | null) => string,
       delta: number | null, hint: string, inverse = false
     ): KpiRowItem => {
@@ -267,7 +289,7 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
       delta: null,
       note: value === null
         ? (roi.total ? `${PERIOD_CAPTION[period.value]}缺投放花费` : '尚无采集计划')
-        : `${roi.covered}/${roi.total} 家（有花费也有成交额）`,
+        : `${roi.covered}/${roi.total} 家 · ${relativeTime(roi.freshestAt)}（有花费也有成交额）`,
       hint: '投产比 ROI = 成交金额 ÷ 投放花费，只用**同时**报了这两个字段的店铺计算（分子分母同源，不拿没有花费来源的店铺的成交额充分子）'
     }
   }
@@ -353,6 +375,13 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
     const base = `自动采集每 10 分钟一次，可在「数据分析」查看采集状态；当前口径（${PERIOD_CAPTION[period.value]}）还没有采到数据`
     return unverified.length ? `${base}。${unverified.join('、')}：数据源未验证` : base
   })
+  /** 趋势图实际时间窗与口径的关系：今日口径画的是“最近 7 天的每日总额”，不能让人误读成 7 天累计。 */
+  const trendScopeLabel = computed(() => {
+    if (period.value === 'today') return '每日总额 · 最近 7 天'
+    if (period.value === 'yesterday') return '昨日 · 最近 1 天'
+    if (period.value === '7d') return '近 7 天滚动'
+    return '近 30 天滚动'
+  })
   // 图表几何：viewBox 900×260（左侧留 y 轴刻度，底部留日期标签）
   const CHART = { left: 62, right: 874, top: 18, bottom: 216 }
   /**
@@ -403,6 +432,16 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
     return Array.from({ length: 5 }, (_, index) => ({
       value: step * index,
       // index 0 → 画布底部（值 0），index 4 → 顶部（值 4×step）：与 toY 的方向一致
+      y: CHART.bottom - (index / 4) * (CHART.bottom - CHART.top),
+      label: formatAxisMoney(step * index)
+    }))
+  })
+  /** 订单数右轴：订单线与销售额各自按自己的量纲缩放，必须有独立刻度，否则视觉比例不可比。 */
+  const chartYAxisOrders = computed(() => {
+    const values = trendPlot.value.map(point => point.orders).filter((value): value is number => value !== null)
+    const step = niceStep((values.length ? Math.max(...values) : 1) / 4)
+    return Array.from({ length: 5 }, (_, index) => ({
+      value: step * index,
       y: CHART.bottom - (index / 4) * (CHART.bottom - CHART.top),
       label: formatAxisMoney(step * index)
     }))
@@ -528,7 +567,7 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
     }
     if (collectState.running) return
     await waitForWorkspace()
-    const targets = ws.stores.filter(store => selectedPlatform.value === 'all' || store.platform === selectedPlatform.value)
+    const targets = ws.stores.filter(store => store.status !== 'archived' && (selectedPlatform.value === 'all' || store.platform === selectedPlatform.value))
     if (!targets.length) { await loadDashboardData(); return }
 
     collectState.running = true
@@ -615,7 +654,8 @@ let disposed = false
     snapshotState, snapshots, hoveredPoint,
     kpiRow, deltaClass, formatNumber,
     trendPlot, chartYAxis, gmvAreaPath, orderPath, gmvPath, tooltipStyle,
-    trendCaption, trendEmptyHint,
+    trendCaption, trendEmptyHint, trendScopeLabel,
+    dataAgeLabel, dataStale, latestDataAt, chartYAxisOrders,
     platformSyncRows, platformOnlineSummary, platformOnlineTone,
     collectState, refreshLabel, refreshData, loadDashboardData,
     loadSnapshots, loadCollectedMetrics,

@@ -5,6 +5,10 @@ const PAGE = readFileSync(
   'apps/desktop/src/renderer/src/features/workbench/components/DashboardOverviewPage.vue',
   'utf8'
 )
+const DATA = readFileSync(
+  'apps/desktop/src/renderer/src/features/workbench/use-dashboard-overview.ts',
+  'utf8'
+)
 
 describe('经营总览重构', () => {
   it('保留销售概览主线与刷新入口', () => {
@@ -36,5 +40,28 @@ describe('经营总览重构', () => {
     expect(PAGE).toContain('ov-trend-empty')
     expect(PAGE).toContain('去数据分析')
     expect(PAGE).not.toContain('暂无可用趋势数据')
+  })
+
+  it('数据陈旧时显示年龄提醒，刷新会跳过归档店', () => {
+    expect(PAGE).toContain('data-test="overview-data-age"')
+    expect(PAGE).toContain('dataStale ? \'ui-chip--warning\' : \'ui-chip--soft\'')
+    expect(DATA).toContain('const dataStale = computed(')
+    expect(DATA).toContain('Date.now() - latestDataAt.value > 30 * 60 * 1000')
+    expect(DATA).toContain('store.status !== \'archived\'')
+  })
+
+  it('每个 KPI 使用自己的最新采集时间，不用全局最新时间掩盖旧字段', () => {
+    expect(DATA).toContain('freshestAt: number | null')
+    expect(DATA).toContain('${relativeTime(stat.freshestAt ?? null)}')
+    expect(DATA).toContain('${roi.covered}/${roi.total} 家 · ${relativeTime(roi.freshestAt)}')
+  })
+
+  it('趋势图有订单数右轴，并明确今日口径画的是最近 7 天每日总额', () => {
+    expect(PAGE).toContain('chartYAxisOrders')
+    expect(PAGE).toContain('订单数（右轴）')
+    expect(PAGE).toContain('chart-y-label--right')
+    expect(DATA).toContain('const chartYAxisOrders = computed(')
+    expect(DATA).toContain('每日总额 · 最近 7 天')
+    expect(PAGE).toContain('trendScopeLabel')
   })
 })
