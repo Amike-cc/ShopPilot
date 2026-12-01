@@ -121,7 +121,7 @@
               </button>
             </div>
             <template v-else>
-              <svg class="ov-chart" viewBox="0 0 900 260" role="img" aria-label="销售额和订单数趋势图" @mouseleave="hoveredPoint = null">
+              <svg class="ov-chart" viewBox="0 0 920 260" role="img" aria-label="销售额和订单数趋势图" @mouseleave="hoveredPoint = null">
                 <defs>
                   <linearGradient id="gmv-fill" x1="0" x2="0" y1="0" y2="1">
                     <stop class="gmv-stop-top" offset="0" stop-opacity=".18" />
@@ -142,7 +142,7 @@
                 <path v-if="orderPath" :d="orderPath" class="chart-line order-line" />
                 <path v-if="gmvPath" :d="gmvPath" class="chart-line gmv-line" />
                 <g v-for="point in trendPlot" :key="point.key">
-                  <text class="chart-x-label" :x="point.x" y="244" text-anchor="middle">{{ point.label }}</text>
+                  <text v-if="point.showLabel" class="chart-x-label" :x="point.x" y="244" text-anchor="middle">{{ point.label }}</text>
                   <circle v-if="point.gmvY !== null" class="chart-point gmv-point" :cx="point.x" :cy="point.gmvY" r="3" @mouseenter="hoveredPoint = point" />
                   <circle v-if="point.ordersY !== null" class="chart-point order-point" :cx="point.x" :cy="point.ordersY" r="2.6" @mouseenter="hoveredPoint = point" />
                 </g>

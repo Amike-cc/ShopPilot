@@ -60,8 +60,26 @@ describe('经营总览重构', () => {
     expect(PAGE).toContain('chartYAxisOrders')
     expect(PAGE).toContain('订单数（右轴）')
     expect(PAGE).toContain('chart-y-label--right')
+    expect(PAGE).toContain('viewBox="0 0 920 260"')
     expect(DATA).toContain('const chartYAxisOrders = computed(')
     expect(DATA).toContain('每日总额 · 最近 7 天')
     expect(PAGE).toContain('trendScopeLabel')
+  })
+
+  it('快速切换口径有请求序号防串档，归档店铺不参与快照/KPI/平台统计', () => {
+    expect(DATA).toContain('collectedLoadSeq')
+    expect(DATA).toContain('if (seq !== collectedLoadSeq) return')
+    expect(DATA).toContain('snapshotLoadSeq')
+    expect(DATA).toContain('activeStores.value.map(async store =>')
+    expect(DATA).toContain('store.status !== \'archived\'')
+    expect(DATA).toContain('activeStores.value.length || snapshots.value.length')
+  })
+
+  it('30 天趋势会抽稀横轴标签，平台筛选失效时回落全部平台', () => {
+    expect(DATA).toContain('const labelEvery = points.length <= 8 ? 1 : Math.ceil(points.length / 8)')
+    expect(DATA).toContain('showLabel: index === 0 || index === points.length - 1 || index % labelEvery === 0')
+    expect(PAGE).toContain('v-if="point.showLabel"')
+    expect(DATA).toContain('watch(platformOptions, options =>')
+    expect(DATA).toContain("selectedPlatform.value = 'all'")
   })
 })

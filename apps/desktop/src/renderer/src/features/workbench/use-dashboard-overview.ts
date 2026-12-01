@@ -47,6 +47,7 @@ export async function waitForWorkspaceReady(ws: ReturnType<typeof useWorkspaceSt
 
 export function useDashboardOverview(options: DashboardOverviewOptions) {
   const ws = useWorkspaceStore()
+  const activeStores = computed(() => ws.stores.filter(store => store.status !== 'archived'))
 
   const numeric = (value: unknown): number | null => {
     if (typeof value === 'number' && Number.isFinite(value)) return value
@@ -70,7 +71,7 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
   const snapshotPartial = ref(false)
   const snapshots = ref<SnapshotRow[]>([])
   const hoveredPoint = ref<any | null>(null)
-  let loadingSnapshots = false
+  let snapshotLoadSeq = 0
   let stopStoreWatch: (() => void) | null = null
 
   // 周期页签：只保留采集真实提供的四种口径。没有日期选择器就不要放「自定义日期」
@@ -100,6 +101,7 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
   const collectedStores = ref<CollectedStore[]>([])
   const collectedState = ref<LoadState>('loading')
   const collectedFetchedAt = ref<number | null>(null)
+  let collectedLoadSeq = 0
   /** 平台筛选：任务快照与自动采集任一有该平台就列出，避免只有自动采集时下拉框为空。 */
   const platformOptions = computed(() => [...new Set([
     ...snapshots.value.map(item => item.platform),
@@ -117,23 +119,28 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
   }
 
   async function loadCollectedMetrics() {
+    const seq = ++collectedLoadSeq
     collectedState.value = 'loading'
     try {
       await waitForWorkspace()
       const periodType = PERIOD_TO_TYPE[period.value]
       // 计划列表带每店的采集状态/原因（拼多多=来源未验证就是从这里来的），一次调用即可
       const plansRes = await window.shopilot.salesMetrics.plans()
-      const plans = (plansRes.ok ? (plansRes.data?.items || []) : []) as SalesMetricsPlanView[]
+      const activeIds = new Set(activeStores.value.map(store => store.id))
+      const plans = ((plansRes.ok ? (plansRes.data?.items || []) : []) as SalesMetricsPlanView[])
+        .filter(plan => activeIds.has(plan.storeId))
       const settled = await Promise.allSettled(plans.map(async plan => {
         const listRes = await window.shopilot.salesMetrics.list({ storeId: plan.storeId, periodType, pageSize: 120 })
         const series = (listRes.ok ? (listRes.data?.items || []) : []) as SalesMetrics[]
         return { storeId: plan.storeId, storeName: plan.storeName, platform: plan.platform, plan, series } as CollectedStore
       }))
+      // 用户快速切换口径时，早发出的请求可能后返回；只让最后一次请求写状态，避免串档。
+      if (seq !== collectedLoadSeq) return
       collectedStores.value = settled.filter((r): r is PromiseFulfilledResult<CollectedStore> => r.status === 'fulfilled').map(r => r.value)
       collectedFetchedAt.value = Date.now()
       collectedState.value = collectedStores.value.some(row => row.series.length) ? 'ready' : 'empty'
     } catch {
-      collectedState.value = 'error'
+      if (seq === collectedLoadSeq) collectedState.value = 'error'
     }
   }
 
@@ -191,7 +198,10 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
     return times.length ? Math.max(...times) : null
   })
   const latestSnapshotAt = computed(() => {
-    const times = snapshots.value.map(row => row.capturedAt).filter((ts): ts is number => Number.isFinite(ts))
+    const times = snapshots.value
+      .filter(row => selectedPlatform.value === 'all' || row.platform === selectedPlatform.value)
+      .map(row => row.capturedAt)
+      .filter((ts): ts is number => Number.isFinite(ts))
     return times.length ? Math.max(...times) : null
   })
   /** 页面所有来源里最新的一条时间；用于顶部“数据 x 天前”与陈旧提醒。 */
@@ -401,11 +411,14 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
     const gmvValues = points.map(point => point.gmv).filter((value): value is number => value !== null)
     const orderValues = points.map(point => point.orders).filter((value): value is number => value !== null)
     const span = CHART.right - CHART.left
+    const labelEvery = points.length <= 8 ? 1 : Math.ceil(points.length / 8)
     return points.map((point, index) => ({
       ...point,
       x: points.length <= 1 ? (CHART.left + CHART.right) / 2 : CHART.left + (index / (points.length - 1)) * span,
       gmvY: toY(point.gmv, gmvValues),
-      ordersY: toY(point.orders, orderValues)
+      ordersY: toY(point.orders, orderValues),
+      // 30 天趋势不能把 30 个日期全挤在横轴上：最多显示 8 个 + 首尾。
+      showLabel: index === 0 || index === points.length - 1 || index % labelEvery === 0
     }))
   })
   const pathFor = (key: 'gmvY' | 'ordersY') => trendPlot.value.filter(point => point[key] !== null).map((point, index) => `${index ? 'L' : 'M'} ${point.x} ${point[key]}`).join(' ')
@@ -413,7 +426,7 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
   const orderPath = computed(() => pathFor('ordersY'))
   const areaFor = (path: string) => path ? `${path} L ${CHART.right} ${CHART.bottom} L ${CHART.left} ${CHART.bottom} Z` : ''
   const gmvAreaPath = computed(() => areaFor(gmvPath.value))
-  const tooltipStyle = computed(() => hoveredPoint.value ? { left: `${Math.min(80, Math.max(8, (hoveredPoint.value.x / 900) * 100))}%` } : {})
+  const tooltipStyle = computed(() => hoveredPoint.value ? { left: `${Math.min(80, Math.max(8, (hoveredPoint.value.x / 920) * 100))}%` } : {})
   /** Y 轴刻度按销售额取整成 4 档（1/2/2.5/5×10ⁿ），与设计稿的「0/10万/20万…」同一读法 */
   function niceStep(raw: number): number {
     const base = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1))))
@@ -466,9 +479,9 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
     // preload bridge. Keep the dashboard mounted in that mode; the desktop path
     // still receives the configured platform list from preload as before.
     const configuredPlatforms = ((window as Window & { shopilot?: Window['shopilot'] }).shopilot?.platforms || []) as Array<{ name: string }>
-    const names = [...new Set([...configuredPlatforms.map(platform => platform.name), ...ws.stores.map(store => store.platform)])]
+    const names = [...new Set([...configuredPlatforms.map(platform => platform.name), ...activeStores.value.map(store => store.platform)])]
     return names.map(name => {
-      const stores = ws.stores.filter(store => store.platform === name)
+      const stores = activeStores.value.filter(store => store.platform === name)
       // "最近同步"优先取**自动采集**的时间：那才是这个平台真正的同步动作。
       // 用 plan.lastSuccessAt（最近一次成功采集，**不限口径**）—— 否则抖店只采"今日"、
       // 用户选了"近 7 天"时就查不到采集数据，界面会退回显示 9 月的旧任务快照，看起来像"没在同步"。
@@ -491,7 +504,7 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
           ? `自动采集 ${relativeTime(Math.max(...collectedTimes))}`
           : (latestSnapshot ? `任务快照 ${formatTime(latestSnapshot.capturedAt)}` : '尚未同步'))
       return { name, count: stores.length, state, stateLabel: state === 'login' ? '登录失效' : state === 'offline' ? '部分离线' : state === 'online' ? '正常运行' : '未连接', lastSync }
-    }).filter(row => row.count > 0 || ws.stores.length === 0)
+    }).filter(row => row.count > 0 || activeStores.value.length === 0)
   })
 
   async function waitForWorkspace() {
@@ -499,21 +512,22 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
   }
 
   async function loadSnapshots() {
-    if (loadingSnapshots) return
-    loadingSnapshots = true; snapshotState.value = 'loading'
+    const seq = ++snapshotLoadSeq
+    snapshotState.value = 'loading'
     try {
       await waitForWorkspace()
-      const settled = await Promise.allSettled(ws.stores.map(async store => {
+      const settled = await Promise.allSettled(activeStores.value.map(async store => {
         const response = await window.shopilot.snapshot.list(store.id, 60)
         if (!response.ok) throw new Error(response.error.message)
         return (response.data || []).map((item: any) => ({ ...item, storeId: store.id, storeName: store.name, platform: store.platform })) as SnapshotRow[]
       }))
+      if (seq !== snapshotLoadSeq) return
       const succeeded = settled.filter((item): item is PromiseFulfilledResult<SnapshotRow[]> => item.status === 'fulfilled')
       const failed = settled.filter(item => item.status === 'rejected')
       snapshots.value = succeeded.flatMap(item => item.value)
       snapshotPartial.value = succeeded.length > 0 && failed.length > 0
       snapshotState.value = failed.length === settled.length && settled.length > 0 ? 'error' : snapshots.value.length ? 'ready' : 'empty'
-    } catch { snapshotState.value = 'error' } finally { loadingSnapshots = false }
+    } catch { if (seq === snapshotLoadSeq) snapshotState.value = 'error' }
   }
 
   async function loadDashboardData() {
@@ -522,7 +536,7 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
     try {
       await waitForWorkspace()
       await Promise.all([loadSnapshots(), loadCollectedMetrics()])
-      dataState.value = ws.stores.length || snapshots.value.length || collectedStores.value.length ? 'ready' : 'empty'
+      dataState.value = activeStores.value.length || snapshots.value.length || collectedStores.value.length ? 'ready' : 'empty'
     } catch (error: any) {
       dataState.value = 'error'; dataError.value = error?.message || '概览数据读取失败'
     }
@@ -615,6 +629,10 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
   // 口径（今日/近 7 天/近 30 天）与平台筛选变了就重新取采集数据：
   // 不同口径的采集行不能混用（近 7 天滚动值当日增量相加会虚高），必须回主进程重查。
   watch([period, selectedPlatform], () => { void loadCollectedMetrics() })
+  // 平台筛选值如果因为店铺归档/数据源变化从选项里消失，回落到全部平台，避免空白筛选。
+  watch(platformOptions, options => {
+    if (selectedPlatform.value !== 'all' && !options.includes(selectedPlatform.value)) selectedPlatform.value = 'all'
+  })
   // 采集每 10 分钟一轮：停在总览页时定时刷新一次，用户不用手动点"刷新数据"
   let collectedTimer: number | undefined
 /** 组件是否已卸载：await 之后的收尾（定时器/事件订阅）据此放弃。 */
