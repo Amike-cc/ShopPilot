@@ -100,7 +100,7 @@ window.DY = window.DY || {};
       <div class="dy-mini-row"><span class="dy-tip">运行日志</span><span class="dy-link" id="dyCopyDiag">复制诊断信息</span></div>
       <div id="dyLogs" class="dy-logs"></div>
     </div>
-    <div class="dy-foot">数据仅存本地浏览器 · 遇验证码请人工处理 · ShopPilot 兼容版 v1.7.2.2</div>
+    <div class="dy-foot">数据仅存本地浏览器 · 遇验证码请人工处理 · ShopPilot 兼容版 v1.7.2.3</div>
   `;
   document.documentElement.appendChild(root);
 
@@ -372,6 +372,9 @@ window.DY = window.DY || {};
         await DY.store.saveSettings(patch);
         await DY.engine.reloadSettings();
         refreshToday();
+        // 设置落库并重载后必须立刻刷新候选数：否则 storage.onChanged 会先用旧设置
+        // 刷一次计数，界面停在“上一次筛选”的结果（实测 onlyContact/粉丝数会差一步）。
+        DY.events.emit('data', { count: DY.data.count() });
       }, 400);
     };
     for (const [sel] of setBindings) root.querySelector(sel).addEventListener('input', () => save(sel));
@@ -384,19 +387,23 @@ window.DY = window.DY || {};
       for (const [sel, key] of setBindings) {
         const node = root.querySelector(sel);
         if (!node || next[key] === undefined) continue;
+        // 防抖窗口内还没落库的本地点击/输入优先：否则上一次 save 的回声会把刚清空的
+        // 关键词/刚改的粉丝数写回去（实测清空关键词后又被旧值覆盖）。
+        if (pendingSels.has(sel)) continue;
         if (document.activeElement === node) continue;
         let v = next[key];
         if (key.endsWith('Ms') && v !== '' && v != null) v = (v / 1000).toFixed(v < 1000 ? 1 : 0);
         if (String(node.value) !== String(v)) node.value = v;
       }
       const oc = root.querySelector('#dyOnlyContact');
-      if (oc && next.onlyWithContact !== undefined && document.activeElement !== oc) oc.checked = next.onlyWithContact !== false;
+      if (oc && next.onlyWithContact !== undefined && !pendingSels.has('#dyOnlyContact') && document.activeElement !== oc) oc.checked = next.onlyWithContact !== false;
       const hz = root.querySelector('#dyHumanize');
-      if (hz && next.humanize !== undefined && document.activeElement !== hz) hz.checked = next.humanize !== false;
-      // 外部修改后同步拟人节奏配置到引擎(异步,失败忽略)
-      try { DY.engine.reloadSettings(); } catch (e) { /* ignore */ }
+      if (hz && next.humanize !== undefined && !pendingSels.has('#dyHumanize') && document.activeElement !== hz) hz.checked = next.humanize !== false;
+      // 外部修改后同步拟人节奏配置到引擎；等重载完成再刷新，避免旧 settings 抢先算候选数。
+      void DY.engine.reloadSettings()
+        .then(() => DY.events.emit('data', { count: DY.data.count() }))
+        .catch(() => {})
       syncProductModeUI();
-      DY.events.emit('data', { count: DY.data.count() });
     });
   }
 

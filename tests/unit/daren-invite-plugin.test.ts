@@ -29,7 +29,7 @@ describe('内置插件：达人邀约助手（daren-invite）', () => {
     const validated = validateExtensionManifest(MANIFEST)
     expect(validated.ok).toBe(true)
     if (!validated.ok) return
-    expect(validated.manifest.version).toBe('1.7.2.2')
+    expect(validated.manifest.version).toBe('1.7.2.3')
     expect(validated.manifest.permissions).not.toContain('debugger')
     expect(validated.manifest.permissions).toContain('scripting')
     expect(validated.manifest.hostPermissions).toEqual(expect.arrayContaining([
@@ -79,5 +79,17 @@ describe('内置插件：达人邀约助手（daren-invite）', () => {
     expect(read('content/panel.js')).toContain('必要时手动确认')
     expect(read('popup.html')).toContain('ShopPilot 兼容版')
     expect(read('popup.html')).toContain('不使用 debugger')
+  })
+
+  it('筛选落库后刷新候选数；原生类目走 quick-filter 且能清空/恢复', () => {
+    const panel = read('content/panel.js')
+    expect(panel).toContain('pendingSels.has(sel)')
+    expect(panel).toContain("DY.events.emit('data', { count: DY.data.count() })")
+    const invite = read('content/invite.js')
+    expect(invite).toContain('async clickNativeCate')
+    expect(invite).toContain('.square-filter-item, .aurora-form-item')
+    expect(invite).toContain("replace(/\\s/g, '') === '\\u641c\\u7d22'")
+    expect(invite).toContain('filterBackup')
+    expect(invite).toContain('aurora-select-item-option')
   })
 })

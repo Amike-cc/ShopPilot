@@ -696,13 +696,50 @@ window.DY = window.DY || {};
 
     // ---- 页面原生筛选 ----
     async clickNativeType(label) {
-      const tabs = [...document.querySelectorAll('[role="tab"]')].filter(t => visible(t) && (t.textContent || '').trim() === label);
-      if (!tabs.length) return false;
+      const wanted = (label || '').trim() || '\u5168\u90e8\u8fbe\u4eba';
+      const all = [...document.querySelectorAll('[role="tab"], button')].filter(t =>
+        visible(t) && !t.closest('#dy-invite-panel') && (t.textContent || '').trim() === wanted
+      );
+      if (!all.length) return false;
       await human.tickEngine(); // 拟人节奏:切换筛选标签前停顿
-      tabs[0].click();
+      (all.find(t => t.getAttribute('role') === 'tab') || all[0]).click();
       return true;
     },
-    // 主推类目:填搜索框 → 轮询等建议下拉 → 点击类目建议项(触发带 query 的服务端搜索);失败自动重试
+    /**
+     * 主推类目 = 页面 quick-filter 里的原生类目按钮。
+     * 旧实现往搜索框输入类目再点下拉建议；当前达人广场的下拉会把创作者
+     * 「智能家居-沐心」当成搜索词写进输入框，导致捕获为 0、清空也清不掉。
+     */
+    async clickNativeCate(label) {
+      const wanted = (label || '').trim();
+      const norm = s => String(s || '').replace(/\s/g, '');
+      const labelNode = [...document.querySelectorAll('*')].find(e =>
+        e.childElementCount === 0 && (e.textContent || '').trim() === '\u4e3b\u63a8\u7c7b\u76ee' && !e.closest('#dy-invite-panel')
+      );
+      const scope = labelNode?.closest('.square-filter-item, .aurora-form-item') || document;
+      const buttons = [...scope.querySelectorAll('button')].filter(b =>
+        visible(b) && !b.closest('#dy-invite-panel') && norm(b.textContent) === norm(wanted || '\u5168\u90e8')
+      );
+      if (!buttons.length) return false;
+      // 先清掉搜索框里可能残留的旧 query（旧版点击建议会写入“智能家居-沐心”）。
+      // 不清的话，类目按钮 + 搜索会把旧创作者名一起带上。
+      const input = [...document.querySelectorAll('input')].find(i => visible(i) && (i.placeholder || '').includes('\u4e3b\u63a8\u7c7b\u76ee'));
+      if (input) {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        setter.call(input, '');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      await human.tickEngine();
+      buttons[0].click();
+      // 类目按钮只改表单状态，必须再点「搜索」才会发起列表请求。
+      await engine.pSleep(350);
+      const searchBtn = [...document.querySelectorAll('button')].find(b =>
+        visible(b) && (b.textContent || '').replace(/\s/g, '') === '\u641c\u7d22'
+      );
+      if (searchBtn) searchBtn.click();
+      return true;
+    },
+    // 主推类目:保留搜索框建议作为没有 quick-filter 按钮时的兜底
     async searchCategory(cate) {
       for (let attempt = 0; attempt < 2; attempt++) {
         const r = await engine.searchCategoryOnce(cate);
@@ -737,13 +774,12 @@ window.DY = window.DY || {};
         return true;
       }
       // 轮询等待建议下拉出现(建议接口有延迟)
-      // 注意:排除插件面板与原生筛选区(quick-filter)内的同名 chip,只认下拉建议项
-      const findSug = () => [...document.querySelectorAll('*')].filter(e => {
-        if (e.childElementCount > 0) return false;
-        if (e.closest && e.closest('#dy-invite-panel')) return false;
-        if (e.closest && e.closest('[class*="quick-filter"]')) return false;
-        if ((e.textContent || '').trim() !== name) return false;
-        const r = e.getBoundingClientRect();
+      // 只认“选项文本恰好等于类目”的 aurora-select 项；创作者建议项通常带
+      // 粉丝数/类目后缀（如“智能家居-沐心 7,104 粉丝”），不能拿来当类目。
+      const findSug = () => [...document.querySelectorAll('.aurora-select-item-option')].filter(option => {
+        if (option.closest && option.closest('#dy-invite-panel')) return false;
+        if ((option.textContent || '').trim() !== name) return false;
+        const r = option.getBoundingClientRect();
         return r.width > 0 && r.y > ir.y && r.y < ir.y + 320;
       });
       let sug = [];
@@ -766,16 +802,24 @@ window.DY = window.DY || {};
     },
     async applyNativeFilters(opts) {
       opts = opts || {};
-      let changed = false;
       const result = {};
-      if (opts.cate !== undefined && opts.cate !== null && opts.cate !== '') changed = true;
-      if (opts.type) changed = true;
-      if (changed) DY.data.clear(); // 先清旧数据,再触发新筛选
-      if (opts.cate !== undefined && opts.cate !== null && opts.cate !== '') {
-        result.cate = await engine.searchCategory(opts.cate);
+      const typeValue = opts.type === undefined || opts.type === null ? undefined : String(opts.type || '').trim();
+      // 只对“达人类型”清数据：类目可以靠数据侧 exact match 过滤旧数据，清了反而
+      // 在页面不重新请求时变成 0。类型切换前把全量备份下来，切回「全部达人」时恢复，
+      // 避免当前版本点“全部达人”不触发新请求导致已捕获数据直接归零。
+      if (typeValue) {
+        if (!DY.data.filterBackup || !DY.data.filterBackup.length) DY.data.filterBackup = DY.data.all();
+        DY.data.clear();
+      } else if (typeValue === '') {
+        const backup = DY.data.filterBackup || [];
+        if (backup.length) DY.data.add(backup);
       }
-      if (opts.type) {
-        result.type = await engine.clickNativeType(opts.type);
+      if (opts.cate !== undefined && opts.cate !== null) {
+        result.cate = await engine.clickNativeCate(opts.cate);
+        if (!result.cate && opts.cate) result.cate = await engine.searchCategory(opts.cate);
+      }
+      if (typeValue !== undefined) {
+        result.type = await engine.clickNativeType(typeValue);
       }
       DY.events.emit('data', { count: DY.data.count() });
       return result;
