@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "抖店&快手达人邀约助手",
-  "version": "1.7.2.4",
+  "version": "1.7.2.5",
   "description": "抖店/快手达人广场（ShopPilot 兼容版：无 debugger/MAIN world）批量邀约助手:达人采集筛选、批量/逐个邀约(拟人化风控节奏)、同行合作参考逐个邀约、IM按等级自动回复+商品卡自动发送、建联权益实时显示、实时运行日志",
   "minimum_chrome_version": "111",
   "permissions": [

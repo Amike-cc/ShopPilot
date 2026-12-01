@@ -29,7 +29,7 @@ describe('内置插件：达人邀约助手（daren-invite）', () => {
     const validated = validateExtensionManifest(MANIFEST)
     expect(validated.ok).toBe(true)
     if (!validated.ok) return
-    expect(validated.manifest.version).toBe('1.7.2.4')
+    expect(validated.manifest.version).toBe('1.7.2.5')
     expect(validated.manifest.permissions).not.toContain('debugger')
     expect(validated.manifest.permissions).toContain('scripting')
     expect(validated.manifest.hostPermissions).toEqual(expect.arrayContaining([
@@ -103,5 +103,21 @@ describe('内置插件：达人邀约助手（daren-invite）', () => {
     expect(invite).toContain("replace(/\\s/g, '') === '\\u641c\\u7d22'")
     expect(invite).toContain('filterBackup')
     expect(invite).toContain('aurora-select-item-option')
+  })
+
+  it('页面加载绝不自动续跑，每日额度按剩余量截断', () => {
+    const invite = read('content/invite.js')
+    expect(invite).toContain('ShopPilot 版绝不自动续跑')
+    const start = invite.indexOf('ShopPilot 版绝不自动续跑')
+    const end = invite.indexOf('// ============ IM', start)
+    const autoBlock = invite.slice(start, end)
+    expect(autoBlock).toContain("engine.state = 'paused'")
+    expect(autoBlock).toContain('未自动恢复')
+    expect(autoBlock).not.toContain('engine.start')
+    expect(autoBlock).not.toContain('setTimeout')
+    expect(invite).toContain('Math.max(1, Math.min(s.rowsPerBatch, remainingToday))')
+    // 引擎里仅剩面板按钮这一处显式启动入口
+    expect(invite.match(/engine\.start\(/g) || []).toHaveLength(0)
+    expect(read('content/panel.js')).toContain('DY.engine.start()')
   })
 })

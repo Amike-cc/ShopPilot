@@ -1,10 +1,10 @@
-# daren-invite 1.7.2.4（达人邀约助手）适配说明
+# daren-invite 1.7.2.5（达人邀约助手）适配说明
 
 ## 来源
 
 - 用户提供：`达人邀约插件_源码_v1.7.2.zip`
 - 原版：MV3，`permissions: ["storage", "tabs", "debugger"]`，`content/bridge.js` 使用 `world: "MAIN"`。
-- 内置版版本号：`1.7.2.4`（manifest name 保持原样，便于识别为同一插件）。
+- 内置版版本号：`1.7.2.5`（manifest name 保持原样，便于识别为同一插件）。
 
 ## 为什么不能直接上架原版
 
@@ -36,6 +36,12 @@ ShopPilot 扩展安全边界会拒绝两类能力：
    - 两个 content script 都是 isolated world；
    - `web_accessible_resources` 只暴露 `content/bridge.js` 给
      `https://buyin.jinritemai.com/*` 与 `https://*.kwaixiaodian.com/*`。
+
+4. **禁止自动续跑（1.7.2.5 安全修复）**
+   - 原版在页面加载时读取 `dy_running` 后直接 `engine.start()`；应用重启、多个达人页或历史遗留标记都可能在无人确认时继续批量发送真实邀约。
+   - 本版改为：页面加载/刷新/跳转后如发现未完成任务，只清掉标记并把状态置为「已暂停 · 需人工确认」，必须由用户点击「继续」才会重新执行。
+   - 暂停/停止/主循环退出都会清除 `dy_running`；唯一启动入口是面板「开始/继续」按钮。
+   - 批量模式按「今日剩余额度」截断本批勾选数量，修复 300 上限却按 40 条整批发到 320 的超额问题。
 
 ## 验证
 

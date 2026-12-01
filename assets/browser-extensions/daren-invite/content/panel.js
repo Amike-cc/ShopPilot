@@ -113,7 +113,7 @@ window.DY = window.DY || {};
         </div>
       </details>
     </div>
-    <div class="dy-foot" title="ShopPilot 兼容模式：不使用 debugger；按钮无反应时请手动确认一次">数据仅存本地浏览器 · 遇验证码请人工处理 · 兼容模式 v1.7.2.4</div>
+    <div class="dy-foot" title="ShopPilot 兼容模式：不使用 debugger；按钮无反应时请手动确认一次">数据仅存本地浏览器 · 遇验证码请人工处理 · 兼容模式 v1.7.2.5</div>
   `;
   document.documentElement.appendChild(root);
 
@@ -154,14 +154,18 @@ window.DY = window.DY || {};
   const stateText = { idle: '待机', running: '执行中', paused: '已暂停', stopping: '停止中' };
   function refreshState() {
     const s = DY.engine.state;
-    root.querySelector('#dyState').textContent = stateText[s] || s;
+    const reason = DY.engine.pauseReason || '';
+    const manual = s === 'paused' && /人工确认|手动|请回到/.test(reason);
+    root.querySelector('#dyState').textContent = manual
+      ? `${stateText[s] || s} · 需人工确认`
+      : (stateText[s] || s);
     root.querySelector('#dyState').className = s === 'running' ? 'dy-green' : (s === 'paused' ? 'dy-orange' : '');
     root.querySelector('#dyStart').disabled = s === 'running';
     root.querySelector('#dyStart').textContent = s === 'paused' ? '▶ 继续' : '▶ 开始邀约';
     root.querySelector('#dyPause').style.display = s === 'running' ? '' : 'none';
     root.querySelector('#dyStop').disabled = s === 'idle';
     const pr = root.querySelector('#dyState');
-    pr.title = DY.engine.pauseReason || '';
+    pr.title = reason;
   }
   function refreshCounters() {
     const cands = DY.engine.candidates ? DY.engine.candidates().length : 0;

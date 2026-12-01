@@ -2,7 +2,7 @@
 
 双平台达人批量邀约工具,覆盖抖音(巨量百应·达人广场)与快手(好物联盟·达人广场),支持**同行合作参考逐个邀约**、批量/逐个两种邀约模式、建联权益实时显示、实时运行日志。全部数据仅存本地浏览器。
 
-> **ShopPilot 兼容版 v1.7.2.4**：已移除 `debugger` 权限与 `world:"MAIN"` 内容脚本；可信点击/输入/滚动改为 DOM 事件兜底，主世界 bridge 在 CSP 拦截时退回 `chrome.scripting`。详见 `assets/browser-extensions/daren-invite.PATCH.md`。合成事件没有 `isTrusted`，部分平台按钮可能需要人工点一次。
+> **ShopPilot 兼容版 v1.7.2.5**：已移除 `debugger` 权限与 `world:"MAIN"` 内容脚本；可信点击/输入/滚动改为 DOM 事件兜底，主世界 bridge 在 CSP 拦截时退回 `chrome.scripting`。页面刷新/跳转/应用重启后不会自动续发邀约，必须人工点击「继续」。详见 `assets/browser-extensions/daren-invite.PATCH.md`。合成事件没有 `isTrusted`，部分平台按钮可能需要人工点一次。
 
 ## 安装
 

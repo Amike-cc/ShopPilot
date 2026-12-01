@@ -574,7 +574,7 @@ window.DY = window.DY || {};
       engine._ksSentSinceRest = 0; // 快手单发长休息计数:新任务重置
       engine.state = 'running';
       engine.pauseReason = '';
-      DY.store.setRunning(true); // 运行标记:页面跳转/刷新后自动恢复
+      DY.store.setRunning(true); // 运行标记:页面刷新/应用重启后只用于提示“上次任务已中断”
       DY.events.emit('state', engine.state);
       // 启动时应用已保存的页面原生筛选(主推类目搜索 / 达人类型)
       try {
@@ -595,6 +595,8 @@ window.DY = window.DY || {};
       if (engine.state !== 'running') return;
       engine.state = 'paused';
       engine.pauseReason = reason || '';
+      // 暂停即清掉持久化运行标记:刷新/重启后只提示人工确认,不会自行续发。
+      DY.store.setRunning(false);
       log('已暂停' + (reason ? ':' + reason : ''), 'warn');
       DY.events.emit('state', engine.state);
     },
@@ -602,6 +604,7 @@ window.DY = window.DY || {};
       if (engine.state !== 'paused') return;
       engine.state = 'running';
       engine.pauseReason = '';
+      DY.store.setRunning(true);
       log('继续执行');
       DY.events.emit('state', engine.state);
       // 主循环可能已因 pause+break 退出,重新拉起
@@ -1911,13 +1914,19 @@ window.DY = window.DY || {};
       engine.loopAlive = true;
       try {
         await engine.loopBody();
+      } catch (err) {
+        log('引擎异常: ' + (err && err.message || err), 'error');
+        engine.state = 'idle';
+        engine.pauseReason = '';
       } finally {
         engine.loopAlive = false;
       }
       // 正常结束或停止收尾:running/stopping 都归位 idle(paused 保留,等待继续)
-      if (engine.state === 'running' || engine.state === 'stopping') {
+      if (engine.state !== 'paused') {
         engine.state = 'idle';
         engine.pauseReason = '';
+        // 主循环已退出,清掉持久化标记。
+        DY.store.setRunning(false);
         DY.events.emit('state', engine.state);
       }
     },
@@ -1928,7 +1937,8 @@ window.DY = window.DY || {};
       while (engine.state === 'running') {
         // 每日限额
         const today = await DY.store.todayCount();
-        if (today >= s.dailyLimit) {
+        const remainingToday = Math.max(0, s.dailyLimit - today);
+        if (remainingToday <= 0) {
           engine.pause(`已达今日上限 ${today}/${s.dailyLimit}`);
           break;
         }
@@ -2070,8 +2080,9 @@ window.DY = window.DY || {};
             await engine.pSleep(800);
           }
           // 1+2. 累积勾选:滚动加载达人,直到凑满单批数量(候选耗尽则按实际数量)
-          const need = s.rowsPerBatch;
-          log(`开始第 ${engine.stats.batches + 1} 批勾选,目标 ${need} 位`);
+          // 剩余额度不足一批时按剩余额度截断,避免 300 上限却发出 320 的按批超额。
+          const need = Math.max(1, Math.min(s.rowsPerBatch, remainingToday));
+          log(`开始第 ${engine.stats.batches + 1} 批勾选,目标 ${need} 位` + (need < s.rowsPerBatch ? `(今日仅剩 ${remainingToday} 条)` : ''));
           const selected = await engine.selectBatchAccumulate(need);
           if (engine.state !== 'running') break;
           if (!selected.length) {
@@ -2821,27 +2832,18 @@ window.DY = window.DY || {};
     }, 3000);
   })();
 
-  // 自动恢复:运行中的任务因页面跳转/刷新被打断时,回到达人广场继续执行
-  // (快手发送成功后平台可能自动跳转 IM 工作台,靠此机制续跑)
+  // 安全策略:ShopPilot 版绝不自动续跑。
+  // 原版会在页面刷新/跳转后按持久化标记直接启动引擎,多个达人页或应用重启后
+  // 可能在没有人工确认的情况下继续批量发送真实邀约。这里只提示并暂停,必须由用户点「继续」。
   (async () => {
     try {
       const running = await DY.store.getRunning();
       if (!running) return;
-      const onSquare = CFG.platform === 'kuaishou'
-        ? /daren-square|daren-match/i.test(location.href)
-        : /daren-square|square/i.test(location.href) && /buyin\.jinritemai\.com/.test(location.hostname) && !/daren-profile/.test(location.pathname);
-      if (!onSquare) {
-        if (CFG.platform === 'kuaishou') {
-          log('检测到邀约任务被页面跳转打断,正在返回达人广场继续…');
-          location.href = 'https://cps.kwaixiaodian.com/zone/daren-match/daren-square-pro';
-        } else {
-          log('页面已离开达人广场,任务暂停(请回到达人广场后点击继续)');
-          DY.store.setRunning(false);
-        }
-        return;
-      }
-      log('检测到未完成的邀约任务,自动恢复执行');
-      setTimeout(() => engine.start(), 2500);
+      await DY.store.setRunning(false);
+      engine.state = 'paused';
+      engine.pauseReason = '上次任务已中断,请人工确认后点击「继续」';
+      log('检测到上次未完成的邀约任务,未自动恢复;请人工确认后点击「继续」', 'warn');
+      DY.events.emit('state', engine.state);
     } catch (e) { /* ignore */ }
   })();
 
