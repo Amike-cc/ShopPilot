@@ -78,4 +78,30 @@ describe('店铺使用体验接线', () => {
     const readBlock = storePage.slice(start, end)
     expect(readBlock).not.toContain('updateStore(')
   })
+
+  it('店铺卡展示独立分区/指纹/网络出口，直连可去设置出口', () => {
+    expect(storePage).toContain('data-test="store-isolation"')
+    expect(storePage).toContain('独立分区')
+    expect(storePage).toContain('直连共用出口')
+    expect(storePage).toContain('data-test="store-isolation-proxy"')
+    expect(storePage).toContain('async function refreshIsolationSummary(')
+    expect(storePage).toContain('window.shopilot.profile.get(store.id)')
+    expect(storePage).toContain('window.shopilot.session.status(store.id)')
+  })
+
+  it('批量随机环境会重试重复指纹，并保留锁定/失败计数', () => {
+    expect(storePage).toContain('data-test="store-bulk-random-env"')
+    expect(storePage).toContain('async function bulkRandomizeEnvironment(')
+    expect(storePage).toContain('attempt < 6')
+    expect(storePage).toContain('/完全相同|PROFILE_DUPLICATE/')
+    expect(storePage).toContain("outcome = 'locked'")
+    expect(storePage).toContain('已随机 ${updated} 家店铺环境')
+  })
+
+  it('编辑弹窗可验证当前页面指纹是否真的生效', () => {
+    expect(storePage).toContain('data-test="store-env-verify"')
+    expect(storePage).toContain('data-test="store-env-verify-result"')
+    expect(storePage).toContain('window.shopilot.profile.verify(editStoreId.value)')
+    expect(storePage).toContain('已验证 ${verified}/${items.length} 项')
+  })
 })
