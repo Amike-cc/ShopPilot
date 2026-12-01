@@ -76,7 +76,7 @@
       <article v-for="store in filteredStores" :key="store.id" class="unified-store-card" :class="{ online: store.status === 'online' }" data-test="store-card" :data-store-id="store.id">
         <div class="unified-store-card-head"><label v-if="bulkMode" class="store-select"><input type="checkbox" :checked="isSelected(store.id)" @change="toggleSelect(store.id)" /></label><PlatformIcon :name="store.platform" :size="34" /><div><strong>{{ store.name }}</strong><small>{{ store.platform }} · {{ shortUrl(store.adminUrl) }}</small></div><button type="button" class="unified-status status-check" :class="[statusClass(store.status), { checking: isLoginChecking(store.id) }]" :disabled="isLoginChecking(store.id)" :title="`点击检测「${store.name}」的登录状态`" :data-test="`store-login-check-${store.id}`" @click.stop="checkStoreLogin(store)"><span v-if="isLoginChecking(store.id)" class="status-spinner" aria-hidden="true"></span><i v-else></i>{{ isLoginChecking(store.id) ? '检测中…' : statusLabel(store.status) }}<AppIcon v-if="!isLoginChecking(store.id)" class="status-refresh" name="refresh" :size="10" /></button><button type="button" class="unified-icon-button" title="移入回收站" aria-label="移入回收站" @click="remove(store)"><AppIcon name="trash" :size="15" /></button></div>
         <div class="unified-store-meta"><span>分组：{{ store.groupName || '未分组' }}</span><span>标签：{{ store.tags.length ? store.tags.join('、') : '—' }}</span><span class="store-recent" :title="store.lastActiveAt ? `最近活动：${new Date(store.lastActiveAt).toLocaleString('zh-CN')}` : '尚无活动记录'">最近活动：{{ storeLastActiveLabel(store.lastActiveAt) }}</span></div>
-        <div class="unified-card-actions"><button type="button" class="unified-button primary" data-test="store-open-workspace" :disabled="ws.openingStoreId === store.id" @click="emit('open-store', store.id)"><AppIcon :name="ws.openStoreIds.includes(store.id) ? 'panel' : 'external'" :size="15" />{{ ws.openingStoreId === store.id ? '正在打开…' : ws.openStoreIds.includes(store.id) ? '切回工作区' : store.status === 'needs_login' ? '去登录' : '打开工作区' }}</button><button v-if="sortMode" type="button" class="unified-button ghost" data-test="store-move-up" title="上移" @click="moveStore(store, -1)">↑</button><button v-if="sortMode" type="button" class="unified-button ghost" data-test="store-move-down" title="下移" @click="moveStore(store, 1)">↓</button><button type="button" class="unified-button ghost" data-test="store-edit-open" @click="openEdit(store)"><AppIcon name="edit" :size="15" />编辑</button><button type="button" class="unified-button ghost" data-test="store-group-open" :disabled="!bridgeAvailable" :title="`设置分组（当前：${store.groupName || '未分组'}）`" @click="openGroupEditor(store)"><AppIcon name="folder" :size="15" />分组</button><button type="button" class="unified-button ghost" @click="toggleArchive(store)"><AppIcon name="archive" :size="15" />归档</button></div>
+        <div class="unified-card-actions"><button type="button" class="unified-button primary" data-test="store-open-workspace" :disabled="ws.openingStoreId === store.id" @click="emit('open-store', store.id)"><AppIcon :name="ws.openStoreIds.includes(store.id) ? 'panel' : 'external'" :size="15" />{{ ws.openingStoreId === store.id ? '正在打开…' : ws.openStoreIds.includes(store.id) ? '切回工作区' : store.status === 'needs_login' ? '去登录' : '打开工作区' }}</button><button v-if="sortMode" type="button" class="unified-button ghost" data-test="store-move-up" title="上移" @click="moveStore(store, -1)">↑</button><button v-if="sortMode" type="button" class="unified-button ghost" data-test="store-move-down" title="下移" @click="moveStore(store, 1)">↓</button><button type="button" class="unified-button ghost" data-test="store-read-name" :disabled="readingNameStoreId === store.id" @click="openEditAndReadName(store)"><AppIcon name="refresh" :size="15" />{{ readingNameStoreId === store.id ? '读取中…' : '获取名称' }}</button><button type="button" class="unified-button ghost" data-test="store-edit-open" @click="openEdit(store)"><AppIcon name="edit" :size="15" />编辑</button><button type="button" class="unified-button ghost" data-test="store-group-open" :disabled="!bridgeAvailable" :title="`设置分组（当前：${store.groupName || '未分组'}）`" @click="openGroupEditor(store)"><AppIcon name="folder" :size="15" />分组</button><button type="button" class="unified-button ghost" @click="toggleArchive(store)"><AppIcon name="archive" :size="15" />归档</button></div>
       </article>
     </div>
 
@@ -109,7 +109,13 @@
     <div v-if="editOpen" class="unified-overlay" @click.self="editOpen = false">
       <form class="unified-dialog" data-test="store-edit-dialog" @submit.prevent="submitEdit">
         <div class="unified-dialog-head"><div><span class="dashboard-eyebrow">STORE PROFILE</span><h2>编辑店铺</h2></div><button type="button" class="unified-icon-button" @click="editOpen = false"><AppIcon name="close" :size="16" /></button></div>
-        <label>店铺名称<input v-model="editForm.name" data-test="store-edit-name" required maxlength="120" /></label>
+        <label>店铺名称
+          <span class="store-name-field">
+            <input v-model="editForm.name" data-test="store-edit-name" required maxlength="120" />
+            <button type="button" class="unified-button ghost" data-test="store-edit-read-name" :disabled="!bridgeAvailable || readingNameStoreId === editStoreId" @click="readNameForEdit"><AppIcon name="refresh" :size="15" />{{ readingNameStoreId === editStoreId ? '读取中…' : '从页面获取' }}</button>
+          </span>
+          <small v-if="nameReadHint" class="store-name-hint" data-test="store-name-read-hint">{{ nameReadHint }}</small>
+        </label>
         <label>平台<select v-model="editForm.platform" data-test="store-edit-platform"><option v-for="platform in platformDefs" :key="platform.name" :value="platform.name">{{ platform.name }}</option><option value="其他">其他（自定义平台）</option></select></label>
         <label>后台地址<input v-model="editForm.adminUrl" data-test="store-edit-admin-url" placeholder="https://…" /></label>
         <label>标签（逗号分隔）<input v-model="editForm.tags" data-test="store-edit-tags" placeholder="主账号, 售后组" /></label>
@@ -654,12 +660,21 @@ const editOpen = ref(false)
 const editSaving = ref(false)
 const editError = ref('')
 const editStoreId = ref('')
+const readingNameStoreId = ref('')
+const nameReadHint = ref('')
+interface StoreNameReadData {
+  name?: string | null
+  sourceLabel?: string | null
+  reason?: string | null
+  pageKind?: string
+}
 const editForm = ref({
   name: '', platform: '', adminUrl: '', tags: '', groupName: '',
   owner: '', region: '', externalCode: '', licenseName: '', licenseNo: '', notes: ''
 })
 async function openEdit(store: StoreRow): Promise<void> {
   editStoreId.value = store.id
+  nameReadHint.value = ''
   editForm.value = {
     name: store.name,
     platform: store.platform,
@@ -698,6 +713,96 @@ async function openEdit(store: StoreRow): Promise<void> {
     ws.toast(`读取环境配置失败：${profileResult.error.message}`, 'error')
   }
   editEnvLoading.value = false
+}
+
+/**
+ * 从店铺页面读取真实店名：只预填编辑框，不自动落库。
+ * 页面未打开时用 display:false 建一个后台页再读，避免把用户从店铺管理页切走。
+ */
+async function readNameForStore(store: StoreRow): Promise<void> {
+  if (!bridgeAvailable || readingNameStoreId.value) return
+  readingNameStoreId.value = store.id
+  nameReadHint.value = ''
+  const readOnce = async (tabId?: string) => {
+    const result = await window.shopilot.browser.readStoreName(store.id, tabId)
+    const data = result.ok ? (result.data as StoreNameReadData | null) : null
+    const reason = result.ok ? String(data?.reason || '') : result.error.message
+    return { ok: result.ok, data, reason }
+  }
+  try {
+    let read = await readOnce()
+    // 浏览器没开：后台建页（不切换当前页面），等标签真正挂上再读。
+    // 注意 readStoreName 的 IPC 本身是成功的，内层 data.ok=false 才表示页面没挂上。
+    if (/页面还没挂上|没有响应|先打开/.test(read.reason)) {
+      const opened = await window.shopilot.browser.open(store.id, { display: false })
+      if (!opened.ok) { ws.toast(`读取失败：${opened.error.message}`, 'error'); return }
+      for (let i = 0; i < 10; i++) {
+        await new Promise(resolve => setTimeout(resolve, 800))
+        read = await readOnce()
+        if (read.ok && (read.data?.name || read.data?.pageKind === 'login')) break
+      }
+    }
+    // 当前活动标签停在子页面时，切到该店首页标签读取，读完恢复原标签。
+    if (read.ok && !read.data?.name && read.data?.pageKind !== 'login') {
+      const [tabsResult, stateResult] = await Promise.all([
+        window.shopilot.browser.tab.list(store.id),
+        window.shopilot.browser.state()
+      ])
+      const tabs = tabsResult.ok
+        ? (((tabsResult.data as { tabs?: Array<{ id: string; url: string }> } | null)?.tabs) || [])
+        : []
+      const activeTabId = stateResult.ok
+        ? ((stateResult.data as { stores?: Array<{ storeId: string; activeTabId: string | null }> } | null)?.stores || [])
+          .find(item => item.storeId === store.id)?.activeTabId || ''
+        : ''
+      const normalize = (url: string) => String(url || '').replace(/\/+$/, '')
+      const home = tabs.find(tab =>
+        normalize(tab.url) === normalize(store.adminUrl)
+        || /(?:homepage|home)\/?(?:index)?(?:\?|$)|\/dashboard\/home/i.test(tab.url)
+      )
+      if (home) {
+        const switched = home.id !== activeTabId
+        if (switched) {
+          const activated = await window.shopilot.browser.tab.activate(store.id, home.id)
+          if (!activated.ok) { ws.toast(`切换店铺首页失败：${activated.error.message}`, 'error'); return }
+          await new Promise(resolve => setTimeout(resolve, 800))
+        }
+        try {
+          read = await readOnce(home.id)
+          if (read.ok && !read.data?.name) {
+            for (let i = 0; i < 4 && !read.data?.name; i++) {
+              await new Promise(resolve => setTimeout(resolve, 600))
+              read = await readOnce(home.id)
+            }
+          }
+        } finally {
+          if (switched && activeTabId) {
+            await window.shopilot.browser.tab.activate(store.id, activeTabId).catch(() => undefined)
+          }
+        }
+      }
+    }
+    if (!read.ok) { ws.toast(`读取失败：${read.reason || '请稍后再试'}`, 'error'); return }
+    if (!read.data?.name) {
+      ws.toast(read.reason || '这个页面读不到店铺名', read.data?.pageKind === 'login' ? 'info' : 'error', 5000)
+      return
+    }
+    editForm.value.name = read.data.name
+    nameReadHint.value = read.data.name === store.name
+      ? `页面店铺名与当前一致（来源：${read.data.sourceLabel || '店铺页面'}）`
+      : `已从${read.data.sourceLabel || '店铺页面'}读取，请确认后保存`
+  } finally {
+    readingNameStoreId.value = ''
+  }
+}
+async function readNameForEdit(): Promise<void> {
+  const store = ws.stores.find(item => item.id === editStoreId.value)
+  if (!store) return
+  await readNameForStore(store)
+}
+async function openEditAndReadName(store: StoreRow): Promise<void> {
+  await openEdit(store)
+  await readNameForStore(store)
 }
 function onEditPlatformChange(next: string, previous: string): void {
   const platform = platformDefs.find(item => item.name === next)
@@ -744,7 +849,7 @@ onMounted(() => { if (bridgeAvailable) { refresh(); void ws.refreshTrash(); void
 
 <style scoped>
 .unified-page { min-width: 0; min-height: 0; height: 100%; overflow: auto; padding: 22px 24px 32px; color: var(--dash-text); }
-.unified-page-head { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; margin-bottom:18px; }.unified-page-head h1 { margin:5px 0 7px; font-size:25px; }.unified-page-head p { margin:0; color:var(--dash-text-muted); font-size:12px; }.unified-page-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}.unified-card-actions{display:flex;align-items:center;gap:8px}.unified-button { display:inline-flex; align-items:center; gap:5px; min-height:32px; padding:0 11px; border:1px solid var(--dash-border); border-radius:9px; background:#ffffff; color:var(--dash-text-soft); cursor:pointer; }.unified-button:hover,.unified-button:focus-visible { border-color:rgba(151,120,255,.7); color:var(--dash-text); outline:none; }.unified-button.primary { border-color:#5b3df5; background:#6d4aff; color:#ffffff; }.unified-button.danger { border-color:rgba(217,45,32,.35); color:#d92d20; }.unified-button:disabled { opacity:.55; cursor:not-allowed; }.unified-toolbar-card { display:flex; align-items:center; gap:10px; padding:12px; margin-bottom:14px; border:1px solid var(--dash-border); border-radius:12px; background:#ffffff; }.unified-search .ui-icon { flex:0 0 auto; color:var(--dash-text-muted); }.unified-search { display:flex; align-items:center; gap:7px; min-width:260px; flex:1; height:34px; padding:0 10px; border:1px solid var(--dash-border); border-radius:8px; background:#f7f9fd; color:var(--dash-text-muted); }.unified-search input { min-width:0; flex:1; width:100%; border:0; outline:0; background:transparent; color:var(--dash-text-soft); }.unified-toolbar-card select,.unified-dialog input,.unified-dialog select,.unified-dialog textarea { min-width:0; border:0; outline:0; background:transparent; color:var(--dash-text-soft); }.unified-toolbar-card select { height:34px; padding:0 8px; border:1px solid var(--dash-border); border-radius:8px; background:#ffffff; }.unified-segment { display:flex; gap:3px; padding:3px; border-radius:9px; background:#ebeced; }.unified-segment button { height:28px; padding:0 10px; border:0; border-radius:6px; background:transparent; color:var(--dash-text-muted); cursor:pointer; }.unified-segment button.active { background:#ffffff; color:var(--brand-text); box-shadow:var(--e1); }.unified-segment span { color:var(--dash-cyan-text); }.unified-card-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; }.unified-store-card { padding:16px; border:1px solid var(--dash-border); border-radius:13px; background:#ffffff; box-shadow:var(--e1); transition:border-color .16s var(--ease, ease), box-shadow .16s var(--ease, ease), transform .16s var(--ease, ease); }.unified-store-card:hover { border-color:var(--brand-border); box-shadow:var(--e2); transform:translateY(-1px); }.unified-store-card-head { display:flex; align-items:center; gap:10px; min-width:0; }.unified-store-card-head > div { min-width:0; flex:1; }.unified-store-card-head strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; font-weight:600; }.unified-store-card-head small { display:block; margin-top:4px; color:var(--dash-text-muted); font-size:11px; }.unified-status { display:flex; align-items:center; gap:4px; flex:0 0 auto; color:var(--dash-text-muted); font-size:11px; }.unified-status i { width:7px; height:7px; border-radius:50%; background:#64748b; }.unified-status.online { color:#027a48; }.unified-status.online i { background:#12b76a; }.unified-status.warning { color:#b54708; }.unified-status.warning i { background:#f79009; }.unified-store-meta { display:flex; flex-wrap:wrap; gap:5px 14px; margin:14px 0; color:var(--dash-text-muted); font-size:11px; }.unified-icon-button { display:grid; place-items:center; width:30px; height:30px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--dash-text-muted); cursor:pointer; }.unified-icon-button .ui-icon { color:inherit; }.unified-icon-button:hover,.unified-icon-button:focus-visible { border-color:rgba(255,120,135,.45); color:#f04438; outline:none; }.unified-muted { min-height:30px; margin:13px 0; color:var(--dash-text-muted); font-size:11px; }.unified-empty,.unified-state { display:flex; min-height:190px; align-items:center; justify-content:center; gap:12px; flex-direction:column; color:var(--dash-text-muted); border:1px dashed var(--dash-border); border-radius:13px; background:var(--ui-surface-subtle); }.unified-alert { padding:10px 12px; border-radius:9px; margin-bottom:12px; font-size:12px; }.unified-alert.error { border:1px solid var(--danger-border); background:var(--danger-soft); color:var(--danger-text); }.unified-alert button { display:inline-flex; align-items:center; gap:4px; margin-left:9px; border:0; background:transparent; color:inherit; cursor:pointer; text-decoration:underline; }.unified-overlay { position:fixed; inset:0; z-index:110; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(15, 23, 41, .38); backdrop-filter:blur(7px); }.unified-dialog { width:min(560px,100%); max-height:calc(100vh - 40px); overflow:auto; padding:20px; border:1px solid var(--dash-border-strong); border-radius:16px; background:#ffffff; box-shadow:0 24px 80px rgba(0,0,0,.45); }.unified-dialog-head { display:flex; align-items:flex-start; justify-content:space-between; margin-bottom:15px; }.unified-dialog h2 { margin:4px 0 0; }.unified-dialog label { display:flex; flex-direction:column; gap:6px; margin:11px 0; color:var(--dash-text-soft); font-size:12px; }.unified-dialog input,.unified-dialog select,.unified-dialog textarea { width:100%; min-height:34px; padding:0 10px; border:1px solid var(--dash-border); border-radius:8px; background:#f7f9fd; }.unified-dialog textarea { padding:8px 10px; resize:vertical; }.unified-dialog input:focus,.unified-dialog select:focus,.unified-dialog textarea:focus { border-color:rgba(145,113,255,.78); box-shadow:0 0 0 2px rgba(145,113,255,.14); }.unified-dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:18px; }.inline-link { border:0; background:transparent; color:#5b3df5; cursor:pointer; }.loader { width:18px; height:18px; border:2px solid rgba(163,143,255,.2); border-top-color:#7c5cff; border-radius:50%; animation:spin .8s linear infinite; }@keyframes spin{to{transform:rotate(360deg)}}
+.unified-page-head { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; margin-bottom:18px; }.unified-page-head h1 { margin:5px 0 7px; font-size:25px; }.unified-page-head p { margin:0; color:var(--dash-text-muted); font-size:12px; }.unified-page-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}.unified-card-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.unified-button { display:inline-flex; align-items:center; gap:5px; min-height:32px; padding:0 11px; border:1px solid var(--dash-border); border-radius:9px; background:#ffffff; color:var(--dash-text-soft); cursor:pointer; }.unified-button:hover,.unified-button:focus-visible { border-color:rgba(151,120,255,.7); color:var(--dash-text); outline:none; }.unified-button.primary { border-color:#5b3df5; background:#6d4aff; color:#ffffff; }.unified-button.danger { border-color:rgba(217,45,32,.35); color:#d92d20; }.unified-button:disabled { opacity:.55; cursor:not-allowed; }.unified-toolbar-card { display:flex; align-items:center; gap:10px; padding:12px; margin-bottom:14px; border:1px solid var(--dash-border); border-radius:12px; background:#ffffff; }.unified-search .ui-icon { flex:0 0 auto; color:var(--dash-text-muted); }.unified-search { display:flex; align-items:center; gap:7px; min-width:260px; flex:1; height:34px; padding:0 10px; border:1px solid var(--dash-border); border-radius:8px; background:#f7f9fd; color:var(--dash-text-muted); }.unified-search input { min-width:0; flex:1; width:100%; border:0; outline:0; background:transparent; color:var(--dash-text-soft); }.unified-toolbar-card select,.unified-dialog input,.unified-dialog select,.unified-dialog textarea { min-width:0; border:0; outline:0; background:transparent; color:var(--dash-text-soft); }.unified-toolbar-card select { height:34px; padding:0 8px; border:1px solid var(--dash-border); border-radius:8px; background:#ffffff; }.unified-segment { display:flex; gap:3px; padding:3px; border-radius:9px; background:#ebeced; }.unified-segment button { height:28px; padding:0 10px; border:0; border-radius:6px; background:transparent; color:var(--dash-text-muted); cursor:pointer; }.unified-segment button.active { background:#ffffff; color:var(--brand-text); box-shadow:var(--e1); }.unified-segment span { color:var(--dash-cyan-text); }.unified-card-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; }.unified-store-card { padding:16px; border:1px solid var(--dash-border); border-radius:13px; background:#ffffff; box-shadow:var(--e1); transition:border-color .16s var(--ease, ease), box-shadow .16s var(--ease, ease), transform .16s var(--ease, ease); }.unified-store-card:hover { border-color:var(--brand-border); box-shadow:var(--e2); transform:translateY(-1px); }.unified-store-card-head { display:flex; align-items:center; gap:10px; min-width:0; }.unified-store-card-head > div { min-width:0; flex:1; }.unified-store-card-head strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; font-weight:600; }.unified-store-card-head small { display:block; margin-top:4px; color:var(--dash-text-muted); font-size:11px; }.unified-status { display:flex; align-items:center; gap:4px; flex:0 0 auto; color:var(--dash-text-muted); font-size:11px; }.unified-status i { width:7px; height:7px; border-radius:50%; background:#64748b; }.unified-status.online { color:#027a48; }.unified-status.online i { background:#12b76a; }.unified-status.warning { color:#b54708; }.unified-status.warning i { background:#f79009; }.unified-store-meta { display:flex; flex-wrap:wrap; gap:5px 14px; margin:14px 0; color:var(--dash-text-muted); font-size:11px; }.unified-icon-button { display:grid; place-items:center; width:30px; height:30px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--dash-text-muted); cursor:pointer; }.unified-icon-button .ui-icon { color:inherit; }.unified-icon-button:hover,.unified-icon-button:focus-visible { border-color:rgba(255,120,135,.45); color:#f04438; outline:none; }.unified-muted { min-height:30px; margin:13px 0; color:var(--dash-text-muted); font-size:11px; }.unified-empty,.unified-state { display:flex; min-height:190px; align-items:center; justify-content:center; gap:12px; flex-direction:column; color:var(--dash-text-muted); border:1px dashed var(--dash-border); border-radius:13px; background:var(--ui-surface-subtle); }.unified-alert { padding:10px 12px; border-radius:9px; margin-bottom:12px; font-size:12px; }.unified-alert.error { border:1px solid var(--danger-border); background:var(--danger-soft); color:var(--danger-text); }.unified-alert button { display:inline-flex; align-items:center; gap:4px; margin-left:9px; border:0; background:transparent; color:inherit; cursor:pointer; text-decoration:underline; }.unified-overlay { position:fixed; inset:0; z-index:110; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(15, 23, 41, .38); backdrop-filter:blur(7px); }.unified-dialog { width:min(560px,100%); max-height:calc(100vh - 40px); overflow:auto; padding:20px; border:1px solid var(--dash-border-strong); border-radius:16px; background:#ffffff; box-shadow:0 24px 80px rgba(0,0,0,.45); }.unified-dialog-head { display:flex; align-items:flex-start; justify-content:space-between; margin-bottom:15px; }.unified-dialog h2 { margin:4px 0 0; }.unified-dialog label { display:flex; flex-direction:column; gap:6px; margin:11px 0; color:var(--dash-text-soft); font-size:12px; }.unified-dialog input,.unified-dialog select,.unified-dialog textarea { width:100%; min-height:34px; padding:0 10px; border:1px solid var(--dash-border); border-radius:8px; background:#f7f9fd; }.unified-dialog textarea { padding:8px 10px; resize:vertical; }.unified-dialog input:focus,.unified-dialog select:focus,.unified-dialog textarea:focus { border-color:rgba(145,113,255,.78); box-shadow:0 0 0 2px rgba(145,113,255,.14); }.unified-dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:18px; }.inline-link { border:0; background:transparent; color:#5b3df5; cursor:pointer; }.store-name-field { display:flex; align-items:center; gap:8px; }.store-name-field input { flex:1; min-width:0; }.store-name-field .unified-button { flex:0 0 auto; white-space:nowrap; }.store-name-hint { color:var(--dash-text-muted); font-size:11px; }.loader { width:18px; height:18px; border:2px solid rgba(163,143,255,.2); border-top-color:#7c5cff; border-radius:50%; animation:spin .8s linear infinite; }@keyframes spin{to{transform:rotate(360deg)}}
 @media (max-width:900px){.unified-page{padding:16px}.unified-toolbar-card{flex-wrap:wrap}.unified-search{min-width:100%}.unified-segment{margin-left:auto}}
 @media (max-width:1360px){.unified-card-grid{grid-template-columns:repeat(auto-fill,minmax(340px,1fr))}}
 .unified-alert.info { border:1px solid rgba(76,157,255,.23); background:rgba(33,91,158,.08); color:var(--dash-text-soft); }
