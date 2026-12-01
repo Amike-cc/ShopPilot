@@ -29,7 +29,7 @@ describe('内置插件：达人邀约助手（daren-invite）', () => {
     const validated = validateExtensionManifest(MANIFEST)
     expect(validated.ok).toBe(true)
     if (!validated.ok) return
-    expect(validated.manifest.version).toBe('1.7.2.3')
+    expect(validated.manifest.version).toBe('1.7.2.4')
     expect(validated.manifest.permissions).not.toContain('debugger')
     expect(validated.manifest.permissions).toContain('scripting')
     expect(validated.manifest.hostPermissions).toEqual(expect.arrayContaining([
@@ -76,9 +76,21 @@ describe('内置插件：达人邀约助手（daren-invite）', () => {
 
   it('面板与工具栏弹窗明确提示兼容模式限制', () => {
     expect(read('content/panel.js')).toContain('ShopPilot 兼容模式')
-    expect(read('content/panel.js')).toContain('必要时手动确认')
+    expect(read('content/panel.js')).toContain('请手动确认一次')
     expect(read('popup.html')).toContain('ShopPilot 兼容版')
     expect(read('popup.html')).toContain('不使用 debugger')
+  })
+
+  it('面板删除重复状态行，原生筛选/记录/调试收进折叠区', () => {
+    const panel = read('content/panel.js')
+    expect(panel).not.toContain('id="dyPeerPool"')
+    expect(panel).not.toContain('id="dyToday"')
+    expect(panel).not.toContain('dy-compat')
+    expect(panel).toContain('id="dyRecordCount"')
+    expect(panel).toContain('页面原生筛选（高级）')
+    expect(panel).toContain('拟人节奏参数（高级）')
+    expect(panel).toContain('调试信息')
+    expect(panel).toContain('id="dyRecordsSection"')
   })
 
   it('筛选落库后刷新候选数；原生类目走 quick-filter 且能清空/恢复', () => {

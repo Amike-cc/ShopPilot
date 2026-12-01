@@ -38,17 +38,12 @@ window.DY = window.DY || {};
         <div class="dy-row"><span>状态</span><b id="dyState">待机</b></div>
         <div class="dy-row"><span>已捕获达人</span><b id="dyCaptured">0</b></div>
         <div class="dy-row"><span>符合条件候选</span><b id="dyCandidates">0</b></div>
-        <div class="dy-row dy-dy-only"><span>同行达人池</span><b id="dyPeerPool" title="在「同行合作参考」店铺主页控制条中逐个邀约">0</b></div>
-        <div class="dy-row"><span>今日已邀</span><b id="dyToday">0</b></div>
         <div class="dy-row dy-quota" id="dyQuotaRow" style="display:none"><span>建联权益</span><b id="dyQuota"></b></div>
         <div class="dy-row"><span>本批统计</span><b id="dyStats">批次0 · 发送0</b></div>
-        <div class="dy-row dy-compat"><span>ShopPilot 兼容模式</span><b title="ShopPilot 安全边界不加载 debugger；按钮无反应时请手动点一次">DOM 兜底 · 必要时手动确认</b></div>
       </div>
 
       <div class="dy-sec-title">筛选与节奏</div>
       <div class="dy-grid">
-        <label class="dy-wide">主推类目(搜索过滤)<select id="dyNativeCate"></select></label>
-        <label class="dy-wide">达人类型(页面筛选)<select id="dyNativeType"></select></label>
         <div class="dy-wide dy-lvrow"><span class="dy-lvlabel">达人等级</span><span id="dyLevelChips" class="dy-chips"></span><span class="dy-link" id="dyLvClear">清空</span></div>
         <label class="dy-wide">类目关键词(数据筛选)<input type="text" id="dyCate" placeholder="如:服饰内衣"></label>
         <label>粉丝数下限<input type="number" id="dyMinFans" placeholder="不限"></label>
@@ -62,6 +57,14 @@ window.DY = window.DY || {};
       </div>
       <label class="dy-check"><input type="checkbox" id="dyOnlyContact"> 勾选「有联系方式」标签的达人</label>
 
+      <details class="dy-advanced">
+        <summary>页面原生筛选（高级）</summary>
+        <div class="dy-advanced-body dy-grid">
+          <label class="dy-wide">主推类目(页面筛选)<select id="dyNativeCate"></select></label>
+          <label class="dy-wide">达人类型(页面筛选)<select id="dyNativeType"></select></label>
+        </div>
+      </details>
+
       <div class="dy-sec-title dy-ks-only" style="display:none">带货描述(快手,≤500字)</div>
       <textarea id="dyKsDesc" rows="3" spellcheck="false" class="dy-ks-only" style="display:none"></textarea>
       <label class="dy-wide dy-dy-only">发送商品(抖音)<select id="dyProductMode"><option value="default">平台推荐商品(默认)</option><option value="all">全选可加商品</option><option value="names">指定商品名称</option></select></label>
@@ -69,15 +72,17 @@ window.DY = window.DY || {};
       <label class="dy-wide dy-ks-only" style="display:none">发送商品(快手)<select id="dyKsProductMode"><option value="first">自动选第一个商品</option><option value="all">全选商品</option><option value="ids">指定商品ID</option></select></label>
       <label class="dy-wide dy-ks-only" id="dyKsIdsWrap" style="display:none">商品ID(多个用逗号分隔,需已开通分销)<input type="text" id="dyKsProductIds" placeholder="如:22700440170243,25596059662243"></label>
 
-      <div class="dy-sec-title">风控节奏(拟人化)</div>
       <label class="dy-check"><input type="checkbox" id="dyHumanize"> 启用拟人节奏(随机间隔 + 偶发停顿,接近真人操作)</label>
-      <div class="dy-grid">
-        <label class="dy-wide">操作间隔(秒)<input type="number" step="0.1" id="dyHumanMin" style="width:46px">~<input type="number" step="0.1" id="dyHumanMax" style="width:46px"></label>
-        <label class="dy-wide">每N次停顿<input type="number" id="dyHumanPauseEvery" placeholder="0=不停" style="width:60px"></label>
-        <label class="dy-wide">停顿时长(秒)<input type="number" step="0.5" id="dyHumanPauseMin" style="width:46px">~<input type="number" step="0.5" id="dyHumanPauseMax" style="width:46px"></label>
-        <label class="dy-wide">IM回复等待(秒)<input type="number" step="0.5" id="dyImReplyMin" style="width:46px">~<input type="number" step="0.5" id="dyImReplyMax" style="width:46px"></label>
-        <label class="dy-wide">商品发送间隔(秒)<input type="number" step="0.5" id="dyProdGapMin" style="width:46px">~<input type="number" step="0.5" id="dyProdGapMax" style="width:46px"></label>
-      </div>
+      <details class="dy-advanced">
+        <summary>拟人节奏参数（高级）</summary>
+        <div class="dy-advanced-body dy-grid">
+          <label class="dy-wide">操作间隔(秒)<input type="number" step="0.1" id="dyHumanMin" style="width:46px">~<input type="number" step="0.1" id="dyHumanMax" style="width:46px"></label>
+          <label class="dy-wide">每N次停顿<input type="number" id="dyHumanPauseEvery" placeholder="0=不停" style="width:60px"></label>
+          <label class="dy-wide">停顿时长(秒)<input type="number" step="0.5" id="dyHumanPauseMin" style="width:46px">~<input type="number" step="0.5" id="dyHumanPauseMax" style="width:46px"></label>
+          <label class="dy-wide">IM回复等待(秒)<input type="number" step="0.5" id="dyImReplyMin" style="width:46px">~<input type="number" step="0.5" id="dyImReplyMax" style="width:46px"></label>
+          <label class="dy-wide">商品发送间隔(秒)<input type="number" step="0.5" id="dyProdGapMin" style="width:46px">~<input type="number" step="0.5" id="dyProdGapMax" style="width:46px"></label>
+        </div>
+      </details>
 
       <div class="dy-btns">
         <button id="dyStart" class="dy-btn dy-primary">▶ 开始邀约</button>
@@ -86,21 +91,29 @@ window.DY = window.DY || {};
       </div>
       <button id="dyManualSend" class="dy-btn dy-warn" style="display:none">✉ 补全联系方式后继续发送</button>
 
-      <div class="dy-sec-title">今日邀约记录</div>
-      <div id="dyRecords" class="dy-records"></div>
-      <div class="dy-mini-row">
-        <span class="dy-link" id="dyExport">导出CSV</span>
-        <span class="dy-link dy-danger" id="dyClear">清空邀约记录</span>
-        <span class="dy-link" id="dyResetToday">今日计数清零</span>
-      </div>
+      <details class="dy-advanced" id="dyRecordsSection">
+        <summary>今日邀约记录 <span id="dyRecordCount">0</span></summary>
+        <div class="dy-advanced-body">
+          <div id="dyRecords" class="dy-records"></div>
+          <div class="dy-mini-row">
+            <span class="dy-link" id="dyExport">导出CSV</span>
+            <span class="dy-link dy-danger" id="dyClear">清空邀约记录</span>
+            <span class="dy-link" id="dyResetToday">今日计数清零</span>
+          </div>
+        </div>
+      </details>
 
-      <div class="dy-sec-title">调试</div>
-      <div class="dy-mini-row"><span class="dy-tip">最近接口</span></div>
-      <div id="dyApiLog" class="dy-apilog"></div>
-      <div class="dy-mini-row"><span class="dy-tip">运行日志</span><span class="dy-link" id="dyCopyDiag">复制诊断信息</span></div>
-      <div id="dyLogs" class="dy-logs"></div>
+      <details class="dy-advanced">
+        <summary>调试信息</summary>
+        <div class="dy-advanced-body">
+          <div class="dy-mini-row"><span class="dy-tip">最近接口</span></div>
+          <div id="dyApiLog" class="dy-apilog"></div>
+          <div class="dy-mini-row"><span class="dy-tip">运行日志</span><span class="dy-link" id="dyCopyDiag">复制诊断信息</span></div>
+          <div id="dyLogs" class="dy-logs"></div>
+        </div>
+      </details>
     </div>
-    <div class="dy-foot">数据仅存本地浏览器 · 遇验证码请人工处理 · ShopPilot 兼容版 v1.7.2.3</div>
+    <div class="dy-foot" title="ShopPilot 兼容模式：不使用 debugger；按钮无反应时请手动确认一次">数据仅存本地浏览器 · 遇验证码请人工处理 · 兼容模式 v1.7.2.4</div>
   `;
   document.documentElement.appendChild(root);
 
@@ -154,16 +167,16 @@ window.DY = window.DY || {};
     const cands = DY.engine.candidates ? DY.engine.candidates().length : 0;
     root.querySelector('#dyCaptured').textContent = DY.data.count();
     root.querySelector('#dyCandidates').textContent = cands;
-    const pool = DY.data.peerAuthors ? DY.data.peerAuthors.size : 0;
-    const ppEl = root.querySelector('#dyPeerPool');
-    if (ppEl) ppEl.textContent = pool > 0 ? pool + ' 位' : '—';
     root.querySelector('#dyStats').textContent = `批次${DY.engine.stats.batches} · 发送${DY.engine.stats.sent}`;
   }
   async function refreshToday() {
     const c = await DY.store.todayCount();
     const limit = (DY.engine.settings && DY.engine.settings.dailyLimit) || CFG.defaults.dailyLimit;
-    root.querySelector('#dyToday').textContent = `${c} / ${limit}`;
-    root.querySelector('#dyTodayBadge').textContent = `今日 ${c}`;
+    const badge = root.querySelector('#dyTodayBadge');
+    if (badge) {
+      badge.textContent = `今日 ${c}/${limit}`;
+      badge.title = `今日已邀 ${c} / 每日上限 ${limit}`;
+    }
   }
   function refreshQuota() {
     const row = root.querySelector('#dyQuotaRow');
@@ -182,17 +195,23 @@ window.DY = window.DY || {};
   async function refreshRecords() {
     const m = await DY.store.getInvited();
     const today = DY.store.todayStr();
-    const list = Object.entries(m)
+    const all = Object.entries(m)
       .filter(([, v]) => v && v.d === today)
-      .sort((a, b) => (b[1].ts || 0) - (a[1].ts || 0))
-      .slice(0, 30);
+      .sort((a, b) => (b[1].ts || 0) - (a[1].ts || 0));
+    const list = all.slice(0, 30);
+    const count = root.querySelector('#dyRecordCount');
+    if (count) count.textContent = String(all.length);
+    const section = root.querySelector('#dyRecordsSection');
+    if (section) {
+      if (all.length > 0 && (section.dataset.lastCount === undefined || section.dataset.lastCount === '0')) section.open = true;
+      section.dataset.lastCount = String(all.length);
+    }
     const box = root.querySelector('#dyRecords');
-    if (!list.length) { box.innerHTML = '<div class="dy-empty">今天还没有邀约记录</div>'; return; }
+    if (!list.length) { box.innerHTML = ''; return; }
     box.innerHTML = list.map(([uid, v]) =>
       `<div class="dy-rec"><span class="dy-rec-name" title="${esc(uid)}">${esc(v.n || '未知')} </span><span class="dy-tip">${fmtTime(v.ts)}</span></div>`
     ).join('');
-    const total = Object.entries(m).filter(([, v]) => v && v.d === today).length;
-    if (total > 30) box.insertAdjacentHTML('beforeend', `<div class="dy-tip">...共 ${total} 条</div>`);
+    if (all.length > 30) box.insertAdjacentHTML('beforeend', `<div class="dy-tip">...共 ${all.length} 条</div>`);
   }
   function refreshApiLog() {
     const box = root.querySelector('#dyApiLog');

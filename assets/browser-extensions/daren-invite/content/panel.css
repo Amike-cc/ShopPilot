@@ -102,8 +102,35 @@
 }
 .dy-row b.dy-green { color: var(--dy-success); }
 .dy-row b.dy-orange { color: var(--dy-warn); }
-.dy-row.dy-compat { line-height: 18px; padding-top: 4px; border-top: 1px dashed var(--dy-border-soft); margin-top: 4px; }
-.dy-row.dy-compat b { color: var(--dy-warn); font-size: 10px; font-weight: 500; white-space: normal; text-align: right; }
+
+/* 高级设置/记录/调试折叠区：默认收起，减少面板首屏长度 */
+.dy-advanced {
+  margin: 8px 0 10px;
+  border: 1px solid var(--dy-border-soft);
+  border-radius: var(--dy-radius);
+  background: #fcfcfd;
+  overflow: hidden;
+}
+.dy-advanced > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  color: var(--dy-text-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+.dy-advanced > summary::-webkit-details-marker { display: none; }
+.dy-advanced > summary::after { content: '展开'; color: var(--dy-text-4); font-size: 10px; font-weight: 400; }
+.dy-advanced[open] > summary { border-bottom: 1px solid var(--dy-border-soft); }
+.dy-advanced[open] > summary::after { content: '收起'; }
+.dy-advanced-body { padding: 10px; }
+.dy-advanced-body.dy-grid { padding-top: 8px; }
+#dyRecordCount { color: var(--dy-text-4); font-weight: 400; }
 
 /* 建联权益多档位 */
 .dy-row.dy-quota { align-items: flex-start; }
