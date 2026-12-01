@@ -45,6 +45,7 @@ import { verifyStoreFingerprint, registerFingerprintTarget, unregisterFingerprin
 import { applyStoreIsolationPolicies } from './browser/isolation'
 import { createStore, deleteStorePermanent, getStore, listStores } from './stores/store-manager'
 import { updateProfile } from './stores/profile-manager'
+import { repairLegacyProfileIsolation } from './stores/profile-isolation-repair'
 import { assertNavigableUrl } from '@shared/navigation'
 import { openStoreBrowser, closeStoreBrowser, getStoreTabs, waitForTabWebContents, getOpenStoreIds } from './browser/window-manager'
 import { startSessionPersistence, stopSessionPersistence } from './services/session-persistence'
@@ -569,6 +570,17 @@ async function initialize(): Promise<void> {
     console.log('Initializing database...')
     initDatabase()
     console.log('Database initialized successfully')
+
+    // 历史店铺档案去重（2026-12-01）：旧版本给所有店写同一套默认指纹且核数/显卡为空。
+    // 只补 JS 注入层字段，不改 UA/语言/时区，避免已登录店铺被平台要求重新验证。
+    try {
+      const repaired = repairLegacyProfileIsolation()
+      if (repaired.applied) {
+        logMain('info', `[profile-isolation] 已修复 ${repaired.applied} 家历史店铺的独立指纹（锁定跳过 ${repaired.skippedLocked}）`)
+      }
+    } catch (e: any) {
+      logMain('warn', `[profile-isolation] 历史店铺指纹修复失败（不影响启动）: ${String(e?.message || e).slice(0, 200)}`)
+    }
 
     // 后台保活店铺数（2026-11-08）：默认 1 家，设置中心可调到 1–4。
     // 读失败/值非法都回落默认值——这项只影响内存策略，不该阻断启动。
