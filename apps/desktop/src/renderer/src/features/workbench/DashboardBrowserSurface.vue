@@ -150,7 +150,8 @@
       <button type="button" class="chrome-icon-btn" data-test="browser-forward" :disabled="!ws.activeTab?.canGoForward" title="前进（Alt+→）" @click="ws.tabControl('forward')"><AppIcon name="arrow-right" :size="16" /></button>
       <button v-if="ws.activeTab?.loading" type="button" class="chrome-icon-btn" data-test="browser-stop" title="停止加载" @click="ws.tabControl('stop')"><AppIcon name="close" :size="15" /></button>
       <button v-else type="button" class="chrome-icon-btn" data-test="browser-reload" :disabled="appActive || !ws.activeTab" title="刷新（Ctrl+R / F5；Ctrl+Shift+R 忽略缓存）" @click="ws.tabControl('reload')"><AppIcon name="refresh" :size="15" /></button>
-      <button type="button" class="chrome-icon-btn" data-test="nav-home" :disabled="appActive || !homeUrl" :title="homeUrl ? `店铺首页：${homeUrl}` : '店铺首页'" @click="goHome"><AppIcon name="home" :size="15" /></button>
+        <button type="button" class="chrome-icon-btn" data-test="nav-home" :disabled="!homeUrl" :title="homeUrl ? `店铺首页：${homeUrl}` : '店铺首页'" @click="goHome"><AppIcon name="home" :size="15" /></button>
+
 
       <div class="chrome-omnibox-wrap">
       <label class="chrome-omnibox" :class="{ 'app-mode': appActive }" aria-label="当前页面地址">
@@ -1603,7 +1604,11 @@ function submitUrl() {
 }
 
 function goHome() {
-  if (homeUrl.value) void ws.navigate(homeUrl.value)
+  if (!homeUrl.value) return
+  // 内部应用页/新标签页上点首页：由外壳切回浏览器页并导航，
+  // 不能直接 ws.navigate（当前活动的是应用页，webview 还在后面）。
+  if (props.appActive) { emit('open-url', homeUrl.value); return }
+  void ws.navigate(homeUrl.value)
 }
 
 async function refreshPlatformHomeUrls() {
