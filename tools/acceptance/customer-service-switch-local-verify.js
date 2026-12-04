@@ -302,7 +302,7 @@ async function main() {
       const views = [...document.querySelectorAll('.customer-service-webview')];
       const active = views[0];
       if (views.length !== 1 || active?.getAttribute('data-store-id') !== ${JSON.stringify(storeB)}) return null;
-      return { storeId: active.getAttribute('data-store-id'), partition: active.getAttribute('partition'), url: active.getURL?.() || '', heading: document.querySelector('.browser-heading h1')?.textContent?.trim() };
+      return { storeId: active.getAttribute('data-store-id'), partition: active.getAttribute('partition'), url: active.getURL?.() || '', heading: document.querySelector('.cs-store-titles strong')?.textContent?.trim() };
     `, 20000)
     if (!switchedToB) throw new Error('switching to the second shop did not mount one isolated customer-service WebView')
     // The platform may redirect the guest to its login URL before CDP is
@@ -317,7 +317,7 @@ async function main() {
       const views = [...document.querySelectorAll('.customer-service-webview')];
       const active = views[0];
       if (views.length !== 1 || active?.getAttribute('data-store-id') !== ${JSON.stringify(storeA)}) return null;
-      return { storeId: active.getAttribute('data-store-id'), partition: active.getAttribute('partition'), heading: document.querySelector('.browser-heading h1')?.textContent?.trim(), url: document.querySelector('.url-value')?.textContent?.trim() };
+      return { storeId: active.getAttribute('data-store-id'), partition: active.getAttribute('partition'), heading: document.querySelector('.cs-store-titles strong')?.textContent?.trim(), url: document.querySelector('.url-value')?.textContent?.trim() };
     `, 20000)
     if (!switchedBackToA) throw new Error('switching back to the first shop did not restore its customer-service WebView')
 

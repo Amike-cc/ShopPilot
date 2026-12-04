@@ -25,6 +25,24 @@ describe('工作台通知中心：只把真实状态映射成通知', () => {
     expect(items).toEqual([])
   })
 
+  it('有逐店未读时按店铺展开，未读多的在前，并带 storeId', () => {
+    const items = buildWorkbenchNotifications({
+      tasks: [],
+      customerUnread: 7,
+      customerUnreadByStore: { a: 2, b: 5, c: 0 },
+      stores: [
+        { id: 'a', name: '店铺A', platform: '抖店' },
+        { id: 'b', name: '店铺B', platform: '快手小店' },
+        { id: 'c', name: '店铺C', platform: '微信小店' }
+      ],
+      now: NOW
+    })
+    expect(items.map(item => item.storeId)).toEqual(['b', 'a'])
+    expect(items[0].title).toContain('店铺B')
+    expect(items[0].title).toContain('5')
+    expect(items[1].title).toContain('店铺A')
+  })
+
   it('客服未读生成一条可跳转通知，99+ 截断', () => {
     const one = buildWorkbenchNotifications({ tasks: [], customerUnread: 3, now: NOW })
     expect(one).toHaveLength(1)

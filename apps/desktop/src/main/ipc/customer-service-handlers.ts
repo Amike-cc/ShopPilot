@@ -51,4 +51,17 @@ export function registerCustomerServiceHandlers(): void {
       return fail('INTERNAL_ERROR', '客服消息检查失败', requestId)
     }
   })
+
+  // 进入客服工作区才启动后台监控；离开即停并释放隐藏页（避免未打开客服也常驻轮询）。
+  handle(IPC_CHANNELS.CUSTOMER_SERVICE_MONITOR_ACTIVE, (_event: IpcMainInvokeEvent, raw: unknown): IPCResult => {
+    const requestId = randomUUID()
+    const active = (raw as { active?: unknown } | null)?.active
+    if (typeof active !== 'boolean') return fail('INVALID_ARGUMENT', '客服监控开关参数不合法', requestId)
+    try {
+      customerMessageMonitor.setActive(active)
+      return ok({ active }, requestId)
+    } catch {
+      return fail('INTERNAL_ERROR', '客服监控开关失败', requestId)
+    }
+  })
 }

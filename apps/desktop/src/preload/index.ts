@@ -314,7 +314,10 @@ const api = {
     list: (input: { storeId?: string; limit?: number } = {}) =>
       invoke(IPC_CHANNELS.CUSTOMER_SERVICE_STATUS_LIST, input),
     checkNow: (storeId: string) =>
-      invoke(IPC_CHANNELS.CUSTOMER_SERVICE_CHECK_NOW, { storeId })
+      invoke(IPC_CHANNELS.CUSTOMER_SERVICE_CHECK_NOW, { storeId }),
+    /** 进入客服工作区才启动后台监控；离开即停，避免未打开客服时也常驻隐藏页。 */
+    setMonitorActive: (active: boolean) =>
+      invoke(IPC_CHANNELS.CUSTOMER_SERVICE_MONITOR_ACTIVE, { active })
   },
   
   // 窗口装饰 - §17（顶部融合标题栏：右上角原生窗口按钮 overlay 底色随 UI 状态切换）

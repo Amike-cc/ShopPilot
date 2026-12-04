@@ -192,7 +192,8 @@ describe('客服工作区移动端店铺抽屉', () => {
     const active = ref(true)
     const { app, root } = createApp(active)
     await nextTick()
-    expect((window as unknown as ReturnType<typeof createWindowHarness>).listenerCount('keydown')).toBe(1)
+    // 两个 window keydown：Esc 关抽屉 + 接待快捷键（Ctrl+K / Alt+↑↓ / Ctrl+Shift+U）
+    expect((window as unknown as ReturnType<typeof createWindowHarness>).listenerCount('keydown')).toBe(2)
 
     click(byTest(root, 'customer-mobile-nav-toggle'))
     await nextTick()

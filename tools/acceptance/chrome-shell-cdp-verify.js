@@ -425,7 +425,7 @@ async function main() {
     const switchStore = await ui.eval(`
       document.querySelector('[data-test="chrome-store-chip"]')?.click()
       await new Promise(r => setTimeout(r, 250))
-      const options = [...document.querySelectorAll('[data-test="store-card"]')]
+      const options = [...document.querySelectorAll('[data-test="store-menu-item"]')]
       const target = options.find(item => !item.classList.contains('on'))
       const targetId = target?.getAttribute('data-store-id') || ''
       target?.click()
@@ -441,7 +441,7 @@ async function main() {
     const restoredTabs = await ui.eval(`
       document.querySelector('[data-test="chrome-store-chip"]')?.click()
       await new Promise(r => setTimeout(r, 250))
-      document.querySelector('[data-test="store-card"][data-store-id="${created.a}"]')?.click()
+      document.querySelector('[data-test="store-menu-item"][data-store-id="${created.a}"]')?.click()
       await new Promise(r => setTimeout(r, 1500))
       const state = await window.shopilot.browser.state()
       const store = state.ok ? state.data.stores.find(item => item.storeId === ${json(created.a)}) : null
@@ -492,7 +492,7 @@ async function main() {
     await ui.eval(`
       document.querySelector('[data-test="chrome-store-chip"]')?.click()
       await new Promise(r => setTimeout(r, 200))
-      document.querySelector('[data-test="store-card"][data-store-id="${created.a}"]')?.click()
+      document.querySelector('[data-test="store-menu-item"][data-store-id="${created.a}"]')?.click()
       await new Promise(r => setTimeout(r, 1200))
       return true
     `)

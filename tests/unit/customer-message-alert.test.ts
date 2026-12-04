@@ -222,6 +222,11 @@ describe('店铺菜单红点：客服入口 + 对应店铺行', () => {
 
 describe('提示音开关：可关、可持久、重启仍生效', () => {
   const WORKSPACE_CS = read('apps/desktop/src/renderer/src/features/customer-service/CustomerServiceWorkspace.vue')
+  const SETTINGS_HANDLER = read('apps/desktop/src/main/ipc/profile-misc-handlers.ts')
+
+  it('主进程设置白名单允许 notify.customerSound（否则开关只改内存，重启又响）', () => {
+    expect(SETTINGS_HANDLER).toContain("'notify.customerSound'")
+  })
 
   it('客服工作区里有开关，切换即持久到 notify.customerSound', () => {
     expect(WORKSPACE_CS).toContain('data-test="customer-sound-toggle"')

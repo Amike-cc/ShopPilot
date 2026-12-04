@@ -12,6 +12,7 @@ const SERVICE = read('apps/desktop/src/renderer/src/features/customer-service/Cu
 const SURFACE = read('apps/desktop/src/renderer/src/features/workbench/DashboardBrowserSurface.vue')
 const SESSION_MANAGER = read('apps/desktop/src/main/browser/session-manager.ts')
 const SHOP_SESSION_MANAGER = read('apps/desktop/src/main/browser/shop-session-manager.ts')
+const PRELOAD = read('apps/desktop/src/preload/index.ts')
 
 describe('经营工作台与电商客服工作区边界', () => {
   it('应用壳只切换可见工作区，两个工作区都保持挂载', () => {
@@ -109,6 +110,46 @@ describe('经营工作台与电商客服工作区边界', () => {
     expect(SERVICE).toContain('ws.stores.length, ws.appLocked')
   })
 
+  it('后台客服监控随工作区按需启停，未打开客服不会常驻隐藏页', () => {
+    // 启动阶段不再无条件 start；默认只有进入客服工作区才由 IPC 启动。
+    // 只有用户显式开启「后台监控」才允许在启动路径调用 start()。
+    expect(MAIN).toContain('if (isCustomerBackgroundMonitorEnabled())')
+    expect(MAIN).not.toMatch(/startBackgroundServices\(\)\s*\n\s*customerMessageMonitor\.start\(\)/)
+    expect(PRELOAD).toContain('setMonitorActive')
+    expect(MONITOR).toContain('setActive(active: boolean)')
+    expect(SERVICE).toContain('applyMonitorActive(true)')
+    expect(SERVICE).toContain('applyMonitorActive(false)')
+    expect(SERVICE).toContain('customerService.setMonitorActive(active)')
+    expect(MAIN).toContain('isCustomerBackgroundMonitorEnabled()')
+    expect(SERVICE).toContain('customer-background-monitor')
+    expect(read('apps/desktop/src/main/ipc/profile-misc-handlers.ts')).toContain("'customerService.backgroundMonitor'")
+  })
+
+  it('接待总览展示每店未读/会话与下一家未读入口', () => {
+    expect(SERVICE).toContain('customer-total-unread')
+    expect(SERVICE).toContain('customer-filter-unread')
+    expect(SERVICE).toContain('customer-next-unread')
+    expect(SERVICE).toContain('customer-active-summary')
+    expect(SERVICE).toContain('summarizeCustomerUnread')
+    expect(SERVICE).toContain('nextUnreadStoreId')
+    expect(SERVICE).toContain('async function checkAllStores(')
+    // 地址栏不能显示 webview 的 data: 占位页
+    expect(SERVICE).toContain('activeDisplayUrl')
+    expect(SERVICE).toContain('/^data:/i.test(url)')
+    // 登录失效/页面改版有明确动作；加载超时能重新加载
+    expect(SERVICE).toContain('customer-status-action')
+    expect(SERVICE).toContain('customer-service-load-retry')
+    // 未读优先、快捷键、平台能力提示
+    expect(SERVICE).toContain('customer-sort-unread')
+    expect(SERVICE).toContain('onCustomerServiceShortcut')
+    expect(SERVICE).toContain('customer-capability-note')
+    // 监控启停失败要可见；通知点击可切到指定店铺
+    expect(SERVICE).toContain('async function applyMonitorActive(')
+    expect(SERVICE).toContain("window.addEventListener('shopilot:customer-service-focus'")
+    expect(DASHBOARD).toContain('customerUnreadByStore')
+    expect(DASHBOARD).toContain("new CustomEvent('shopilot:customer-service-focus'")
+  })
+
   it('客服视口只挂载当前店铺的 WebView，不把已访问店铺的页面并排或叠放', () => {
     expect([...SERVICE.matchAll(/<webview\b/g)]).toHaveLength(1)
     expect(SERVICE).toContain('<webview v-if="serviceEntry(activeStore)" :key="activeStore.id"')
@@ -144,7 +185,7 @@ describe('经营工作台与电商客服工作区边界', () => {
     expect(SERVICE).toContain("window.removeEventListener('keydown', onCustomerServiceKeydown)")
     expect(SERVICE).toContain("const bridge = (window as Window & { shopilot?: Window['shopilot'] }).shopilot")
     expect(SERVICE).toContain('if (bridge) bridge.on(EVENT_CHANNELS.CUSTOMER_SERVICE_STATUS_CHANGED, onStatusChanged)')
-    expect(SERVICE).toContain('if (bridge) bridge.off(EVENT_CHANNELS.CUSTOMER_SERVICE_STATUS_CHANGED, onStatusChanged)')
+    expect(SERVICE).toContain('bridge.off(EVENT_CHANNELS.CUSTOMER_SERVICE_STATUS_CHANGED, onStatusChanged)')
     expect(SERVICE).toContain('mobileStoreRailOpen.value = false\n  const state = ensureBrowserState(store)')
   })
 

@@ -18,8 +18,9 @@
  *   · 日志与诊断包不含敏感信息。
  *
  * 明确不做：真实平台登录态读数（见 sales-metrics-real-probe.js）。
- * 本脚本用"没有打开店铺页面"这一真实条件模拟页面不可用，得到的是 PAGE_NOT_READY，
- * 不能当成平台采集成功。
+ * 本脚本用"没有预先打开店铺页面"这一真实条件模拟页面不可用：采集会自己准备专用页，
+ * 因此终态可能是 PAGE_NOT_READY（页没起来）或 PAGE_NOT_RENDERED（页被遮挡/未渲染），
+ * 两者都如实报失败，不能当成平台采集成功。
  */
 const { spawn } = require('child_process')
 const { execSync } = require('child_process')
@@ -30,7 +31,9 @@ const path = require('path')
 const ROOT = path.join(__dirname, '..', '..')
 const PORT = Number(process.env.SHOPILOT_SM_CDP_PORT || 9301)
 const userData = process.env.SHOPILOT_SM_USER_DATA || path.join(os.tmpdir(), `shopilot-sm-${Date.now()}`)
-const electronExe = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
+// 仓库 pnpm junction 里的 electron.exe 在本机会在 Chromium 初始化阶段直接退出
+// （见 start-shoppilot.cmd 顶部说明），验收必须允许指向独立 runtime 副本。
+const electronExe = process.env.SHOPILOT_ACCEPTANCE_RUNTIME || path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
 /**
  * 默认跑开发版（electron.exe + 仓库根，加载 apps/desktop/out 的构建产物）。
  * 传 SHOPILOT_SM_APP_EXE 指向打包版可执行文件即可对同一个脚本跑一遍打包验收：
@@ -130,8 +133,12 @@ function launch() {
       '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows']
     : [ROOT, '--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userData}`,
       '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows']
-  const child = spawn(packaged ? APP_EXE : electronExe, args,
-    { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1' } })
+  // 必须剥掉 ELECTRON_RUN_AS_NODE（宿主可能导出，Electron 会退化成纯 Node 立刻退出）；
+  // 必须带 SHOPILOT_ACCEPTANCE=1，主进程才会把 app.getPath('userData') 对齐到 --user-data-dir，
+  // 否则打包态验收会读写 %APPDATA%\shopilot 里的真实用户库（2026-11-17 事故）。
+  const env = { ...process.env, NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1', SHOPILOT_ACCEPTANCE: '1' }
+  delete env.ELECTRON_RUN_AS_NODE
+  const child = spawn(packaged ? APP_EXE : electronExe, args, { stdio: ['ignore', 'pipe', 'pipe'], env })
   child.stdout.on('data', () => { /* 收敛输出，避免噪声 */ })
   child.stderr.on('data', () => { /* 同上 */ })
   return child
@@ -183,6 +190,8 @@ async function openSession(timeoutMs = 40000) {
 async function main() {
   fs.mkdirSync(artifactsDir, { recursive: true })
   if (fs.existsSync(userData)) fs.rmSync(userData, { recursive: true, force: true })
+  // app.setPath('userData') 不会创建目录；打包版不会像开发版那样替我们建，缺目录会启动失败。
+  fs.mkdirSync(userData, { recursive: true })
 
   const portBusy = freeDebugPort(PORT)
   console.log(`验收实例：${packaged ? '打包版 ' + APP_EXE : '开发版（已构建产物）'} userData=${userData} port=${PORT}${portBusy ? '（已清理端口遗留实例）' : ''}`)
@@ -192,6 +201,10 @@ async function main() {
   try {
     check(`${packaged ? '打包版' : '开发版'}启动并暴露 CDP`, await waitForCdp(), `port=${PORT}`)
     cdp = await openSession()
+
+    /* --- 0. 自动采集总开关（默认关；本套件验证调度器，先显式打开） --- */
+    const autoCollection = await cdp.evaluate("return await window.shopilot.settings.set('collection.autoEnabled', true)")
+    check('打开自动采集总开关（默认关，调度器验收前置）', autoCollection.ok === true, JSON.stringify(autoCollection))
 
     /* --- 1. 计划与店铺同步 --- */
     const created = []
@@ -239,7 +252,9 @@ async function main() {
 
     let runRecord = null
     let sawRunning = false
-    const deadline = Date.now() + 90000
+    // 与主进程的 RUN_HARD_TIMEOUT_MS（180s）对齐：没有页面时采集会自己准备专用页并等登录检测，
+    // 90s 的旧上限会把"仍在合法预算内"的 RUNNING 误判成永不收敛。
+    const deadline = Date.now() + 200000
     while (Date.now() < deadline) {
       const runs = await cdp.evaluate(`return await window.shopilot.salesMetrics.runs({ storeId: ${JSON.stringify(created[0].id)}, pageSize: 5 });`)
       if (runs.ok && runs.data.items.length) {
@@ -252,7 +267,9 @@ async function main() {
     check('触发后写入运行记录', !!runRecord, `runId=${runRecord ? runRecord.runId : 'none'} 观察到 RUNNING=${sawRunning}`)
     check('运行记录从 RUNNING 收敛到终态（不留永久 RUNNING）', !!runRecord && runRecord.status !== 'RUNNING', runRecord ? runRecord.status : 'none')
     check('终态带原因码与说明，且已结束', !!runRecord && !!runRecord.reasonCode && runRecord.finishedAt != null, runRecord ? `${runRecord.reasonCode} / ${runRecord.safeMessage}` : 'none')
-    check('未打开店铺页面时如实报"页面不可用"，不伪造成功', !!runRecord && runRecord.status !== 'SUCCEEDED' && /PAGE_NOT_READY|NETWORK|LOGIN|TIMEOUT|NOT_VERIFIED/.test(String(runRecord.reasonCode)), runRecord ? runRecord.reasonCode : 'none')
+    // 采集会自己准备专用页：没有页面时可能停在 PAGE_NOT_READY，
+    // 页面被遮挡/未渲染时是 PAGE_NOT_RENDERED。两者都必须如实报失败，不能伪造成功。
+    check('页面不可用时如实报原因，不伪造成功', !!runRecord && runRecord.status !== 'SUCCEEDED' && /PAGE_NOT_READY|PAGE_NOT_RENDERED|NETWORK|LOGIN|TIMEOUT|NOT_VERIFIED/.test(String(runRecord.reasonCode)), runRecord ? `${runRecord.status} / ${runRecord.reasonCode}` : 'none')
 
     const events = await cdp.evaluate('return window.__smEvents || [];')
     const channels = new Set(events.map(event => event.channel))

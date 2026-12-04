@@ -470,6 +470,18 @@ export class CustomerMessageMonitor {
     } finally { this.inFlight.delete(storeId) }
   }
 
+  /**
+   * 用户进入/离开客服工作区时启停监控。
+   *
+   * 2026-12-03 真实用户走查：此前应用一启动就 start()，即使从未打开电商客服，
+   * 也会在后台为抖店等平台常驻隐藏客服页并轮询登录状态。改为按需启动：
+   * 只有用户真的进入客服工作区才开工，离开即停并释放隐藏页。
+   */
+  setActive(active: boolean): void {
+    if (active) this.start()
+    else this.stop()
+  }
+
   start(): void {
     if (this.started || this.isLocked()) return
     this.pausedForLock = false

@@ -33,16 +33,25 @@ export interface NotificationTaskLike {
   } | null
 }
 
+export interface NotificationStoreLike {
+  id: string
+  name: string
+  platform: string
+}
+
 const MAX_ITEMS = 8
 const SEVERITY: Record<WorkbenchNotificationTone, number> = { error: 0, warning: 1, info: 2 }
 
 /**
  * @param tasks 工作台任务列表（保留参数以兼容既有调用方；当前不产生任务类通知）
  * @param customerUnread 客服未读总数（0/负数视为无未读）
+ * @param customerUnreadByStore 按店铺的未读数；有数据时优先逐店展示
  */
 export function buildWorkbenchNotifications(input: {
   tasks: NotificationTaskLike[]
   customerUnread?: number
+  customerUnreadByStore?: Readonly<Record<string, number>>
+  stores?: readonly NotificationStoreLike[]
   now?: number
   failedWindowMs?: number
 }): WorkbenchNotificationItem[] {
@@ -51,7 +60,26 @@ export function buildWorkbenchNotifications(input: {
   void input.failedWindowMs
   const items: WorkbenchNotificationItem[] = []
   const unread = Math.max(0, Math.floor(Number(input.customerUnread) || 0))
-  if (unread > 0) {
+  const byStore = input.customerUnreadByStore || {}
+  const storeRows = (input.stores || [])
+    .map(store => ({ store, unread: Math.max(0, Math.floor(Number(byStore[store.id]) || 0)) }))
+    .filter(row => row.unread > 0)
+    .sort((a, b) => b.unread - a.unread)
+  if (storeRows.length) {
+    for (const { store, unread: count } of storeRows.slice(0, MAX_ITEMS)) {
+      items.push({
+        id: `customer:unread:${store.id}`,
+        kind: 'customer_unread',
+        title: `${store.name} · 未读 ${count > 99 ? '99+' : count} 条`,
+        detail: `${store.platform} · 打开电商客服接待`,
+        tone: 'warning',
+        target: 'customer-service',
+        storeId: store.id,
+        at: null
+      })
+    }
+  } else if (unread > 0) {
+    // 没有逐店数据时保留聚合条（兼容旧调用方/测试）。
     items.push({
       id: 'customer:unread',
       kind: 'customer_unread',

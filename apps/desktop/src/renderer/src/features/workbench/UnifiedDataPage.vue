@@ -239,7 +239,7 @@
                 <div class="inv-subject-id">
                   <div class="inv-subject-name">
                     <b>{{ group.label }}</b><em v-if="group.no">{{ group.no }}</em>
-                    <span v-if="group.key === NO_LICENSE_KEY" class="inv-chip warn" data-test="'invoice-subject-needs-license-' + group.key">需补录</span>
+                    <span v-if="group.key === NO_LICENSE_KEY" class="inv-chip warn" :data-test="'invoice-subject-needs-license-' + group.key">需补录</span>
                   </div>
                   <div class="inv-subject-figs">
                     <span>{{ group.storeCount }} 家店 · 待开票 <b>{{ group.pendingCount }}</b> 条 · 可开 <b class="inv-sum-amount">{{ group.amountText }}</b><template v-if="group.historyCount"> · 无需操作 {{ group.historyCount }} 条</template><template v-if="group.unparsed"> · {{ group.unparsed }} 条未解析</template></span>
@@ -248,7 +248,7 @@
                   </div>
                 </div>
                 <div class="inv-subject-actions">
-                  <button v-if="group.key === NO_LICENSE_KEY && group.stores.length" type="button" class="unified-button ghost inv-mini" data-test="'invoice-subject-fill-' + group.key" @click="startFillLicense(group)">去补录</button>
+                  <button v-if="group.key === NO_LICENSE_KEY && group.stores.length" type="button" class="unified-button ghost inv-mini" :data-test="'invoice-subject-fill-' + group.key" @click="startFillLicense(group)">去补录</button>
                   <button type="button" class="unified-button ghost inv-mini" :data-test="'invoice-summary-export-' + group.key" @click="exportSubject(group.key)">导出该主体</button>
                   <button type="button" class="unified-button ghost inv-mini" :data-test="'invoice-subject-toggle-' + group.key" @click="toggleSubjectGroup(group.key)">{{ isSubjectCollapsed(group.key) ? `展开店铺（${group.storeCount}）` : '收起' }}</button>
                 </div>
@@ -273,12 +273,12 @@
                       <template v-if="row.capturedAt">采集于 {{ formatTime(row.capturedAt) }} · </template>待办 {{ row.count }} 条 · 可开 {{ row.amountText }}
                     </div>
                   </div>
-                  <span v-if="row.loginRequired" class="inv-chip err" data-test="'invoice-subject-store-flag-login-' + row.storeId">登录失效</span>
-                  <span v-else-if="row.lastFailed" class="inv-chip err" :title="row.failTitle" data-test="'invoice-subject-store-flag-fail-' + row.storeId">最近采集失败</span>
+                  <span v-if="row.loginRequired" class="inv-chip err" :data-test="'invoice-subject-store-flag-login-' + row.storeId">登录失效</span>
+                  <span v-else-if="row.lastFailed" class="inv-chip err" :title="row.failTitle" :data-test="'invoice-subject-store-flag-fail-' + row.storeId">最近采集失败</span>
                   <span v-else-if="!row.supported" class="inv-chip" :title="row.unsupportedReason || '该平台尚未实测到可读取的发票页'">未实测</span>
                   <span v-else-if="row.emptyNote" class="inv-chip warn" :title="row.emptyNote">本次没读到</span>
                   <button
-                    v-if="row.needsLicense" type="button" class="inv-chip warn" data-test="'invoice-subject-store-fill-' + row.storeId"
+                    v-if="row.needsLicense" type="button" class="inv-chip warn" :data-test="'invoice-subject-store-fill-' + row.storeId"
                     title="点这里补录营业执照（发票按主体分账、导出给代账按主体分开）"
                     @click.stop="openLicenseEditor(row)"
                   >未填执照</button>

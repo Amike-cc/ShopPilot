@@ -17,7 +17,7 @@
             type="button"
             class="chrome-store-option store-card"
             :class="{ on: row.id === ws.displayedStoreId, displayed: row.id === ws.displayedStoreId }"
-            data-test="store-card"
+            data-test="store-menu-item"
             :data-store-id="row.id"
             @click="chooseStore(row.id)"
           >

@@ -13,6 +13,11 @@ const core = readFileSync('apps/desktop/src/main/browser/window-browser-core.ts'
 const channels = readFileSync('packages/shared/src/contracts/ipc.ts', 'utf8')
 
 describe('浏览器：地址栏与收藏', () => {
+  it('店铺切换菜单用独立 test id，不与店铺管理卡片重名', () => {
+    expect(surface).toContain('data-test="store-menu-item"')
+    expect(surface).not.toContain('data-test="store-card"')
+  })
+
   it('地址栏聚焦即全选并展开联想，支持 Ctrl+L 回到地址栏', () => {
     expect(surface).toContain('ref="urlInput"')
     expect(surface).toContain('@focus="onAddressFocus"')

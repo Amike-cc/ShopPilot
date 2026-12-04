@@ -227,9 +227,11 @@ async function main() {
     await sleep(800)
     const bodyAfter = await ui.eval('return document.body.innerText')
     const navAi = await ui.eval(`return !!document.querySelector('[data-test="nav-ai"]')`)
-    const invoiceCard = await ui.eval(`return !!document.querySelector('#invoice-todo')`)
+    // 0.9.74 起待开发票改成"有待办才显示"的紧凑条：没有待办时不占位。
+    // 这里要验的是"卸载 AI 不会连带卸载发票模块"，用发票入口判断，不依赖待办数据。
+    const invoiceNav = await ui.eval(`return !!document.querySelector('[data-test="nav-invoices"]')`)
     check('AI 卸载后总览不再显示 AI 入口/卡片', !String(bodyAfter).includes('AI 电商助手') && !String(bodyAfter).includes('问问 AI') && navAi === false)
-    check('AI 卸载后发票待办仍在（未卸载）', invoiceCard === true && String(bodyAfter).includes('待开发票'))
+    check('AI 卸载后发票模块仍在（未卸载）', invoiceNav === true)
     check('经营总览不再显示假的自定义日期', !String(bodyAfter).includes('自定义日期'))
 
     await ui.eval(`return await window.shopilot.settings.set('ui.apps.installedModules', ['invoices','tax','ai-assistant','ai-chat-image'])`)

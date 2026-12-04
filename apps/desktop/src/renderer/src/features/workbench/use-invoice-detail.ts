@@ -26,6 +26,18 @@ export interface DataPageDeps {
   emit: (event: 'open-store', storeId: string) => void
 }
 
+/**
+ * 数据中心指标文案。null / 空串 = 未采集，必须显示「—」：
+ * `Number(null)` 是 0，直接格式化会把"没采到"画成「¥ 0」，看起来像当天真的零销售。
+ * 真实的 0 仍然显示 0 / ¥ 0，两者不能混。
+ */
+export function formatValue(value: unknown, key: string) {
+  if (value == null || value === '') return '—'
+  const number = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(number)) return '—'
+  return /gmv|Amount|adSpend/i.test(key) ? `¥ ${number.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}` : number.toLocaleString('zh-CN')
+}
+
 export function useInvoiceDetail(deps: DataPageDeps) {
   const props = deps.props
   const emit = deps.emit
@@ -552,7 +564,6 @@ const metricRows = computed(() => (analyticsData.value?.rows || [])
 const manualReady = computed(() => !!manual.storeId && manual.value != null && Number.isFinite(Number(manual.value)) && Number(manual.value) >= 0)
 function displayValue(value: unknown) { return value == null || value === '' ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value) }
 function formatTime(value: number) { return new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) }
-function formatValue(value: unknown, key: string) { const number = typeof value === 'number' ? value : Number(value); if (!Number.isFinite(number)) return '—'; return /gmv|Amount|adSpend/i.test(key) ? `¥ ${number.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}` : number.toLocaleString('zh-CN') }
 const exportScope = computed(() => {
   const key = activeLicense.value
   if (!key) return null

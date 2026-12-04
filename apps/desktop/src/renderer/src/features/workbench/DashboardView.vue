@@ -462,13 +462,20 @@ let noticeTimer: number | undefined
 const notificationOpen = ref(false)
 const notifications = computed<WorkbenchNotificationItem[]>(() => buildWorkbenchNotifications({
   tasks: [],
-  customerUnread: customerUnreadTotal.value
+  customerUnread: customerUnreadTotal.value,
+  customerUnreadByStore: ws.customerUnread,
+  stores: ws.stores.map(store => ({ id: store.id, name: store.name, platform: store.platform }))
 }))
 const notificationCount = computed(() => notifications.value.length)
 /** 通知点击：客服走抽屉。 */
 async function runNotification(item: WorkbenchNotificationItem) {
   notificationOpen.value = false
   if (item.target === 'customer-service') {
+    if (item.storeId) {
+      // 通知带店铺时：记住该店并通知已挂载的客服工作区切过去。
+      try { localStorage.setItem('shopilot.customer-service-browser-store', item.storeId) } catch { /* 不影响打开 */ }
+      window.dispatchEvent(new CustomEvent('shopilot:customer-service-focus', { detail: { storeId: item.storeId } }))
+    }
     emit('open-customer-service')
   }
 }

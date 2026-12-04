@@ -104,4 +104,10 @@ describe('店铺使用体验接线', () => {
     expect(storePage).toContain('window.shopilot.profile.verify(editStoreId.value)')
     expect(storePage).toContain('已验证 ${verified}/${items.length} 项')
   })
+
+  it('未打开店铺页面时，验证摘要直接说明原因而不是只列字段名', () => {
+    expect(storePage).toContain("item.field === '实测取值'")
+    expect(storePage).toContain('blocked.actual')
+    expect(storePage).toContain('请打开或刷新该店铺页面后重试')
+  })
 })

@@ -40,6 +40,7 @@ import { installLockGate, startBackgroundServices } from './services/bg-services
 import * as Security from './services/security-manager'
 import { setBrowserHostWindow, setBrowserViewsVisible, setStoreWarmCacheLimit, setTabKeepAliveLimit, emitToRenderer, closeStandaloneWindows } from './browser/window-manager'
 import { customerMessageMonitor } from './services/customer-message-monitor'
+import { isCustomerBackgroundMonitorEnabled } from './services/customer-service-mode'
 import { clearProxyAuthTracking, applyDefaultSessionPermissions, registerCustomerServiceWebContents, getStoreSession } from './browser/session-manager'
 import { verifyStoreFingerprint, registerFingerprintTarget, unregisterFingerprintTarget } from './browser/fingerprint-injector'
 import { applyStoreIsolationPolicies } from './browser/isolation'
@@ -641,7 +642,11 @@ async function initialize(): Promise<void> {
       emitToRenderer(EVENT_CHANNELS.SECURITY_LOCKED, { locked: true })
     })
     startBackgroundServices()
-    customerMessageMonitor.start()
+    // 客服监控默认按需启动：只有进入客服工作区才启动（customerService:monitorActive）。
+    // 用户显式打开「后台监控」后，启动即开始，关闭客服工作区也不停（2026-12-04）。
+    if (isCustomerBackgroundMonitorEnabled()) {
+      try { customerMessageMonitor.start() } catch { /* 初始化失败不阻塞启动 */ }
+    }
 
     // 素材库对账（2026-11-15 审查）：清掉「文件写了、行没写进去」的崩溃残留，
     // 并统计库内缺文件的条目。放到启动后 5 秒，不和首屏抢磁盘。
@@ -851,8 +856,10 @@ app.whenReady().then(async () => {
     // macOS 特定：点击 dock 图标重新创建窗口
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow()
-      // 主窗口关闭时停过监控；重建窗口后必须恢复，否则客服消息不再刷新。
-      try { customerMessageMonitor.start() } catch { /* 未初始化时忽略 */ }
+      // 只有用户显式开启「后台监控」时才在窗口重建后恢复；默认仍由客服工作区按需启停。
+      if (isCustomerBackgroundMonitorEnabled()) {
+        try { customerMessageMonitor.start() } catch { /* 未初始化时忽略 */ }
+      }
     }
   })
 })

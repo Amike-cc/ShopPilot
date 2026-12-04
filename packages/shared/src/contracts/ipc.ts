@@ -216,6 +216,7 @@ export const IPC_CHANNELS = {
   CUSTOMER_SERVICE_PREPARE: 'customerService:prepare',
   CUSTOMER_SERVICE_STATUS_LIST: 'customerService:status:list',
   CUSTOMER_SERVICE_CHECK_NOW: 'customerService:checkNow',
+  CUSTOMER_SERVICE_MONITOR_ACTIVE: 'customerService:monitorActive',
 
   // 环境配置 - §6.6
   PROFILE_GET: 'profile:get',
@@ -718,6 +719,7 @@ export interface IpcContract {
     res: CustomerMessageStatusList
   }
   'customerService:checkNow': { req: { storeId: string }; res: CustomerMessageCheck }
+  'customerService:monitorActive': { req: { active: boolean }; res: { active: boolean } }
 
   // ------------------------------ 经营指标 §9 ------------------------------
   'salesMetrics:collect': {

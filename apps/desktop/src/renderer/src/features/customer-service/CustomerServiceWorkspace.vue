@@ -12,13 +12,10 @@
       >
         <span></span><span></span><span></span>
       </button>
-      <div class="customer-service-brand"><span class="customer-service-brand-mark" aria-hidden="true">✦</span><div><strong>电商客服</strong><span>人工接待工作区</span></div></div>
-      <div class="customer-service-mode"><span class="mode-dot" aria-hidden="true"></span><strong>电商客服</strong><span>登录与工作台同步</span></div>
-      <!-- 新消息提示音开关（2026-10-16「实时检测店铺消息」）：可关，选择持久保存到 notify.customerSound -->
-      <label class="customer-service-sound-toggle" data-test="customer-sound-toggle" title="客服有新消息时是否响提示音">
-        <input type="checkbox" data-test="customer-sound-checkbox" :checked="soundEnabled" @change="onToggleSound($event)" />
-        <span>新消息提示音</span>
-      </label>
+      <div class="cs-toolbar-brand">
+        <span class="cs-brand-mark" aria-hidden="true">✦</span>
+        <div><strong>客服接待台</strong><span>人工接待 · 每店独立会话</span></div>
+      </div>
       <div class="workspace-switcher" role="tablist" aria-label="工作区切换">
         <button
           type="button"
@@ -50,21 +47,56 @@
           <span>电商客服</span>
         </button>
       </div>
-      <div class="customer-service-toolbar-actions"><span class="customer-service-live"><i aria-hidden="true"></i>每店独立会话 · 单店显示</span><button type="button" class="customer-service-back" data-test="customer-service-back-commerce" @pointerdown.stop @mousedown.stop @click.stop.prevent="backToCommerce">返回经营工作台</button></div>
+      <div class="customer-service-toolbar-actions">
+        <!-- 新消息提示音开关：可关，选择持久保存到 notify.customerSound -->
+        <label class="customer-service-sound-toggle" data-test="customer-sound-toggle" title="客服有新消息时是否响提示音">
+          <input type="checkbox" data-test="customer-sound-checkbox" :checked="soundEnabled" @change="onToggleSound($event)" />
+          <span>提示音</span>
+        </label>
+        <label class="customer-service-sound-toggle customer-service-bg-toggle" data-test="customer-background-monitor" title="关闭客服工作区后仍在后台检查未读；每家店会保留一个隐藏页，内存占用更高">
+          <input type="checkbox" data-test="customer-background-monitor-checkbox" :checked="backgroundMonitorEnabled" @change="onToggleBackgroundMonitor($event)" />
+          <span>后台监控</span>
+        </label>
+        <span class="customer-service-live"><i aria-hidden="true"></i>实时监控</span>
+        <button type="button" class="customer-service-back" data-test="customer-service-back-commerce" @pointerdown.stop @mousedown.stop @click.stop.prevent="backToCommerce">返回经营工作台</button>
+      </div>
     </header>
 
     <div class="customer-service-body">
       <button v-if="mobileStoreRailOpen" type="button" class="customer-mobile-sidebar-backdrop" data-test="customer-mobile-sidebar-backdrop" aria-label="关闭客服店铺列表" @click="mobileStoreRailOpen = false"></button>
       <aside :class="['customer-service-store-rail', { 'mobile-open': mobileStoreRailOpen }]" aria-label="客服店铺列表">
-        <div class="store-rail-heading"><div><span class="section-eyebrow">CUSTOMER SERVICE</span><strong>平台客服</strong></div><span class="store-count">{{ ws.stores.length }}</span></div>
+        <div class="cs-rail-head">
+          <div class="cs-rail-title"><span class="cs-rail-eyebrow">INBOX</span><strong>接待店铺</strong></div>
+          <div class="cs-rail-head-right">
+            <span v-if="totalUnread > 0" class="cs-total-unread" data-test="customer-total-unread" :title="`${unreadStoreCount} 家店共 ${totalUnread} 条未读（平台口径，过期状态不计入）`">未读 {{ totalUnread }}</span>
+            <span v-else class="store-count">{{ ws.stores.length }}</span>
+            <button type="button" class="cs-icon-btn" :class="{ on: unreadFirst }" data-test="customer-sort-unread" :aria-pressed="unreadFirst" title="未读优先排序" @click="toggleUnreadFirst">⇅</button>
+            <button type="button" class="cs-icon-btn" data-test="customer-refresh-all" :disabled="checkingAll" :title="checkingAll ? '正在刷新全部店铺消息状态' : '刷新全部店铺消息状态（并发 2）'" @click="checkAllStores">{{ checkingAll ? '…' : '↻' }}</button>
+          </div>
+        </div>
+        <label class="cs-rail-search">
+          <span aria-hidden="true">⌕</span>
+          <input ref="searchInputEl" :value="storeQuery" data-test="customer-store-search" aria-label="搜索客服店铺" placeholder="搜索店铺或平台" spellcheck="false" @input="onStoreQueryInput" />
+          <button v-if="storeQuery" type="button" aria-label="清空搜索" @click="storeQuery = ''">×</button>
+        </label>
+        <div class="store-rail-filters" data-test="customer-store-filters">
+          <button type="button" :class="{ on: railFilter === 'all' }" data-test="customer-filter-all" @click="railFilter = 'all'">全部 {{ ws.stores.length }}</button>
+          <button type="button" :class="{ on: railFilter === 'unread' }" data-test="customer-filter-unread" @click="railFilter = 'unread'">有未读 {{ unreadStoreCount }}</button>
+          <button type="button" class="store-rail-next" data-test="customer-next-unread" :disabled="!nextUnreadId" title="跳到下一家有未读的店" @click="selectNextUnread">下一家</button>
+        </div>
         <div v-if="!ws.ready" class="customer-service-rail-state" data-test="customer-service-loading-state"><span class="state-spinner" aria-hidden="true"></span><span>正在读取店铺…</span></div>
         <div v-else-if="!ws.stores.length" class="customer-service-rail-state" data-test="customer-service-empty-state"><span class="rail-empty-icon" aria-hidden="true">＋</span><strong>暂无店铺</strong><span>先在经营工作台添加店铺。</span></div>
         <div v-else class="customer-service-store-list">
-          <button v-for="store in ws.stores" :key="store.id" type="button" :class="['customer-service-store', { active: store.id === selectedStoreId }]" :data-store-id="store.id" @click="selectStore(store.id)">
-            <span class="store-avatar" :style="{ background: store.avatarColor || '#8065f5' }" aria-hidden="true">{{ store.name.slice(0, 1) }}</span><span class="store-copy"><strong :title="store.name">{{ store.name }}</strong><small>{{ store.platform }}</small></span><span class="store-state"><i :class="['store-state-dot', statusTone(storeStatus(store.id))]" aria-hidden="true"></i><small>{{ serviceEntry(store) ? (visitedStoreIds.includes(store.id) ? '已访问' : '待打开') : '未配置' }}</small></span>
+          <button v-for="store in railStores" :key="store.id" type="button" :class="['customer-service-store', { active: store.id === selectedStoreId }]" :data-store-id="store.id" :title="storeRowTitle(store)" @click="selectStore(store.id)">
+            <span class="store-avatar" :style="{ background: store.avatarColor || '#8065f5' }" aria-hidden="true">{{ store.name.slice(0, 1) }}</span><span class="store-copy"><strong :title="store.name">{{ store.name }}</strong><small>{{ store.platform }}</small></span><span class="store-state"><small :class="{ unread: (unreadFor(store.id) || 0) > 0 }">{{ railLabelFor(store) }}</small><i :class="['store-state-dot', statusTone(storeStatus(store.id))]" aria-hidden="true"></i></span>
           </button>
+          <div v-if="!railStores.length" class="customer-service-rail-state" data-test="customer-no-unread">
+            <strong>{{ storeQuery ? '没有匹配的店铺' : '当前没有未读店铺' }}</strong>
+            <span>{{ storeQuery ? '换个店铺名或平台名试试。' : '消息状态每 15 秒刷新一次；可点「刷新全部」立即检查。' }}</span>
+            <button type="button" class="customer-service-primary" @click="storeQuery = ''; railFilter = 'all'">查看全部店铺</button>
+          </div>
         </div>
-        <div class="store-rail-footnote"><span class="footnote-icon" aria-hidden="true">i</span><span>每家店铺与工作台共用登录状态，不同店铺相互隔离。切换店铺时只显示当前店铺页面；切换工作区不会关闭或重载经营网页。</span></div>
+        <div class="store-rail-footnote"><span class="footnote-icon" aria-hidden="true">i</span><span>每店独立会话；切换店铺只显示当前客服页，返回工作台不会重载经营网页。</span></div>
       </aside>
 
       <main class="customer-service-main">
@@ -72,16 +104,31 @@
         <div v-else-if="!ws.stores.length" class="customer-service-state" data-test="customer-service-empty-panel"><div class="customer-service-state-card"><span class="customer-service-state-icon" aria-hidden="true">＋</span><strong>还没有可接待的店铺</strong><span>请先在经营工作台添加店铺，客服浏览器不会代替你创建店铺。</span><button type="button" class="customer-service-primary" @click="backToCommerce">去添加店铺</button></div></div>
         <div v-else-if="!activeStore" class="customer-service-state"><div class="customer-service-state-card"><span class="customer-service-state-icon" aria-hidden="true">⌁</span><strong>选择一家店铺开始接待</strong><span>左侧店铺使用各自的客服登录会话；页面位置按店铺保存，界面一次只显示所选店铺。</span><span class="sr-only">未接入可靠来源、未读取平台会话时，能力未接入；不会展示推测数字。</span></div></div>
         <section v-else class="customer-service-browser" data-test="customer-service-browser">
-          <div class="browser-heading"><div><span class="section-eyebrow">MANUAL REPLY / EMBEDDED BROWSER</span><h1>{{ activeStore.name }} · {{ activeStore.platform }}客服</h1></div><div class="browser-heading-meta"><span class="page-live-pill"><i aria-hidden="true"></i>当前店铺客服页</span><span class="message-status" :class="statusTone(selectedStatus)" :title="statusMessage(selectedStatus)"><i aria-hidden="true"></i>{{ statusLabel(selectedStatus) }}</span></div></div>
           <div class="customer-browser-shell">
-            <div class="customer-browser-addressbar"><div class="browser-nav-actions" aria-label="客服网页导航"><button type="button" class="browser-nav-button" title="后退" :disabled="!activeState?.canGoBack" data-test="customer-service-browser-back" @click="goBack"><span aria-hidden="true">‹</span></button><button type="button" class="browser-nav-button" title="前进" :disabled="!activeState?.canGoForward" data-test="customer-service-browser-forward" @click="goForward"><span aria-hidden="true">›</span></button><button type="button" class="browser-nav-button" title="刷新客服页面" data-test="customer-service-browser-reload" @click="reloadActive"><span aria-hidden="true">↻</span></button></div><div class="customer-browser-url" aria-label="当前客服页面地址"><span class="url-lock" aria-hidden="true">⌁</span><span class="url-value" :title="activeState?.url || serviceEntry(activeStore) || ''">{{ activeState?.url || serviceEntry(activeStore) || '平台客服地址未配置' }}</span></div><span class="customer-browser-load-state" :class="{ loading: activeState?.loading, failed: !!activeState?.failed }"><i aria-hidden="true"></i>{{ activeState?.loading ? '加载中' : activeState?.failed ? '加载失败' : '页面已加载' }}</span></div>
-            <div class="customer-browser-viewport" data-test="customer-service-browser-viewport">
+            <div class="cs-main-head">
+              <div class="cs-store-id">
+                <span class="cs-store-avatar" :style="{ background: activeStore.avatarColor || '#8065f5' }" aria-hidden="true">{{ activeStore.name.slice(0, 1) }}</span>
+                <div class="cs-store-titles"><strong>{{ activeStore.name }}</strong><span>{{ activeStore.platform }}客服 · 人工接待</span></div>
+              </div>
+              <div class="cs-head-meta">
+                <span class="message-counts" data-test="customer-active-summary" :title="`未读为平台口径；最近检查 ${selectedCheckedLabel}`"><template v-if="selectedUnread !== null">未读 <b>{{ selectedUnread }}</b></template><template v-if="selectedUnread !== null && selectedConversations !== null"> · </template><template v-if="selectedConversations !== null">会话 <b>{{ selectedConversations }}</b></template><em v-if="selectedUnread === null && selectedConversations === null">暂无可读数字</em></span>
+                <span class="message-status" role="status" aria-live="polite" :class="statusTone(selectedStatus)" :title="statusMessage(selectedStatus)"><i aria-hidden="true"></i>{{ statusLabel(selectedStatus) }}</span>
+                <span class="cs-checked">检查 {{ selectedCheckedLabel }}</span>
+              </div>
+              <div class="cs-head-actions">
+                <button v-if="statusActionLabel" type="button" class="cs-btn primary" data-test="customer-status-action" @click="reloadActive">{{ statusActionLabel }}</button>
+                <button type="button" class="cs-btn" :disabled="checkingStoreIds.has(selectedStoreId)" data-test="customer-service-check-now" @click="checkSelected">{{ checkingStoreIds.has(selectedStoreId) ? '检查中…' : '刷新状态' }}</button>
+              </div>
+            </div>
+            <div v-if="platformCapabilityNote" class="cs-capability-note" data-test="customer-capability-note" role="status"><span aria-hidden="true">i</span>{{ platformCapabilityNote }}</div>
+            <div class="customer-browser-addressbar"><div class="browser-nav-actions" aria-label="客服网页导航"><button type="button" class="browser-nav-button" title="后退" :disabled="!activeState?.canGoBack" data-test="customer-service-browser-back" @click="goBack"><span aria-hidden="true">‹</span></button><button type="button" class="browser-nav-button" title="前进" :disabled="!activeState?.canGoForward" data-test="customer-service-browser-forward" @click="goForward"><span aria-hidden="true">›</span></button><button type="button" class="browser-nav-button" title="刷新客服页面" data-test="customer-service-browser-reload" @click="reloadActive"><span aria-hidden="true">↻</span></button></div><div class="customer-browser-url" aria-label="当前客服页面地址"><span class="url-lock" aria-hidden="true">⌁</span><span class="url-value" :title="activeDisplayUrl">{{ activeDisplayUrl }}</span></div><span class="customer-browser-load-state" :class="{ loading: activeState?.loading, failed: !!activeState?.failed }"><i aria-hidden="true"></i>{{ activeState?.loading ? '加载中' : activeState?.failed ? '加载失败' : '页面已加载' }}</span></div>
+            <div class="customer-service-browser-viewport" data-test="customer-service-browser-viewport">
               <webview v-if="serviceEntry(activeStore)" :key="activeStore.id" :ref="customerWebviewRefCallback(activeStore.id)" class="customer-service-webview" :partition="customerServiceSessionPartition(activeStore.id)" :src="CUSTOMER_SERVICE_WEBVIEW_PLACEHOLDER_SOURCE" :data-store-id="activeStore.id" :aria-label="`${activeStore.name} · ${activeStore.platform}客服页面`" allowpopups @did-attach="handleWebviewAttach(activeStore.id)" @did-start-loading="handleWebviewStart(activeStore.id)" @did-stop-loading="handleWebviewStop(activeStore.id)" @did-finish-load="handleWebviewFinish(activeStore.id)" @did-navigate="handleWebviewNavigate(activeStore.id, $event)" @did-navigate-in-page="handleWebviewNavigate(activeStore.id, $event)" @page-title-updated="handleWebviewTitle(activeStore.id, $event)" @did-fail-load="handleWebviewFailure(activeStore.id, $event)" @destroyed="handleWebviewDestroyed(activeStore.id)"></webview>
               <div v-if="!serviceEntry(activeStore)" class="customer-browser-empty" data-test="customer-service-url-unavailable"><span class="customer-browser-empty-icon" aria-hidden="true">◎</span><strong>暂未配置 {{ activeStore.platform }}客服地址</strong><span>请为该店铺选择四个平台之一。</span></div>
               <div v-else-if="activeState?.failed" class="customer-browser-error" data-test="customer-service-browser-error" role="alert"><span class="customer-browser-error-icon" aria-hidden="true">!</span><strong>客服页面暂时无法加载</strong><span>{{ activeState.failed }}</span><button type="button" class="customer-service-primary" @click="retryActive">重新加载</button></div>
-              <div v-else-if="activeState?.loading" class="customer-browser-loading" data-test="customer-service-browser-loading"><span class="state-spinner" aria-hidden="true"></span><strong>正在打开 {{ activeStore.platform }}客服</strong><span>首次打开可能需要等待平台登录页返回。</span></div>
+              <div v-else-if="activeState?.loading || !activeState?.navigationStarted || !activeState?.platformLoaded" class="customer-browser-loading" data-test="customer-service-browser-loading"><span class="state-spinner" aria-hidden="true"></span><strong>正在打开 {{ activeStore.platform }}客服</strong><span>首次打开可能需要等待平台登录页返回。</span><button v-if="loadSlow" type="button" class="customer-service-primary" data-test="customer-service-load-retry" @click="reloadActive">加载较慢，重新加载</button></div>
             </div>
-            <div class="customer-browser-footer"><span class="footer-primary"><i aria-hidden="true"></i>人工回复</span><span>请直接在上方平台页面接待和发送消息，当前版本不自动生成或代发内容。</span><span class="footer-spacer"></span><span v-if="activeError" class="footer-error" role="alert">{{ activeError }}</span><button type="button" class="footer-refresh" :disabled="checkingStoreIds.has(selectedStoreId)" data-test="customer-service-check-now" @click="checkSelected">{{ checkingStoreIds.has(selectedStoreId) ? '检查中…' : '刷新消息状态' }}</button></div>
+            <div class="customer-browser-footer"><span class="footer-primary"><i aria-hidden="true"></i>人工回复</span><span class="footer-note">请直接在上方平台页面接待和发送消息，当前版本不自动生成或代发内容。</span><span class="footer-spacer"></span><span v-if="activeError" class="footer-error" role="alert">{{ activeError }}</span></div>
           </div>
         </section>
       </main>
@@ -108,6 +155,15 @@ import {
   setCustomerMessageSoundEnabled
 } from './customer-message-sound'
 import { resolveCustomerServiceNavigationUrl } from './customer-service-navigation'
+import {
+  customerCheckedAtLabel,
+  customerConversationsOf,
+  customerRailLabel,
+  customerUnreadOf,
+  nextUnreadStoreId,
+  sortStoresByUnread,
+  summarizeCustomerUnread
+} from './customer-service-overview'
 
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: false })
 /** 新消息提示音开关（持久在 notify.customerSound；默认开，关掉后一次都不响） */
@@ -118,12 +174,45 @@ async function onToggleSound(event: Event): Promise<void> {
   soundEnabled.value = next
   try { await window.shopilot.settings.set('notify.customerSound', next) } catch { /* 存不上也不影响本次开关 */ }
 }
+/**
+ * 后台监控（默认关）：开启后关闭客服工作区也继续检查未读；
+ * 代价是每店保留一个隐藏页（约 150–300MB），由用户显式选择。
+ */
+const BACKGROUND_MONITOR_SETTING = 'customerService.backgroundMonitor'
+const backgroundMonitorEnabled = ref(false)
+async function onToggleBackgroundMonitor(event: Event): Promise<void> {
+  const next = (event.target as HTMLInputElement | null)?.checked === true
+  backgroundMonitorEnabled.value = next
+  try { await window.shopilot.settings.set(BACKGROUND_MONITOR_SETTING, next) } catch { /* 存不上不影响当前会话 */ }
+  if (next) void applyMonitorActive(true)
+  else if (!props.active) void applyMonitorActive(false)
+}
+async function initBackgroundMonitor(): Promise<void> {
+  try {
+    const result = await window.shopilot.settings.get(BACKGROUND_MONITOR_SETTING)
+    const value = result?.ok ? (result.data as { value?: unknown } | null)?.value : undefined
+    if (typeof value === 'boolean') backgroundMonitorEnabled.value = value
+    // 主进程启动时已按设置拉起；这里再确认一次，避免工作区挂载瞬间的 stop 把它关掉。
+    if (backgroundMonitorEnabled.value) void applyMonitorActive(true)
+  } catch { /* 保持默认关 */ }
+}
 const emit = defineEmits<{ 'back-commerce': [] }>()
 const ws = useWorkspaceStore()
+/** 启停监控失败要可见：否则用户以为后台在监控，实际早已停了。 */
+async function applyMonitorActive(active: boolean): Promise<void> {
+  const bridge = (window as Window & { shopilot?: Window['shopilot'] }).shopilot
+  if (!bridge) return
+  try {
+    const result = await bridge.customerService.setMonitorActive(active)
+    if (!result?.ok) ws.toast(`客服监控${active ? '启动' : '停止'}失败：${result?.error?.message || '未知原因'}`, 'error')
+  } catch {
+    ws.toast(`客服监控${active ? '启动' : '停止'}失败`, 'error')
+  }
+}
 // 客服工作区只保存自己的店铺选择；兼容旧版的 shopilot.customer-service-monitor-store 记忆。
 const CUSTOMER_SERVICE_STORE_KEY = 'shopilot.customer-service-browser-store'
 const LEGACY_CUSTOMER_SERVICE_STORE_KEY = 'shopilot.customer-service-monitor-store'
-interface CustomerBrowserState { serviceUrl: string; url: string; title: string; loading: boolean; attached: boolean; prepared: boolean; navigationStarted: boolean; hasNavigated: boolean; failed: string; canGoBack: boolean; canGoForward: boolean }
+interface CustomerBrowserState { serviceUrl: string; url: string; title: string; loading: boolean; attached: boolean; prepared: boolean; navigationStarted: boolean; hasNavigated: boolean; platformLoaded: boolean; failed: string; canGoBack: boolean; canGoForward: boolean }
 const selectedStoreId = ref('')
 const mobileStoreRailOpen = ref(false)
 const visitedStoreIds = ref<string[]>([])
@@ -141,11 +230,82 @@ const { checkingStoreIds, errors: storeCheckErrors, check: runStoreCheck } = cre
 )
 const activeError = computed(() => storeCheckErrors.get(selectedStoreId.value) || statusListError.value)
 const freshnessNow = ref(Date.now())
+/** 侧栏筛选：接待员可以只看有未读的店，避免在多家店之间来回找。 */
+const railFilter = ref<'all' | 'unread'>('all')
+const storeQuery = ref('')
+const checkingAll = ref(false)
+/** 未读优先：只影响侧栏展示顺序，不改店铺真实排序；偏好保存在本机。 */
+const UNREAD_FIRST_KEY = 'shopilot.customer-service-unread-first'
+const unreadFirst = ref(false)
+try { unreadFirst.value = localStorage.getItem(UNREAD_FIRST_KEY) === '1' } catch { /* 读不到保持默认 */ }
+function toggleUnreadFirst(): void {
+  unreadFirst.value = !unreadFirst.value
+  try { localStorage.setItem(UNREAD_FIRST_KEY, unreadFirst.value ? '1' : '0') } catch { /* 不影响本次会话 */ }
+}
+const searchInputEl = ref<HTMLInputElement | null>(null)
 let statusRefreshTimer: ReturnType<typeof setInterval> | null = null
 let freshnessTimer: ReturnType<typeof setInterval> | null = null
 const activeStore = computed(() => ws.stores.find(store => store.id === selectedStoreId.value) || null)
 const activeState = computed(() => selectedStoreId.value ? browserStates[selectedStoreId.value] || null : null)
 const selectedStatus = computed(() => selectedStoreId.value ? statuses.value[selectedStoreId.value] || null : null)
+/** 地址栏不显示 webview 的 data: 占位页；平台还没导航成功时显示配置的客服入口。 */
+const activeDisplayUrl = computed(() => {
+  const url = activeState.value?.url || ''
+  if (url && !/^data:/i.test(url)) return url
+  return serviceEntry(activeStore.value) || '平台客服地址未配置'
+})
+const storeIds = computed(() => ws.stores.map(store => store.id))
+const unreadSummary = computed(() => summarizeCustomerUnread(statuses.value, storeIds.value, freshnessNow.value))
+const totalUnread = computed(() => unreadSummary.value.totalUnread)
+const unreadStoreCount = computed(() => unreadSummary.value.unreadStores)
+const railStores = computed(() => {
+  const base = railFilter.value === 'unread'
+    ? ws.stores.filter(store => (customerUnreadOf(statuses.value[store.id], freshnessNow.value) || 0) > 0)
+    : ws.stores
+  const query = storeQuery.value.trim().toLowerCase()
+  const filtered = !query ? base : base.filter(store => `${store.name} ${store.platform}`.toLowerCase().includes(query))
+  return unreadFirst.value ? sortStoresByUnread(filtered, statuses.value, freshnessNow.value) : filtered
+})
+const nextUnreadId = computed(() => nextUnreadStoreId(statuses.value, storeIds.value, selectedStoreId.value, freshnessNow.value))
+const selectedUnread = computed(() => customerUnreadOf(selectedStatus.value, freshnessNow.value))
+const selectedConversations = computed(() => customerConversationsOf(selectedStatus.value, freshnessNow.value))
+const selectedCheckedLabel = computed(() => customerCheckedAtLabel(selectedStatus.value))
+/** 登录失效/页面改版时给一个明确动作，别让接待员只看到状态却不知道下一步。 */
+const statusActionLabel = computed(() => {
+  const status = selectedStatus.value
+  if (!status || !isFresh(status)) return ''
+  if (status.status === 'LOGIN_REQUIRED') return '重新加载登录页'
+  if (status.status === 'PAGE_CHANGED' || status.status === 'ERROR') return '重新加载平台页'
+  return ''
+})
+/** 平台暂时读不到未读数时，明确说明“页面仍可接待”，避免把能力缺口当成故障。 */
+const platformCapabilityNote = computed(() => {
+  const status = selectedStatus.value
+  if (!status || !isFresh(status)) return ''
+  const platform = activeStore.value?.platform || '该平台'
+  if (status.status === 'NOT_VERIFIED') return `${platform}暂无可核验的未读数字，页面仍可正常接待。`
+  if (status.status === 'PAGE_CHANGED') return '平台客服页面结构有变化，未读数字暂不可核验；请打开页面确认后重试。'
+  return ''
+})
+/** 平台页长时间没加载出来时给出显式重试，避免“正在打开”永远转圈。 */
+const loadSlow = ref(false)
+let loadSlowTimer: ReturnType<typeof setTimeout> | null = null
+function clearLoadSlow(): void {
+  if (loadSlowTimer) clearTimeout(loadSlowTimer)
+  loadSlowTimer = null
+  loadSlow.value = false
+}
+function onStoreQueryInput(event: Event): void { storeQuery.value = (event.target as HTMLInputElement | null)?.value || '' }
+function unreadFor(storeId: string): number | null { return customerUnreadOf(statuses.value[storeId], freshnessNow.value) }
+function railLabelFor(store: StoreRow): string { return customerRailLabel(statuses.value[store.id], { hasEntry: !!serviceEntry(store), now: freshnessNow.value }) }
+function storeRowTitle(store: StoreRow): string {
+  const status = statuses.value[store.id]
+  const parts = [statusMessage(status)]
+  const conversations = customerConversationsOf(status, freshnessNow.value)
+  if (conversations !== null) parts.push(`会话 ${conversations}`)
+  parts.push(`最近检查 ${customerCheckedAtLabel(status)}`, '未读为平台口径')
+  return `${store.name} · ${parts.join(' · ')}`
+}
 function serviceEntry(store: StoreRow | null): string { return store ? CUSTOMER_SERVICE_PLATFORMS[store.platform]?.url || '' : '' }
 function readStoredStoreId(): string { try { return localStorage.getItem(CUSTOMER_SERVICE_STORE_KEY) || localStorage.getItem(LEGACY_CUSTOMER_SERVICE_STORE_KEY) || '' } catch { return '' } }
 function webviewGeneration(storeId: string): number { return webviewGenerations.get(storeId) || 0 }
@@ -154,7 +314,7 @@ function ensureBrowserState(store: StoreRow): CustomerBrowserState {
   const configuredUrl = serviceEntry(store)
   const existing = browserStates[store.id]
   if (!existing) {
-    browserStates[store.id] = { serviceUrl: configuredUrl, url: configuredUrl, title: `${store.platform}客服`, loading: true, attached: false, prepared: false, navigationStarted: false, hasNavigated: false, failed: '', canGoBack: false, canGoForward: false }
+    browserStates[store.id] = { serviceUrl: configuredUrl, url: configuredUrl, title: `${store.platform}客服`, loading: true, attached: false, prepared: false, navigationStarted: false, hasNavigated: false, platformLoaded: false, failed: '', canGoBack: false, canGoForward: false }
   } else if (existing.serviceUrl !== configuredUrl) {
     // 店铺平台/客服入口可能在经营工作台被修改。旧的异步 prepare 不能再把
     // 原平台 URL 加载进同一个 WebView，先使这一代请求失效，再按新入口重来。
@@ -166,6 +326,7 @@ function ensureBrowserState(store: StoreRow): CustomerBrowserState {
     existing.prepared = false
     existing.navigationStarted = false
     existing.hasNavigated = false
+    existing.platformLoaded = false
     existing.failed = ''
     existing.canGoBack = false
     existing.canGoForward = false
@@ -225,7 +386,7 @@ function customerWebviewRefCallback(storeId: string): (element: unknown) => void
   webviewRefCallbacks.set(storeId, callback)
   return callback
 }
-function syncWebviewState(storeId: string): void { const state = browserStates[storeId]; const element = webviewEls.get(storeId); if (!state || !element) return; try { state.url = String(element.getURL() || state.url) } catch { /* 页面刚建立时可能尚未有 URL */ } try { state.title = String(element.getTitle() || state.title) } catch { /* ignore */ } try { state.canGoBack = !!element.canGoBack() } catch { state.canGoBack = false } try { state.canGoForward = !!element.canGoForward() } catch { state.canGoForward = false } }
+function syncWebviewState(storeId: string): void { const state = browserStates[storeId]; const element = webviewEls.get(storeId); if (!state || !element) return; try { const url = String(element.getURL() || ''); if (url && !/^data:/i.test(url)) state.url = url } catch { /* 页面刚建立时可能尚未有 URL */ } try { state.title = String(element.getTitle() || state.title) } catch { /* ignore */ } try { state.canGoBack = !!element.canGoBack() } catch { state.canGoBack = false } try { state.canGoForward = !!element.canGoForward() } catch { state.canGoForward = false } }
 async function waitForWebviewElement(storeId: string, timeoutMs = 5_000, shouldContinue: () => boolean = () => true): Promise<any | null> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline && shouldContinue()) {
@@ -276,6 +437,7 @@ async function prepareCustomerService(storeId: string): Promise<void> {
       return
     }
     state.navigationStarted = true
+    state.platformLoaded = false
     state.hasNavigated = true
     await element.loadURL(url)
   } catch {
@@ -293,16 +455,16 @@ async function prepareCustomerService(storeId: string): Promise<void> {
 function handleWebviewAttach(storeId: string): void { const state = browserStates[storeId]; if (!state) return; state.attached = true; state.failed = ''; syncWebviewState(storeId); void prepareCustomerService(storeId) }
 function handleWebviewStart(storeId: string): void { const state = browserStates[storeId]; if (state) { state.loading = true; state.failed = '' } }
 function handleWebviewStop(storeId: string): void { const state = browserStates[storeId]; if (state) state.loading = false; syncWebviewState(storeId) }
-function handleWebviewFinish(storeId: string): void { const state = browserStates[storeId]; if (state) { state.loading = false; state.failed = '' } syncWebviewState(storeId) }
-function handleWebviewNavigate(storeId: string, event: any): void { const state = browserStates[storeId]; if (state && event?.url) state.url = String(event.url); syncWebviewState(storeId) }
+function handleWebviewFinish(storeId: string): void { const state = browserStates[storeId]; if (state) { state.loading = false; state.failed = ''; try { const url = String(webviewEls.get(storeId)?.getURL?.() || ''); if (url && !/^data:/i.test(url)) state.platformLoaded = true } catch { /* 页面刚建立时可能读不到 URL */ } } syncWebviewState(storeId) }
+function handleWebviewNavigate(storeId: string, event: any): void { const state = browserStates[storeId]; const url = String(event?.url || ''); if (state && url && !/^data:/i.test(url)) { state.url = url; state.platformLoaded = true }; syncWebviewState(storeId) }
 function handleWebviewTitle(storeId: string, event: any): void { const state = browserStates[storeId]; if (state && event?.title) state.title = String(event.title) }
 function handleWebviewFailure(storeId: string, event: any): void { if (Number(event?.errorCode) === -3) return; const state = browserStates[storeId]; if (!state) return; state.loading = false; state.failed = `加载失败（${event?.errorDescription || event?.errorCode || '未知原因'}）` }
 function handleWebviewDestroyed(storeId: string): void { bumpWebviewGeneration(storeId); const state = browserStates[storeId]; if (state) { state.attached = false; state.prepared = false; state.navigationStarted = false } webviewEls.delete(storeId) }
 function withActiveWebview(callback: (element: any) => void): void { const element = webviewEls.get(selectedStoreId.value); if (element) callback(element) }
 function goBack(): void { withActiveWebview(element => { try { if (element.canGoBack()) element.goBack() } catch { /* 页面尚未就绪 */ } }) }
 function goForward(): void { withActiveWebview(element => { try { if (element.canGoForward()) element.goForward() } catch { /* 页面尚未就绪 */ } }) }
-function reloadActive(): void { const state = activeState.value; if (!state?.navigationStarted) { void prepareCustomerService(selectedStoreId.value); return } withActiveWebview(element => { try { element.reload() } catch { /* 页面尚未就绪 */ } }) }
-function retryActive(): void { const store = activeStore.value; if (!store) return; const state = ensureBrowserState(store); state.failed = ''; state.loading = true; if (!state.navigationStarted) { void prepareCustomerService(store.id); return } const element = webviewEls.get(store.id); try { element?.reload() } catch { void prepareCustomerService(store.id) } }
+function reloadActive(): void { clearLoadSlow(); const state = activeState.value; if (!state?.navigationStarted) { void prepareCustomerService(selectedStoreId.value); return } withActiveWebview(element => { try { element.reload() } catch { /* 页面尚未就绪 */ } }) }
+function retryActive(): void { clearLoadSlow(); const store = activeStore.value; if (!store) return; const state = ensureBrowserState(store); state.failed = ''; state.loading = true; if (!state.navigationStarted) { void prepareCustomerService(store.id); return } const element = webviewEls.get(store.id); try { element?.reload() } catch { void prepareCustomerService(store.id) } }
 function storeStatus(storeId: string): CustomerMessageCheck | null { return statuses.value[storeId] || null }
 function isFresh(status: CustomerMessageCheck | null | undefined): boolean { return !!status && status.freshness !== 'STALE' && isCustomerMessageCheckFresh(status.capturedAt, freshnessNow.value) }
 function statusLabel(status: CustomerMessageStatus | CustomerMessageCheck | null | undefined): string { if (typeof status !== 'string' && status && !isFresh(status)) return '状态过期'; const value = typeof status === 'string' ? status : status?.status; if (value === 'CHECKING') return '检查中'; if (value === 'AVAILABLE') return '消息可读取'; if (value === 'LOGIN_REQUIRED') return '待登录'; if (value === 'PAGE_CHANGED') return '页面改版'; if (value === 'ERROR') return '检查失败'; if (value === 'NOT_VERIFIED') return '未验证'; return '未检查' }
@@ -312,6 +474,30 @@ function stopStatusTimers(): void { if (statusRefreshTimer) clearInterval(status
 function startStatusTimers(): void { if (statusRefreshTimer) return; statusRefreshTimer = setInterval(() => { void refreshStatuses() }, 15_000); freshnessTimer = setInterval(() => { freshnessNow.value = Date.now() }, 15_000) }
 async function refreshStatuses(): Promise<void> { if (!ws.ready || !ws.stores.length) return; try { const result = await window.shopilot.customerService.list({ limit: 200 }); if (!result.ok) { statusListError.value = result.error.message; return } statusListError.value = ''; const next: Record<string, CustomerMessageCheck> = {}; for (const item of (result.data?.items || []) as CustomerMessageCheck[]) next[item.storeId] = item; statuses.value = next } catch { statusListError.value = '读取客服消息状态失败' } }
 function checkSelected(): void { const storeId = selectedStoreId.value; if (!storeId) return; void runStoreCheck(storeId) }
+/**
+ * 刷新全部店铺的消息状态。并发 2：既能让接待员一次看完，又不会同时
+ * 拉起四家店的隐藏页（内存与平台风控都吃不消）。
+ */
+async function checkAllStores(): Promise<void> {
+  if (checkingAll.value) return
+  const ids = storeIds.value.slice()
+  if (!ids.length) return
+  checkingAll.value = true
+  try {
+    const queue = ids.slice()
+    const worker = async (): Promise<void> => {
+      while (queue.length) await runStoreCheck(queue.shift() as string)
+    }
+    await Promise.all(Array.from({ length: Math.min(2, queue.length) }, worker))
+    await refreshStatuses()
+  } finally {
+    checkingAll.value = false
+  }
+}
+function selectNextUnread(): void {
+  if (nextUnreadId.value) selectStore(nextUnreadId.value)
+  else ws.toast('当前没有未读店铺', 'info')
+}
 function onStatusChanged(payload: unknown): void { const item = payload as CustomerMessageCheck | null; if (!item?.storeId || !item.status) return; statuses.value = { ...statuses.value, [item.storeId]: item } }
 function backToCommerce(): void { mobileStoreRailOpen.value = false; emit('back-commerce') }
 function onCustomerServiceKeydown(event: KeyboardEvent): void {
@@ -319,17 +505,72 @@ function onCustomerServiceKeydown(event: KeyboardEvent): void {
   event.preventDefault()
   mobileStoreRailOpen.value = false
 }
+/** 通知中心点击某店时切到该店（工作区已挂载的情况）。 */
+function onCustomerServiceFocus(event: Event): void {
+  const storeId = (event as CustomEvent<{ storeId?: string }>).detail?.storeId
+  if (!storeId) return
+  if (props.active) selectStore(storeId)
+}
+/** 接待快捷键：Ctrl+K 搜索、Alt+↑/↓ 切店、Ctrl+Shift+U 下一家未读。 */
+function onCustomerServiceShortcut(event: KeyboardEvent): void {
+  if (!props.active) return
+  const target = event.target as HTMLElement | null
+  if (target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable)) return
+  const mod = event.ctrlKey || event.metaKey
+  if (mod && !event.altKey && !event.shiftKey && (event.key === 'k' || event.key === 'K')) {
+    event.preventDefault()
+    searchInputEl.value?.focus()
+    return
+  }
+  if (mod && event.shiftKey && !event.altKey && (event.key === 'u' || event.key === 'U')) {
+    event.preventDefault()
+    selectNextUnread()
+    return
+  }
+  if (event.altKey && !mod && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+    const list = railStores.value
+    if (!list.length) return
+    event.preventDefault()
+    const current = list.findIndex(store => store.id === selectedStoreId.value)
+    const step = event.key === 'ArrowDown' ? 1 : -1
+    const next = list[(current + step + list.length) % list.length]
+    if (next) selectStore(next.id)
+  }
+}
 watch(() => ws.stores.map(store => `${store.id}:${store.platform}:${serviceEntry(store)}`).join('|'), syncSelectedStore, { immediate: true })
 watch(() => props.active, active => { mobileStoreRailOpen.value = false; if (active) syncSelectedStore() })
 watch(() => props.active, active => {
   if (!active) return
   void nextTick(() => { if (selectedStoreId.value) kickPreparation(selectedStoreId.value) })
 })
-watch(() => [props.active, ws.ready, ws.stores.length, ws.appLocked] as const, ([active, ready, count, locked]) => { if (!active || !ready || !count || locked) { stopStatusTimers(); return } void refreshStatuses(); startStatusTimers() }, { immediate: true })
+watch([selectedStoreId, () => activeState.value?.loading, () => activeState.value?.platformLoaded, () => activeState.value?.failed], () => {
+  clearLoadSlow()
+  if (!props.active) return
+  const state = activeState.value
+  if (!state || state.platformLoaded || state.failed) return
+  // 加载遮罩在“loading”或“还没开始导航”时都可见；两种都要给超时出口。
+  if (!state.loading && state.navigationStarted) return
+  loadSlowTimer = setTimeout(() => { loadSlow.value = true }, 20_000)
+}, { immediate: true })
+watch(() => [props.active, ws.ready, ws.stores.length, ws.appLocked] as const, ([active, ready, count, locked]) => {
+  // 后台监控随客服工作区启停：没进客服不启动隐藏页，离开客服立即停并释放。
+  if (!active || !ready || !count || locked) {
+    stopStatusTimers()
+    // 用户开启「后台监控」时，离开客服工作区也不停；默认仍按需停止并释放隐藏页。
+    if (!backgroundMonitorEnabled.value) void applyMonitorActive(false)
+    return
+  }
+  void applyMonitorActive(true)
+  void refreshStatuses()
+  startStatusTimers()
+}, { immediate: true })
 onMounted(() => {
   workspaceMounted = true
   void initCustomerMessageSound().then((enabled) => { soundEnabled.value = enabled })
+  void initBackgroundMonitor()
   window.addEventListener('keydown', onCustomerServiceKeydown)
+  window.addEventListener('keydown', onCustomerServiceShortcut)
+  window.addEventListener('shopilot:customer-service-focus', onCustomerServiceFocus)
   const bridge = (window as Window & { shopilot?: Window['shopilot'] }).shopilot
   if (bridge) bridge.on(EVENT_CHANNELS.CUSTOMER_SERVICE_STATUS_CHANGED, onStatusChanged)
   ws.stores.forEach(ensureBrowserState)
@@ -339,201 +580,218 @@ onBeforeUnmount(() => {
   ws.stores.forEach(store => bumpWebviewGeneration(store.id))
   preparingStoreIds.clear()
   stopStatusTimers()
+  clearLoadSlow()
   window.removeEventListener('keydown', onCustomerServiceKeydown)
+  window.removeEventListener('keydown', onCustomerServiceShortcut)
+  window.removeEventListener('shopilot:customer-service-focus', onCustomerServiceFocus)
   const bridge = (window as Window & { shopilot?: Window['shopilot'] }).shopilot
-  if (bridge) bridge.off(EVENT_CHANNELS.CUSTOMER_SERVICE_STATUS_CHANGED, onStatusChanged)
+  if (bridge) {
+    bridge.off(EVENT_CHANNELS.CUSTOMER_SERVICE_STATUS_CHANGED, onStatusChanged)
+    if (!backgroundMonitorEnabled.value) void applyMonitorActive(false)
+  }
 })
 </script>
 
 <style scoped>
 .customer-service-workspace {
   position: absolute; inset: 0; z-index: 20; display: flex; min-width: 0; min-height: 0;
-  flex-direction: column; overflow: hidden; background: #f4f6fb; color: #172033; opacity: 1; pointer-events: auto; transform: translate3d(0, 0, 0); will-change: transform, opacity;
+  flex-direction: column; overflow: hidden; background: #f5f6f8; color: #111827; opacity: 1; pointer-events: auto;
+  transform: translate3d(0, 0, 0); will-change: transform, opacity;
 }
 .customer-service-workspace.workspace-hidden { z-index: 0; opacity: 0; pointer-events: none; transform: translate3d(-200vw, 0, 0); }
+
+/* ---------- 顶部：Chrome 风格紧凑工具栏 ---------- */
 .customer-service-toolbar {
-  position: relative; z-index: 10; display: flex; min-height: 70px; flex: 0 0 70px; align-items: center;
-  gap: 26px; padding: 0 148px 0 28px; border-bottom: 1px solid #e4e8f1; background: #fff;
-  box-shadow: 0 2px 12px rgba(31, 41, 55, .04); -webkit-app-region: drag;
+  position: relative; z-index: 10; display: flex; min-height: 56px; flex: 0 0 56px; align-items: center;
+  gap: 16px; padding: 0 148px 0 28px; border-bottom: 1px solid #e5e7eb; background: #fff;
+  -webkit-app-region: drag;
 }
-.customer-mobile-nav-toggle { display: none; width: 34px; height: 34px; flex: 0 0 34px; align-items: center; justify-content: center; flex-direction: column; gap: 4px; border: 1px solid #e1e5ed; border-radius: 9px; background: #fff; cursor: pointer; -webkit-app-region: no-drag; }
-.customer-mobile-nav-toggle span { display: block; width: 15px; height: 1.5px; border-radius: 2px; background: #586476; }
-.customer-mobile-nav-toggle:hover, .customer-mobile-nav-toggle:focus-visible { border-color: #bdb2ff; outline: none; box-shadow: 0 0 0 3px rgba(128, 101, 245, .1); }
+.customer-mobile-nav-toggle { display: none; width: 32px; height: 32px; flex: 0 0 32px; align-items: center; justify-content: center; flex-direction: column; gap: 4px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; cursor: pointer; -webkit-app-region: no-drag; }
+.customer-mobile-nav-toggle span { display: block; width: 14px; height: 1.5px; border-radius: 2px; background: #4b5563; }
+.customer-mobile-nav-toggle:hover, .customer-mobile-nav-toggle:focus-visible { border-color: #c4b5fd; outline: none; box-shadow: 0 0 0 3px rgba(109, 74, 255, .1); }
 .customer-mobile-sidebar-backdrop { display: none; }
-.customer-service-brand { display: flex; min-width: 218px; align-items: center; gap: 11px; }
-.customer-service-brand-mark { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 11px; background: linear-gradient(135deg, #8c6bff, #5b3df5); color: #fff; font-size: 19px; }
-.customer-service-brand div { display: grid; gap: 2px; }
-.customer-service-brand strong { color: #172033; font-size: 15px; }
-.customer-service-brand span { color: #697586; font-size: 10px; }
-.customer-service-mode { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 12px; border: 1px solid #e2defc; border-radius: 10px; background: #faf9ff; color: #5b3df5; font-size: 11px; }
-.customer-service-mode > span:last-child { color: #7c7696; }
-.workspace-switcher {
-  position: absolute;
-  z-index: 11;
-  top: 50%;
-  left: 50%;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid #e1e5ed;
-  border-radius: 11px;
-  background: #f7f8fc;
-  box-shadow: 0 1px 3px rgba(31, 41, 55, .04);
-  -webkit-app-region: no-drag;
-  transform: translate(-50%, -50%);
-}
-.workspace-tab {
-  display: inline-flex;
-  min-height: 28px;
-  align-items: center;
-  gap: 7px;
-  padding: 0 13px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: #697586;
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition: background .16s, color .16s, box-shadow .16s;
-}
-.workspace-tab:hover, .workspace-tab:focus-visible { background: #fff; color: #273142; box-shadow: 0 2px 8px rgba(31, 41, 55, .08); }
-.workspace-tab:focus-visible { outline: 2px solid rgba(128, 101, 245, .42); outline-offset: 1px; }
-.workspace-tab.active { background: #fff; color: #273142; box-shadow: 0 2px 8px rgba(31, 41, 55, .08); }
-.workspace-product-spark { color: #8065f5; font-size: 14px; line-height: 1; }
-.mode-dot, .customer-service-live i, .message-status i, .customer-browser-load-state i { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #8065f5; }
-.customer-service-toolbar-actions { display: flex; min-width: 0; align-items: center; gap: 16px; margin-left: auto; -webkit-app-region: no-drag; }
-.customer-service-live { display: inline-flex; align-items: center; gap: 7px; color: #287a5b; font-size: 10px; white-space: nowrap; }
-.customer-service-live i { background: #2ac987; }
-.customer-service-back { min-height: 34px; padding: 0 13px; border: 1px solid #dfe4ed; border-radius: 9px; background: #fff; color: #4a5568; cursor: pointer; font-size: 11px; font-weight: 600; white-space: nowrap; }
-.customer-service-back:hover, .customer-service-back:focus-visible { border-color: #bdb2ff; background: #faf9ff; color: #5b3df5; outline: none; }
+.cs-toolbar-brand { display: flex; min-width: 196px; align-items: center; gap: 10px; }
+.cs-brand-mark { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 8px; background: #6d4aff; color: #fff; font-size: 15px; }
+.cs-toolbar-brand div { display: grid; gap: 1px; }
+.cs-toolbar-brand strong { color: #111827; font-size: 14px; }
+.cs-toolbar-brand span { color: #6b7280; font-size: 10px; }
+.workspace-switcher { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid #e5e7eb; border-radius: 9px; background: #f3f4f6; -webkit-app-region: no-drag; }
+.workspace-tab { display: inline-flex; min-height: 26px; align-items: center; gap: 6px; padding: 0 11px; border: 0; border-radius: 7px; background: transparent; color: #6b7280; cursor: pointer; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.workspace-tab:hover, .workspace-tab:focus-visible { background: #fff; color: #111827; outline: none; }
+.workspace-tab.active { background: #fff; color: #111827; box-shadow: 0 1px 3px rgba(17, 24, 39, .08); }
+.workspace-product-spark { color: #6d4aff; font-size: 13px; line-height: 1; }
+.customer-service-toolbar-actions { display: flex; min-width: 0; align-items: center; gap: 14px; margin-left: auto; -webkit-app-region: no-drag; }
+.customer-service-sound-toggle { display: inline-flex; align-items: center; gap: 5px; color: #6b7280; cursor: pointer; font-size: 10.5px; white-space: nowrap; }
+.customer-service-sound-toggle input { width: 13px; height: 13px; accent-color: #6d4aff; }
+.customer-service-live { display: inline-flex; align-items: center; gap: 6px; color: #15803d; font-size: 10px; white-space: nowrap; }
+.customer-service-live i { width: 6px; height: 6px; border-radius: 50%; background: #22c55e; }
+.customer-service-back { min-height: 30px; padding: 0 12px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; color: #374151; cursor: pointer; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.customer-service-back:hover, .customer-service-back:focus-visible { border-color: #c4b5fd; background: #f5f3ff; color: #5b3df5; outline: none; }
+
+/* ---------- 主体 ---------- */
 .customer-service-body { display: flex; min-width: 0; min-height: 0; flex: 1; }
-.customer-service-store-rail { display: flex; width: 276px; min-width: 236px; min-height: 0; flex-direction: column; padding: 22px 14px 16px; border-right: 1px solid #e2e7f0; background: #fff; }
-.store-rail-heading { display: flex; align-items: flex-start; justify-content: space-between; padding: 0 8px 15px; border-bottom: 1px solid #edf0f5; }
-.store-rail-heading > div { display: grid; gap: 3px; }
-.section-eyebrow { color: #98a2b3; font-size: 10px; font-weight: 800; letter-spacing: .1em; line-height: 1.2; }
-.store-rail-heading strong { color: #172033; font-size: 15px; }
-.store-count { display: inline-flex; min-width: 23px; height: 22px; align-items: center; justify-content: center; padding: 0 6px; border-radius: 7px; background: #f1efff; color: #694cf1; font-size: 11px; font-weight: 800; }
-.customer-service-store-list { min-height: 0; flex: 1; overflow-y: auto; padding: 10px 0; scrollbar-width: thin; }
-.customer-service-store { display: flex; width: 100%; min-height: 61px; align-items: center; gap: 10px; padding: 9px 8px; border: 1px solid transparent; border-radius: 12px; background: transparent; color: #273142; cursor: pointer; text-align: left; }
-.customer-service-store:hover, .customer-service-store:focus-visible { border-color: #e4e1ff; background: #faf9ff; outline: none; }
-.customer-service-store.active { border-color: #d6d0ff; background: #f6f4ff; box-shadow: inset 3px 0 #8065f5; }
-.store-avatar { display: grid; width: 31px; height: 31px; flex: 0 0 31px; place-items: center; border-radius: 9px; color: #fff; font-size: 13px; font-weight: 800; }
-.store-copy { display: grid; min-width: 0; flex: 1; gap: 3px; }
+
+/* 左侧接待收件箱 */
+.customer-service-store-rail { display: flex; width: 300px; min-width: 248px; flex: 0 0 300px; min-height: 0; flex-direction: column; border-right: 1px solid #e5e7eb; background: #fff; }
+.cs-rail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 16px 16px 10px; }
+.cs-rail-title { display: grid; gap: 2px; }
+.cs-rail-eyebrow { color: #9ca3af; font-size: 9px; font-weight: 800; letter-spacing: .12em; line-height: 1.2; }
+.cs-rail-title strong { color: #111827; font-size: 16px; }
+.cs-rail-head-right { display: flex; align-items: center; gap: 6px; }
+.cs-total-unread { display: inline-flex; min-height: 22px; align-items: center; padding: 0 8px; border-radius: 999px; background: #fee2e2; color: #b91c1c; font-size: 10.5px; font-weight: 800; white-space: nowrap; }
+.store-count { display: inline-flex; min-width: 22px; height: 22px; align-items: center; justify-content: center; padding: 0 6px; border-radius: 999px; background: #f3f4f6; color: #6b7280; font-size: 11px; font-weight: 700; }
+.cs-icon-btn { display: grid; width: 28px; height: 28px; place-items: center; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; color: #4b5563; cursor: pointer; font-size: 14px; }
+.cs-icon-btn:hover, .cs-icon-btn:focus-visible { border-color: #c4b5fd; background: #f5f3ff; color: #5b3df5; outline: none; }
+.cs-icon-btn:disabled { color: #9ca3af; cursor: progress; }
+.cs-icon-btn.on { border-color: #c4b5fd; background: #f3f0ff; color: #5b3df5; }
+.cs-capability-note { display: flex; min-height: 28px; flex: 0 0 auto; align-items: center; gap: 7px; padding: 0 12px; border-bottom: 1px solid #fde68a; background: #fffbeb; color: #92400e; font-size: 10.5px; }
+.cs-capability-note > span { display: grid; width: 14px; height: 14px; place-items: center; border-radius: 50%; background: #fef3c7; font-size: 9px; font-weight: 800; }
+.cs-rail-search { display: flex; align-items: center; gap: 6px; height: 32px; margin: 0 16px 10px; padding: 0 9px; border: 1px solid #e5e7eb; border-radius: 8px; background: #f9fafb; color: #9ca3af; }
+.cs-rail-search input { min-width: 0; flex: 1; border: 0; background: transparent; color: #111827; font-size: 12px; outline: none; }
+.cs-rail-search button { border: 0; background: transparent; color: #9ca3af; cursor: pointer; font-size: 13px; }
+.store-rail-filters { display: flex; gap: 4px; padding: 0 16px 10px; }
+.store-rail-filters button { min-height: 24px; padding: 0 8px; border: 1px solid transparent; border-radius: 7px; background: #f3f4f6; color: #6b7280; cursor: pointer; font-size: 10.5px; white-space: nowrap; }
+.store-rail-filters button:hover, .store-rail-filters button:focus-visible { background: #ede9fe; color: #5b3df5; outline: none; }
+.store-rail-filters button.on { border-color: #ddd6fe; background: #ede9fe; color: #5b3df5; font-weight: 700; }
+.store-rail-filters .store-rail-next { margin-left: auto; }
+.store-rail-filters .store-rail-next:disabled { color: #b6bdc7; cursor: not-allowed; }
+.customer-service-store-list { min-height: 0; flex: 1; overflow-y: auto; padding: 0 8px 10px; scrollbar-width: thin; }
+.customer-service-store { display: flex; width: 100%; min-height: 58px; align-items: center; gap: 10px; padding: 9px 8px; border: 0; border-radius: 9px; background: transparent; color: #111827; cursor: pointer; text-align: left; }
+.customer-service-store:hover, .customer-service-store:focus-visible { background: #f5f6f8; outline: none; }
+.customer-service-store.active { background: #f3f0ff; box-shadow: inset 2px 0 #6d4aff; }
+.store-avatar { display: grid; width: 32px; height: 32px; flex: 0 0 32px; place-items: center; border-radius: 8px; color: #fff; font-size: 13px; font-weight: 800; }
+.store-copy { display: grid; min-width: 0; flex: 1; gap: 2px; }
 .store-copy strong, .store-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.store-copy strong { color: #273142; font-size: 12px; }
-.store-copy small { color: #8a94a6; font-size: 11px; }
-.store-state { display: grid; min-width: 41px; justify-items: end; gap: 3px; }
-.store-state small { color: #9aa3b2; font-size: 10px; white-space: nowrap; }
-.store-state-dot { width: 6px; height: 6px; border-radius: 50%; background: #e5a33a; }
-.store-state-dot.available { background: #22b77a; }
-.store-state-dot.error { background: #ef6b61; }
-.store-state-dot.checking { background: #8065f5; }
-.store-state-dot.changed { background: #e3a23a; }
-.customer-service-rail-state { display: grid; justify-items: center; gap: 8px; padding: 30px 12px; color: #8a94a6; font-size: 11px; text-align: center; }
-.customer-service-rail-state strong { color: #4a5568; font-size: 12px; }
-.state-spinner { width: 20px; height: 20px; border: 2px solid #e1defb; border-top-color: #8065f5; border-radius: 50%; animation: customer-service-spin .8s linear infinite; }
-.rail-empty-icon { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 10px; background: #f1efff; color: #8065f5; font-size: 19px; }
-.store-rail-footnote { display: flex; align-items: flex-start; gap: 7px; margin: auto 5px 0; padding: 10px 8px 0; border-top: 1px solid #edf0f5; color: #8993a5; font-size: 10.5px; line-height: 1.6; }
-.footnote-icon { display: grid; width: 15px; height: 15px; flex: 0 0 15px; place-items: center; border-radius: 50%; background: #f0edff; color: #7054eb; font-size: 10px; font-weight: 800; }
-.customer-service-main { min-width: 0; min-height: 0; flex: 1; overflow: hidden; padding: 24px 30px 30px; background: radial-gradient(circle at 82% -10%, rgba(128, 101, 245, .1), transparent 33%), #f4f6fb; }
-.customer-service-browser { display: flex; width: 100%; max-width: 1500px; min-width: 0; min-height: 0; height: 100%; flex-direction: column; margin: 0 auto; }
-.browser-heading { display: flex; min-height: 54px; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
-.browser-heading h1 { margin-top: 5px; color: #172033; font-size: 24px; letter-spacing: -.03em; }
-.browser-heading-meta { display: flex; align-items: center; gap: 9px; padding-top: 8px; }
-.page-live-pill, .message-status { display: inline-flex; align-items: center; gap: 7px; min-height: 27px; padding: 0 10px; border-radius: 999px; font-size: 10px; font-weight: 700; white-space: nowrap; }
-.page-live-pill { background: #eaf8f2; color: #18845a; }
-.page-live-pill i { width: 6px; height: 6px; border-radius: 50%; background: #22b77a; }
-.message-status { background: #fff5df; color: #9a671d; }
-.message-status.available { background: #eaf8f2; color: #18845a; }
-.message-status.available i { background: #22b77a; }
-.message-status.error { background: #fff0ee; color: #b43c35; }
-.message-status.error i { background: #ef6b61; }
-.message-status.checking { background: #f0edff; color: #5b3df5; }
-.message-status.checking i { background: #8065f5; }
-.customer-browser-shell { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; border: 1px solid #dfe4ee; border-radius: 15px; background: #fff; box-shadow: 0 12px 32px rgba(31, 41, 55, .07); }
-.customer-browser-addressbar { display: flex; min-height: 48px; align-items: center; gap: 11px; padding: 7px 11px; border-bottom: 1px solid #e8ebf2; background: #fff; }
-.browser-nav-actions { display: flex; gap: 2px; }
-.browser-nav-button { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 7px; color: #586476; cursor: pointer; font-size: 21px; line-height: 1; }
-.browser-nav-button:hover, .browser-nav-button:focus-visible { background: #f0edff; color: #5b3df5; outline: none; }
-.browser-nav-button:disabled { background: transparent; color: #c4cbd6; cursor: not-allowed; }
-.customer-browser-url { display: flex; min-width: 0; min-height: 31px; flex: 1; align-items: center; gap: 8px; padding: 0 11px; border: 1px solid #e2e6ee; border-radius: 9px; background: #f8f9fc; color: #667286; }
-.url-lock { color: #8e98a9; font-size: 13px; }
-.url-value { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.customer-browser-load-state { display: inline-flex; min-width: 60px; align-items: center; gap: 6px; color: var(--dash-text-muted); font-size: 10.5px; white-space: nowrap; }
-.customer-browser-load-state i { background: #98a2b3; }
-.customer-browser-load-state.loading { color: #6951dc; }
-.customer-browser-load-state.loading i { background: #8065f5; }
-.customer-browser-load-state.failed { color: #b43c35; }
-.customer-browser-load-state.failed i { background: #ef6b61; }
-.customer-browser-viewport { position: relative; min-width: 0; min-height: 0; flex: 1; overflow: hidden; background: #f8f9fc; }
-/* The selected store owns the only mounted customer-service WebView in this viewport. */
+.store-copy strong { color: #111827; font-size: 12.5px; }
+.store-copy small { color: #9ca3af; font-size: 10.5px; }
+.store-state { display: grid; min-width: 44px; justify-items: end; gap: 4px; }
+.store-state small { color: #9ca3af; font-size: 10px; white-space: nowrap; }
+.store-state small.unread { padding: 2px 7px; border-radius: 999px; background: #fee2e2; color: #b91c1c; font-weight: 800; }
+.store-state-dot { width: 6px; height: 6px; border-radius: 50%; background: #d1d5db; }
+.store-state-dot.available { background: #22c55e; }
+.store-state-dot.error { background: #ef4444; }
+.store-state-dot.checking { background: #6d4aff; }
+.store-state-dot.changed { background: #f59e0b; }
+.customer-service-rail-state { display: grid; justify-items: center; gap: 8px; padding: 26px 14px; color: #9ca3af; font-size: 11px; text-align: center; }
+.customer-service-rail-state strong { color: #374151; font-size: 12px; }
+.state-spinner { width: 18px; height: 18px; border: 2px solid #ede9fe; border-top-color: #6d4aff; border-radius: 50%; animation: customer-service-spin .8s linear infinite; }
+.rail-empty-icon { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 8px; background: #f3f0ff; color: #6d4aff; font-size: 17px; }
+.store-rail-footnote { display: flex; align-items: flex-start; gap: 6px; margin: 0 12px; padding: 10px 2px 14px; border-top: 1px solid #eef0f3; color: #9ca3af; font-size: 10px; line-height: 1.55; }
+.footnote-icon { display: grid; width: 14px; height: 14px; flex: 0 0 14px; place-items: center; border-radius: 50%; background: #f3f0ff; color: #6d4aff; font-size: 9px; font-weight: 800; }
+
+/* 右侧接待台 */
+.customer-service-main { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; padding: 12px 14px; background: #f5f6f8; }
+.customer-service-browser { display: flex; width: 100%; min-width: 0; min-height: 0; flex: 1; flex-direction: column; }
+.customer-browser-shell { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; border: 1px solid #e5e7eb; border-radius: 10px; background: #fff; box-shadow: 0 1px 3px rgba(17, 24, 39, .04); }
+.cs-main-head { display: flex; min-height: 56px; flex: 0 0 56px; align-items: center; gap: 14px; padding: 0 14px; border-bottom: 1px solid #eef0f3; }
+.cs-store-id { display: flex; min-width: 0; align-items: center; gap: 9px; }
+.cs-store-avatar { display: grid; width: 32px; height: 32px; flex: 0 0 32px; place-items: center; border-radius: 8px; color: #fff; font-size: 13px; font-weight: 800; }
+.cs-store-titles { display: grid; min-width: 0; gap: 1px; }
+.cs-store-titles strong, .cs-store-titles span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs-store-titles strong { color: #111827; font-size: 13px; }
+.cs-store-titles span { color: #9ca3af; font-size: 10.5px; }
+.cs-head-meta { display: flex; min-width: 0; align-items: center; gap: 8px; margin-left: auto; }
+.message-counts { display: inline-flex; align-items: center; gap: 3px; min-height: 24px; padding: 0 9px; border-radius: 999px; background: #f3f4f6; color: #4b5563; font-size: 10px; font-weight: 700; white-space: nowrap; }
+.message-counts b { color: #111827; font-size: 11px; }
+.message-counts em { color: #9ca3af; font-style: normal; font-weight: 600; }
+.message-status { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 9px; border-radius: 999px; background: #fffbeb; color: #92400e; font-size: 10px; font-weight: 700; white-space: nowrap; }
+.message-status i { width: 6px; height: 6px; border-radius: 50%; background: #f59e0b; }
+.message-status.available { background: #ecfdf5; color: #15803d; }
+.message-status.available i { background: #22c55e; }
+.message-status.error { background: #fef2f2; color: #b91c1c; }
+.message-status.error i { background: #ef4444; }
+.message-status.checking { background: #f3f0ff; color: #5b3df5; }
+.message-status.checking i { background: #6d4aff; }
+.cs-checked { color: #9ca3af; font-size: 10px; white-space: nowrap; }
+.cs-head-actions { display: flex; align-items: center; gap: 8px; }
+.cs-btn { min-height: 28px; padding: 0 10px; border: 1px solid #e5e7eb; border-radius: 7px; background: #fff; color: #374151; cursor: pointer; font-size: 11px; white-space: nowrap; }
+.cs-btn:hover, .cs-btn:focus-visible { border-color: #c4b5fd; background: #f5f3ff; color: #5b3df5; outline: none; }
+.cs-btn:disabled { color: #9ca3af; cursor: progress; }
+.cs-btn.primary { border-color: #6d4aff; background: #6d4aff; color: #fff; }
+.cs-btn.primary:hover, .cs-btn.primary:focus-visible { border-color: #5b3df5; background: #5b3df5; color: #fff; }
+
+/* 页面导航条 */
+.customer-browser-addressbar { display: flex; min-height: 40px; flex: 0 0 40px; align-items: center; gap: 8px; padding: 0 10px; border-bottom: 1px solid #eef0f3; background: #fafbfc; }
+.browser-nav-actions { display: flex; gap: 1px; }
+.browser-nav-button { display: grid; width: 26px; height: 26px; place-items: center; border: 0; border-radius: 6px; background: transparent; color: #4b5563; cursor: pointer; font-size: 18px; line-height: 1; }
+.browser-nav-button:hover, .browser-nav-button:focus-visible { background: #f3f0ff; color: #5b3df5; outline: none; }
+.browser-nav-button:disabled { color: #cbd0d8; cursor: not-allowed; }
+.customer-browser-url { display: flex; min-width: 0; min-height: 26px; flex: 1; align-items: center; gap: 6px; padding: 0 9px; border: 1px solid #e5e7eb; border-radius: 7px; background: #fff; color: #6b7280; }
+.url-lock { color: #9ca3af; font-size: 11px; }
+.url-value { overflow: hidden; font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
+.customer-browser-load-state { display: inline-flex; min-width: 56px; align-items: center; gap: 5px; color: #9ca3af; font-size: 10px; white-space: nowrap; }
+.customer-browser-load-state i { width: 6px; height: 6px; border-radius: 50%; background: #9ca3af; }
+.customer-browser-load-state.loading { color: #5b3df5; }
+.customer-browser-load-state.loading i { background: #6d4aff; }
+.customer-browser-load-state.failed { color: #b91c1c; }
+.customer-browser-load-state.failed i { background: #ef4444; }
+
+/* 页面区域 */
+.customer-service-browser-viewport { position: relative; min-width: 0; min-height: 0; flex: 1; overflow: hidden; background: #f9fafb; }
 .customer-service-webview { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
-.customer-browser-loading, .customer-browser-error, .customer-browser-empty { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 9px; padding: 30px; background: #fff; color: #697586; font-size: 11px; text-align: center; }
-.customer-browser-loading strong, .customer-browser-error strong, .customer-browser-empty strong { color: #273142; font-size: 14px; }
-.customer-browser-loading .state-spinner { width: 28px; height: 28px; }
-.customer-browser-empty-icon, .customer-browser-error-icon { display: grid; width: 45px; height: 45px; place-items: center; border-radius: 14px; background: #f0edff; color: #6a4cf3; font-size: 22px; font-weight: 800; }
-.customer-browser-error-icon { background: #fff0ee; color: #c24d43; }
-.customer-browser-error .customer-service-primary { margin-top: 5px; }
-.customer-browser-footer { display: flex; min-height: 40px; align-items: center; gap: 8px; padding: 0 12px; border-top: 1px solid #e8ebf2; color: #8993a5; font-size: 10.5px; }
-.footer-primary { display: inline-flex; align-items: center; gap: 6px; color: #18845a; font-weight: 700; white-space: nowrap; }
-.footer-primary i { width: 6px; height: 6px; border-radius: 50%; background: #22b77a; }
+.customer-browser-loading, .customer-browser-error, .customer-browser-empty { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 8px; padding: 30px; background: #fff; color: #6b7280; font-size: 11px; text-align: center; }
+.customer-browser-loading strong, .customer-browser-error strong, .customer-browser-empty strong { color: #111827; font-size: 14px; }
+.customer-browser-loading .state-spinner { width: 26px; height: 26px; }
+.customer-browser-empty-icon, .customer-browser-error-icon { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 12px; background: #f3f0ff; color: #6d4aff; font-size: 20px; font-weight: 800; }
+.customer-browser-error-icon { background: #fef2f2; color: #dc2626; }
+.customer-browser-error .customer-service-primary { margin-top: 4px; }
+.customer-browser-footer { display: flex; min-height: 32px; flex: 0 0 32px; align-items: center; gap: 8px; padding: 0 12px; border-top: 1px solid #eef0f3; color: #9ca3af; font-size: 10px; }
+.footer-primary { display: inline-flex; align-items: center; gap: 5px; color: #15803d; font-weight: 700; white-space: nowrap; }
+.footer-primary i { width: 6px; height: 6px; border-radius: 50%; background: #22c55e; }
+.footer-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .footer-spacer { flex: 1; }
-.footer-error { overflow: hidden; max-width: 260px; color: #b43c35; text-overflow: ellipsis; white-space: nowrap; }
-.footer-refresh { min-height: 26px; padding: 0 9px; border: 1px solid #dfe4ed; border-radius: 7px; background: #fff; color: #6a7587; cursor: pointer; font-size: 10.5px; }
-.footer-refresh:hover, .footer-refresh:focus-visible { border-color: #bdb2ff; background: #faf9ff; color: #5b3df5; outline: none; }
+.footer-error { overflow: hidden; max-width: 260px; color: #b91c1c; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 空态 */
 .customer-service-state { display: grid; min-width: 0; min-height: 0; height: 100%; place-items: center; padding: 24px; }
-.customer-service-state-card { display: grid; max-width: 460px; justify-items: center; gap: 9px; padding: 38px 44px; border: 1px solid #e5e9f2; border-radius: 20px; background: #fff; box-shadow: 0 16px 42px rgba(31, 41, 55, .07); text-align: center; }
-.customer-service-state-icon { display: grid; width: 48px; height: 48px; place-items: center; border-radius: 15px; background: #f0edff; color: #6a4cf3; font-size: 23px; font-weight: 700; }
-.customer-service-state-card strong { color: #172033; font-size: 17px; }
-.customer-service-state-card > span:not(.customer-service-state-icon) { color: #697586; font-size: 11px; line-height: 1.65; }
+.customer-service-state-card { display: grid; max-width: 440px; justify-items: center; gap: 8px; padding: 34px 38px; border: 1px solid #e5e7eb; border-radius: 14px; background: #fff; box-shadow: 0 8px 24px rgba(17, 24, 39, .05); text-align: center; }
+.customer-service-state-icon { display: grid; width: 44px; height: 44px; place-items: center; border-radius: 12px; background: #f3f0ff; color: #6d4aff; font-size: 20px; font-weight: 700; }
+.customer-service-state-card strong { color: #111827; font-size: 16px; }
+.customer-service-state-card > span:not(.customer-service-state-icon) { color: #6b7280; font-size: 11px; line-height: 1.65; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
-.customer-service-primary { min-height: 34px; margin-top: 9px; padding: 0 15px; border: 1px solid #6b4df4; border-radius: 9px; background: #6b4df4; color: #fff; cursor: pointer; font-size: 11px; font-weight: 700; }
-.customer-service-primary:hover, .customer-service-primary:focus-visible { border-color: #5535df; background: #5535df; outline: none; }
+.customer-service-primary { min-height: 32px; margin-top: 8px; padding: 0 14px; border: 1px solid #6d4aff; border-radius: 8px; background: #6d4aff; color: #fff; cursor: pointer; font-size: 11px; font-weight: 700; }
+.customer-service-primary:hover, .customer-service-primary:focus-visible { border-color: #5b3df5; background: #5b3df5; outline: none; }
 @keyframes customer-service-spin { to { transform: rotate(360deg); } }
+
+@media (max-width: 1100px) {
+  .customer-service-toolbar { gap: 10px; }
+  .cs-toolbar-brand { min-width: 0; }
+  .cs-toolbar-brand span { display: none; }
+  .customer-service-live { display: none; }
+  .customer-service-store-rail { width: 260px; flex-basis: 260px; }
+  .cs-checked { display: none; }
+}
 @media (max-width: 900px) {
-  .customer-service-toolbar { gap: 10px; padding: 0 148px 0 14px; }
-  .customer-service-brand { min-width: 0; }
-  .customer-service-brand div span, .customer-service-live, .customer-service-mode > span:last-child { display: none; }
-  .customer-service-mode { padding: 0 8px; }
-  .customer-service-store-rail { width: 205px; min-width: 185px; padding-right: 9px; padding-left: 9px; }
-  .customer-service-main { padding: 20px 18px 22px; }
-  .browser-heading h1 { font-size: 19px; }
-  .customer-browser-footer > span:nth-child(2) { display: none; }
+  .customer-service-toolbar { padding: 0 148px 0 16px; }
+  .customer-service-store-rail { width: 224px; min-width: 200px; flex-basis: 224px; }
+  .customer-service-main { padding: 10px; }
+  .cs-main-head { gap: 8px; padding: 0 10px; }
+  .cs-store-titles span { display: none; }
+  .message-counts { display: none; }
+  .footer-note { display: none; }
+  .store-rail-filters button { padding: 0 6px; }
 }
 @media (max-width: 720px) {
   .customer-service-toolbar { min-height: 56px; flex-basis: 56px; gap: 8px; padding: 0 12px; }
   .customer-mobile-nav-toggle { display: inline-flex; }
-  .customer-service-brand { min-width: 0; flex: 1 1 auto; gap: 8px; }
-  .customer-service-brand-mark { width: 30px; height: 30px; border-radius: 9px; font-size: 15px; }
-  .customer-service-brand strong { font-size: 13px; }
-  .customer-service-brand div span, .customer-service-mode, .customer-service-live, .customer-service-back { display: none; }
-  .customer-service-toolbar .workspace-switcher { position: static; flex: 0 0 auto; max-width: 112px; overflow-x: auto; transform: none; scrollbar-width: none; }
+  .cs-toolbar-brand { min-width: 0; flex: 1 1 auto; gap: 8px; }
+  .cs-brand-mark { width: 28px; height: 28px; border-radius: 8px; font-size: 14px; }
+  .cs-toolbar-brand strong { font-size: 13px; }
+  .cs-toolbar-brand span, .customer-service-sound-toggle, .customer-service-live, .customer-service-back { display: none; }
+  .customer-service-toolbar .workspace-switcher { flex: 0 0 auto; max-width: 120px; overflow-x: auto; scrollbar-width: none; }
   .customer-service-toolbar .workspace-switcher::-webkit-scrollbar { display: none; }
   .customer-service-toolbar .workspace-tab { padding: 0 7px; font-size: 11px; }
   .customer-service-body { position: relative; }
-  .customer-service-store-rail { position: fixed; inset: 56px auto 0 0; z-index: 160; width: min(286px, 86vw); min-width: min(286px, 86vw); padding: 16px 12px; transform: translateX(-105%); transition: transform .2s ease; box-shadow: 18px 0 46px rgba(31, 41, 55, .22); }
+  .customer-service-store-rail { position: fixed; inset: 56px auto 0 0; z-index: 160; width: min(300px, 88vw); min-width: min(300px, 88vw); flex-basis: auto; transform: translateX(-105%); transition: transform .2s ease; box-shadow: 18px 0 46px rgba(17, 24, 39, .2); }
   .customer-service-store-rail.mobile-open { transform: translateX(0); }
-  .customer-mobile-sidebar-backdrop { position: fixed; inset: 56px 0 0; z-index: 150; display: block; border: 0; background: rgba(31, 41, 55, .38); backdrop-filter: blur(2px); cursor: pointer; }
-  .customer-service-main { padding: 14px 10px 16px; }
-  .browser-heading { min-height: auto; flex-direction: column; gap: 8px; margin-bottom: 10px; }
-  .browser-heading h1 { font-size: 17px; }
-  .browser-heading-meta { padding-top: 0; }
-  .customer-browser-addressbar { flex-wrap: wrap; min-height: 92px; gap: 7px; padding: 7px; }
-  .customer-browser-url { order: 2; flex-basis: 100%; }
-  .customer-browser-load-state { margin-left: auto; }
-  .customer-browser-footer { min-height: 52px; flex-wrap: wrap; padding: 7px 9px; }
-  .footer-spacer { display: none; }
-  .footer-error { max-width: 100%; order: 3; flex-basis: 100%; }
-  .footer-refresh { margin-left: auto; }
-}
-@media (max-width: 420px) {
-  .customer-service-toolbar .workspace-switcher { max-width: 92px; }
-  .customer-service-toolbar .workspace-tab > span:last-child { max-width: 50px; overflow: hidden; text-overflow: ellipsis; }
-  .customer-browser-viewport { min-height: 260px; }
-  .customer-service-state { padding: 14px; }
-  .customer-service-state-card { padding: 26px 18px; }
+  .customer-mobile-sidebar-backdrop { position: fixed; inset: 56px 0 0; z-index: 150; display: block; border: 0; background: rgba(17, 24, 39, .35); backdrop-filter: blur(2px); cursor: pointer; }
+  .customer-service-main { padding: 8px; }
+  .cs-main-head { min-height: 52px; flex-basis: 52px; flex-wrap: nowrap; padding: 6px 10px; gap: 6px; }
+  .cs-store-id { min-width: 0; flex: 1 1 auto; }
+  .cs-head-meta { display: none; }
+  .cs-head-actions { margin-left: auto; }
+  .customer-browser-addressbar { min-height: 38px; flex-basis: 38px; }
+  .customer-browser-footer { min-height: 30px; flex-basis: 30px; }
+  .footer-note { display: none; }
 }
 </style>

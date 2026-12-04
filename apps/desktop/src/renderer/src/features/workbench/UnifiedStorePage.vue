@@ -954,12 +954,22 @@ async function verifyEditEnvironment(): Promise<void> {
   try {
     const result = await window.shopilot.profile.verify(editStoreId.value)
     if (!result.ok) { envVerifyText.value = `验证失败：${result.error.message}`; return }
-    const items = ((result.data as { items?: Array<{ field: string; state: string }> } | null)?.items || [])
+    const items = ((result.data as { items?: Array<{ field: string; state: string; actual?: unknown }> } | null)?.items || [])
     const verified = items.filter(item => item.state === 'verified').length
-    const pending = items.filter(item => item.state !== 'verified').map(item => item.field)
-    envVerifyText.value = items.length
-      ? `已验证 ${verified}/${items.length} 项` + (pending.length ? `；未验证：${pending.slice(0, 5).join('、')}` : '；当前页面指纹与配置一致')
-      : '没有可验证字段（请先打开该店铺页面）'
+    const pending = items.filter(item => item.state !== 'verified')
+    // 「实测取值」这一项是主进程对“为什么取不到实测值”的说明（没有标签页 / 超时 / 脚本异常）。
+    // 只列字段名会让用户看到「0/13」却不知道先去打开店铺页面，必须把原因放进摘要。
+    const blocked = pending.find(item => item.field === '实测取值')
+    const pendingFields = pending.filter(item => item.field !== '实测取值').map(item => item.field)
+    let summary = `已验证 ${verified}/${items.length} 项`
+    if (!pending.length) {
+      summary += '；当前页面指纹与配置一致'
+    } else {
+      if (blocked) summary += `；未完成：${String(blocked.actual || '无法读取页面实测值')}`
+      if (pendingFields.length) summary += `；未验证：${pendingFields.slice(0, 5).join('、')}`
+      if (blocked) summary += '。请打开或刷新该店铺页面后重试'
+    }
+    envVerifyText.value = items.length ? summary : '没有可验证字段（请先打开该店铺页面）'
   } catch (error) {
     envVerifyText.value = `验证失败：${String((error as Error)?.message || error)}`
   } finally {
