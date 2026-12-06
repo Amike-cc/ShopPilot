@@ -587,8 +587,9 @@ async function configureSession(sess: Session, storeId: string): Promise<void> {
   // 设置代理（如果有绑定）- §4.3 代理必须在首次导航前设置
   const proxyReady = configureProxy(sess, storeId)
 
-  // 代理 407 认证注入 - §4.3：proxyRules 不内嵌凭据，login 事件运行时注入
-  // Electron 30 login details = { url, isMainFrame, firstAuthAttempt, responseHeaders }，无 isProxy；
+  // 代理 407 认证注入 - §4.3：proxyRules 不内嵌凭据，login 事件运行时注入。
+  // login 事件的 `details` 只有 { url, isMainFrame, firstAuthAttempt, responseHeaders }；
+  // 是否代理挑战以第 4 个参数 `authInfo.isProxy` 为准（三态，见 proxy-challenge.ts），
   // 统一在 app 级单通道处理（session 级双注册会与 app 竞争，打断 Chromium 认证重放）
   ensureGlobalLoginHandler()
   

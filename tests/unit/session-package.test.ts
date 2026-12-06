@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { packSession, unpackSession, SessionPackageError, MAGIC, SCRYPT, type SessionCookieEntry } from '../../apps/desktop/src/main/services/session-package'
 
 // 注意：密文是随机字节，"值不得出现在文件里"的断言必须用足够长的标记，
@@ -151,6 +152,20 @@ describe('会话包 v2：站点本地存储', () => {
     const out = unpackSession('pw-12345678', file, 1700000000000)
     expect(out.payload.storage).toHaveLength(1)
     expect(out.payload.storage![0].items.map(item => item.name)).toEqual(['ok'])
+  })
+})
+
+describe('会话导入顺序（2026-12-07 逐帧审查 P1）', () => {
+  it('旧快照恢复必须发生在清空并写入导入 Cookie 之前', () => {
+    const source = readFileSync('apps/desktop/src/main/services/session-exporter.ts', 'utf8').replace(/\r\n/g, '\n')
+    const importFn = source.slice(source.indexOf('export async function importSessionPackage'))
+    expect(importFn.length).toBeGreaterThan(0)
+    const settle = importFn.indexOf('await settleSessionBeforeCredentialIO(storeId)')
+    const clear = importFn.indexOf("await ses.clearStorageData({ storages: ['cookies'] })")
+    // 若旧快照等到写入新 Cookie 之后才恢复（localStorage 阶段会顺带触发），
+    // 快照里的旧 Cookie 会覆盖刚导入的结果。
+    expect(settle).toBeGreaterThan(-1)
+    expect(clear).toBeGreaterThan(settle)
   })
 })
 

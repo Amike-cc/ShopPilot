@@ -27,11 +27,28 @@ import { candidateStorageOrigins } from '@shared/session-storage'
 import { collectStoreLocalStorage, restoreStoreLocalStorage } from './session-storage'
 import { getEntryRoutes } from '../browser/bookmark-manager'
 import { packSession, unpackSession, SessionPackageError, type SessionCookieEntry } from './session-package'
+import { waitForStoreSessionReady } from '../browser/session-manager'
 
 export type { SessionCookieEntry } from './session-package'
 
 /** 会话包扩展名：.shopilot 是本实现实际产出的包名（.json 兼容历史/导出为 json 的场景） */
 const SESSION_PACKAGE_EXTS = ['.shopilot', '.json']
+
+/**
+ * 凭据类读写（导出 Cookie / 导入覆盖 Cookie）前先让 Session 完成一次恢复。
+ *
+ * 1) 导出：会话级 Cookie 不落盘，只在加密快照里；不先恢复就 `cookies.get()` 会漏掉它们。
+ * 2) 导入：后面的 localStorage 阶段会 `waitForStoreSessionReady`，而它就附带
+ *    `restoreStoreSession` —— 若等到写入新 Cookie 之后才恢复，旧快照会把刚导入的
+ *    Cookie 再覆盖回去（2026-12-07 逐帧审查 P1）。
+ *
+ * 代理不可用不应该阻断纯本地的 Cookie 读写：尽力而为，后台页阶段仍会如实回报错误。
+ */
+async function settleSessionBeforeCredentialIO(storeId: string): Promise<void> {
+  try {
+    await waitForStoreSessionReady(storeId)
+  } catch { /* best-effort：存储阶段会按 PAGE_NOT_READY 如实回报 */ }
+}
 
 function storeSession(storeId: string): Electron.Session {
   return session.fromPartition(`persist:store_${storeId}`, { cache: true })
@@ -56,6 +73,8 @@ export async function exportSessionPackage(
   if (!store) throw new Error('STORE_NOT_FOUND')
 
   const ses = storeSession(storeId)
+  // 先恢复快照，否则导出包会漏掉只存在于快照里的会话级 Cookie
+  await settleSessionBeforeCredentialIO(storeId)
   const raw = await ses.cookies.get({})
   const cookies: SessionCookieEntry[] = raw.map((c: any) => ({
     name: c.name, domain: c.domain, path: c.path, value: c.value,
@@ -241,6 +260,9 @@ export async function importSessionPackage(
     if (!confirmed) throw new Error('SESSION_CANCELLED: 用户取消了导入')
 
     const ses = storeSession(storeId)
+    // 必须在写入导入 Cookie 之前完成旧快照恢复：localStorage 阶段的 waitForStoreSessionReady
+    // 会触发 restoreStoreSession，若发生在新 Cookie 之后，旧 Cookie 会覆盖导入结果。
+    await settleSessionBeforeCredentialIO(storeId)
     await ses.clearStorageData({ storages: ['cookies'] })
     let imported = 0
     let failed = 0

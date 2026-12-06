@@ -30,6 +30,7 @@
 | 代理凭据被站点 401 骗取 | `session-manager.ts`、`proxy-challenge.ts` | 以 `authInfo.isProxy` 三态为准；站点伪造 `Proxy-Authenticate` 时不再注入代理账号密码。 |
 | UA-CH 高熵头全量伪造 | `session-manager.ts` | 高熵提示只在源站 `Accept-CH` 索取且 HTTPS 时发送；低熵三项保持每请求发送。 |
 | 导出/导入先于代理与指纹就绪 | `session-storage.ts` | 后台页首次导航前等待 Session/代理与 document-start 钩子完成，避免平台 origin 在宿主环境下被打开。 |
+| 导入的 Cookie 被旧快照覆盖 | `session-exporter.ts` | 写导入 Cookie 前先完成一次快照恢复（localStorage 阶段会顺带触发 restore）；否则旧 Cookie 会在导入后回灌覆盖新登录态，导出也补上快照里的会话级 Cookie。 |
 | 窗口大于档案屏幕 | `fingerprint-injector.ts` | 屏幕值以窗口外框为下限实时抬高；环境校验同口径并提示“档案屏幕小于窗口”。 |
 | WebGL 像素可绕过噪声 | `fingerprint-injector.ts` | 主线程与 Worker 的 `readPixels` 增加 RGBA/UNSIGNED_BYTE、≤1M 像素的 ±1 确定性噪声。 |
 | IPv6 代理体检通过但开店失败 | `proxy-manager.ts`、`proxy-host.ts` | 校验主机名并统一归一化；IPv6 进 `proxyRules` 自动加方括号。 |
@@ -50,7 +51,7 @@
 | `pnpm test` | 177 文件 / 1817 用例全绿（本轮新增 OffscreenCanvas / WebGL readPixels / UA-CH / 代理校验等行为用例） |
 | `git diff --check` | 干净 |
 | `pnpm build` | 通过（electron-vite build，2026-12-07） |
-| 验收构建 + CDP | 店铺严格隔离 **9/9**、店铺环境配置 **8/8**（2026-12-07，`release/win-unpacked` 验收构建） |
+| 验收构建 + CDP | Chrome 外壳 **23/23**、店铺严格隔离 **9/9**、店铺环境配置 **8/8**、客服切换 **ALL_PASSED**（2026-12-07，`release/win-unpacked` 验收构建） |
 
 以上只能证明**本地逻辑与构建**，不能证明真实平台风控、代理链路、打包安装与真实账号流程。
 
