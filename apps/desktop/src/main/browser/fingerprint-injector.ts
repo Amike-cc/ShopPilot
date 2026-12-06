@@ -45,6 +45,10 @@ interface TabReg {
   /** 页面脚本先于注入执行的导航次数（钩子没覆盖到、由 dom-ready 兜底补注入） */
   hookMisses: number
   onDomReady?: () => void
+  /** 导航重试监听（注销/重复注册时必须摘掉，否则旧闭包会继续重装脚本） */
+  onNavigated?: () => void
+  /** 调试器 detach 监听（注销时必须摘掉） */
+  onDebuggerDetach?: () => void
   /** Worker / 子框架启动拦截的调试器消息监听（注销时要摘掉） */
   onDebuggerMessage?: (event: unknown, method: string, params: any, sessionId?: string) => void
 }
@@ -800,6 +804,10 @@ function installWorkerCoverage(reg: TabReg, storeId: string): boolean {
  * 标签页注册（window-manager 在 createTab 调用）
  */
 export function registerFingerprintTarget(storeId: string, tabId: string, wc: WebContents): void {
+  // 同一 (storeId, tabId) 重复注册（渲染层重载、保活重挂、页面重建）：
+  // 先彻底注销旧目标，否则旧的 dom-ready / did-navigate / detach 监听会继续挂在同一个
+  // guest 上，每次导航被多个闭包重复探测/注入，旧闭包还持有过期档案。
+  if (tabs.get(storeId)?.has(tabId)) unregisterFingerprintTarget(storeId, tabId)
   if (!tabs.has(storeId)) tabs.set(storeId, new Map())
   const reg: TabReg = { wc, attached: false, overrides: readOverrides(storeId), fallbackListenerAttached: false, active: false, hookMisses: 0 }
   tabs.get(storeId)!.set(tabId, reg)
@@ -848,7 +856,9 @@ export function registerFingerprintTarget(storeId: string, tabId: string, wc: We
   wc.on('dom-ready', onDomReady)
 
   // 调试器被别的会话顶掉会 detach：复位状态，下一次导航重装时区与钩子（此前失败完全静默）。
-  wc.debugger.on?.('detach', () => { reg.attached = false; reg.scriptId = null })
+  const onDebuggerDetach = (): void => { reg.attached = false; reg.scriptId = null }
+  reg.onDebuggerDetach = onDebuggerDetach
+  wc.debugger.on?.('detach', onDebuggerDetach)
 
   // 任何一步意外抛错都不能让"就绪"变成未处理的拒绝：收敛成"钩子未装上"，交给 dom-ready 兜底。
   reg.ready = ensureDocumentStart(reg, storeId, o).catch((error: unknown): boolean => {
@@ -859,12 +869,14 @@ export function registerFingerprintTarget(storeId: string, tabId: string, wc: We
     if (!installed || !wc.isDestroyed()) onDomReady()
     return installed
   })
-  wc.on('did-navigate', () => {
+  const onNavigated = (): void => {
     // 已登记成功就不重复装；attached 但 scriptId 为空 = 上一次登记失败，导航后重试一次
     // （当前文档仍靠 dom-ready 兜底，重试保护的是后续文档）。
     if (reg.attached && reg.scriptId) return
     reg.ready = ensureDocumentStart(reg, storeId, reg.overrides || o)
-  })
+  }
+  reg.onNavigated = onNavigated
+  wc.on('did-navigate', onNavigated)
 }
 
 /**
@@ -1055,6 +1067,8 @@ export function unregisterFingerprintTarget(storeId: string, tabId: string): voi
   if (reg) {
     // 监听清理各自兜底：任何一步抛错都不能跳过后面的"撤脚本 + detach"，否则脚本会一直跟着这个 WebContents
     try { if (reg.onDomReady) reg.wc.removeListener('dom-ready', reg.onDomReady) } catch { /* 页面已销毁 */ }
+    try { if (reg.onNavigated) reg.wc.removeListener('did-navigate', reg.onNavigated) } catch { /* 页面已销毁 */ }
+    try { if (reg.onDebuggerDetach) reg.wc.debugger.removeListener('detach', reg.onDebuggerDetach) } catch { /* 已 detach */ }
     try { if (reg.onDebuggerMessage) reg.wc.debugger.removeListener('message', reg.onDebuggerMessage) } catch { /* 已 detach */ }
     try {
       if (reg.attached && !reg.wc.isDestroyed()) {

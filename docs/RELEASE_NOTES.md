@@ -19,7 +19,7 @@
   - 带 `--user-data-dir` 的隔离实例跳过 agent-memory 迁移，迁移只复制不删除真实老目录；
   - 恢复备份增加活动任务门禁，并在换库期间暂停经营采集调度、结束后恢复；
   - `--user-data-dir` 相对路径转绝对、空值拒绝启动、多个同名参数取最后一个，绝不静默回落真实数据目录。
-- **指纹注入完整性**：Worker 启动拦截、document-start 安装失败可重试、`Runtime.evaluate` 的 `exceptionDetails` 留痕、debugger 回调内数据库读取容错。
+- **指纹注入完整性**：Worker 启动拦截、document-start 安装失败可重试、`Runtime.evaluate` 的 `exceptionDetails` 留痕、debugger 回调内数据库读取容错；同一标签重复注册时先摘掉旧的 `dom-ready` / `did-navigate` / `detach` 监听，避免每次导航被多个闭包重复探测与注入。
 - **验收防线**：验收隔离单测改为按“启动调用 + 真实参数”扫描 `tools/**`；m2 阶段 1 固定源码运行器，避免生产包假失败；经营采集临时目录清理加 tmpdir 前缀校验。
 - **经营总览 / 通知 / 客服读数**：总览只认当前窗口的采集记录；客服未读在停止监控后保留最后读数并标注暂停；通知中心按店铺展开未读。
 

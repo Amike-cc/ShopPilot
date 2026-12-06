@@ -54,7 +54,7 @@ interface FakeWcState {
 function createFakeWebContents(
   id: number,
   options: { destroyed?: boolean; applied?: boolean } = {}
-): { wc: WebContents; state: FakeWcState } {
+): { wc: WebContents; state: FakeWcState; liveListeners: (event: string) => number } {
   const state: FakeWcState = {
     destroyed: options.destroyed === true,
     attachCalls: 0,
@@ -65,6 +65,7 @@ function createFakeWebContents(
     appliedProbes: 0,
     domReadyListeners: 0
   }
+  const listeners = new Map<string, Set<unknown>>()
   const wc = {
     id,
     isDestroyed: () => state.destroyed,
@@ -81,10 +82,14 @@ function createFakeWebContents(
       // 与 collectActualValues 的探针返回形状对齐：真值即被视为实测成功
       return Promise.resolve({ userAgent: 'UA', language: 'zh-CN', platform: 'Win32' })
     }),
-    on: vi.fn((_event: string) => {
-      if (_event === 'dom-ready') state.domReadyListeners++
+    on: vi.fn((event: string, handler: unknown) => {
+      if (!listeners.has(event)) listeners.set(event, new Set())
+      listeners.get(event)!.add(handler)
+      if (event === 'dom-ready') state.domReadyListeners++
     }),
-    removeListener: vi.fn(),
+    removeListener: vi.fn((event: string, handler: unknown) => {
+      listeners.get(event)?.delete(handler)
+    }),
     debugger: {
       attach: vi.fn(() => { state.attachCalls++ }),
       sendCommand: vi.fn((method: string, params?: unknown) => {
@@ -92,10 +97,11 @@ function createFakeWebContents(
         return Promise.resolve(method === 'Page.addScriptToEvaluateOnNewDocument' ? { identifier: `script-${id}` } : {})
       }),
       detach: vi.fn(() => { state.detachCalls++ }),
-      on: undefined
+      on: undefined,
+      removeListener: vi.fn()
     }
   }
-  return { wc: wc as unknown as WebContents, state }
+  return { wc: wc as unknown as WebContents, state, liveListeners: (event: string) => listeners.get(event)?.size || 0 }
 }
 
 /** 把微任务队列冲干净：CDP 路径里 sendCommand().then() 异步登记 scriptId。 */
@@ -116,7 +122,7 @@ describe('指纹注入目标生命周期', () => {
   it('a) 重复注册同一 (storeId, tabId) 幂等：注册表里始终只有一个目标', async () => {
     process.env.SHOPILOT_DISABLE_CDP_FP = '1' // 走 dom-ready 兜底路径，避免 CDP 异步干扰计数
     mocks.profileRow = { user_agent: 'UA', language: 'zh-CN', timezone: 'Asia/Shanghai', screen_width: 1920, screen_height: 1080 }
-    const { wc, state } = createFakeWebContents(101)
+    const { wc, state, liveListeners } = createFakeWebContents(101)
 
     registerFingerprintTarget('store-a', 'tab-1', wc)
     // 注册时不再同步注入：先探测当前文档（异步），页面还没应用档案才补注入
@@ -124,11 +130,16 @@ describe('指纹注入目标生命周期', () => {
     await flushAsync()
     expect(state.appliedProbes).toBe(1)
     expect(state.injections).toBe(1)
+    expect(liveListeners('dom-ready')).toBe(1)
+    expect(liveListeners('did-navigate')).toBe(1)
 
     registerFingerprintTarget('store-a', 'tab-1', wc) // 重复注册（window-manager 重建/换页会这样调）
     await flushAsync()
     // 重复注册本身也会对当前文档再探测并注入一次（新的 reg 对象），注册表里仍是 1 个条目
     expect(state.injections).toBe(2)
+    // 旧监听必须先摘掉：否则每次导航会被多个闭包重复探测/注入
+    expect(liveListeners('dom-ready')).toBe(1)
+    expect(liveListeners('did-navigate')).toBe(1)
     const beforeRefresh = state.injections
 
     // refreshFingerprintTargets 会遍历注册表里的每个目标各注入一次；
@@ -138,6 +149,8 @@ describe('指纹注入目标生命周期', () => {
 
     // 注销一次即彻底清干净（而不是还残留第二个条目）
     unregisterFingerprintTarget('store-a', 'tab-1')
+    expect(liveListeners('dom-ready')).toBe(0)
+    expect(liveListeners('did-navigate')).toBe(0)
     const result = await collectActualValues('store-a')
     expect(result.state).toBe('no-tab')
   })

@@ -21,6 +21,7 @@
 | 恢复备份缺少活动任务门禁 | `agent-service.ts` | 与设置页 IPC 复用同一道 `BACKUP_RESTORE_BUSY` 门禁；换库期间停采集调度，结束后恢复。 |
 | `--user-data-dir` 边界 | `index.ts` | 相对路径转绝对、空值 fail-closed、多个同名参数取最后一个；不再静默回落真实数据目录。 |
 | 指纹注入 Worker/iframe 覆盖 | `fingerprint-injector.ts` | Worker 启动拦截、document-start 失败可重试、`exceptionDetails` 留痕、debugger 回调数据库读取容错。 |
+| 重复注册监听泄漏 | `fingerprint-injector.ts` | 同一 `(storeId, tabId)` 重复注册时先彻底注销旧目标，摘掉 `dom-ready` / `did-navigate` / `detach` 监听，避免每次导航被多个闭包重复探测与注入；单测断言监听数量不增长。 |
 | 验收隔离防线 | `tests/unit/acceptance-isolation.test.ts` | 改为按“启动调用 + 真实参数”扫描 `tools/**`，不再因文件里没写 userData 字样而静默放过裸启动脚本。 |
 
 ### 2. 本地门禁（2026-12-07）
