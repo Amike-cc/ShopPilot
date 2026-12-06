@@ -40,6 +40,7 @@
 - `pnpm lint:ci`：0 error / 1014 warnings（预算 1145）。
 - `pnpm test`：**177 文件 / 1817 用例全绿**（新增 OffscreenCanvas/WebGL readPixels/UA-CH 等行为用例）。
 - `git diff --check`：干净。
+- 验收构建 + CDP 真机（2026-12-07，`release/win-unpacked` 验收构建）：店铺严格隔离 **9/9**、店铺环境配置 **8/8** 通过。
 - **未做**：代码签名、打包态 CDP 全量验收、四家平台真实账号全链路验收。原定独立验收方 zcode 本轮因模型账户余额不足未能执行，以上为开发侧本地门禁结果。
 
 ---

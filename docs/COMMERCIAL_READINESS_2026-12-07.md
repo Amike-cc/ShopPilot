@@ -50,6 +50,7 @@
 | `pnpm test` | 177 文件 / 1817 用例全绿（本轮新增 OffscreenCanvas / WebGL readPixels / UA-CH / 代理校验等行为用例） |
 | `git diff --check` | 干净 |
 | `pnpm build` | 通过（electron-vite build，2026-12-07） |
+| 验收构建 + CDP | 店铺严格隔离 **9/9**、店铺环境配置 **8/8**（2026-12-07，`release/win-unpacked` 验收构建） |
 
 以上只能证明**本地逻辑与构建**，不能证明真实平台风控、代理链路、打包安装与真实账号流程。
 
@@ -122,7 +123,7 @@
 - 没有改平台采集锚点、没有新增平台、没有动代理计费/账号体系。
 - 没有做代码签名、没有发版上传；`package.json` 只升到 `0.9.79` 作为本轮工作区版本。
 - 没有替老板做“要不要收费/怎么收费/采集哪些数据”的商业决定。
-- **仍未修（已知）**：`Intl.DateTimeFormat().resolvedOptions().locale` 仍跟随宿主而非档案语言（需要更完整的 locale 注入，风险高于本轮范围）；`window.open` 一律转标签页、没有 opener，OAuth/SSO 弹窗仍可能不兼容；OOPIF 与 Service Worker 的指纹覆盖需要真机复验；浏览器内核版本仍单一。
+- **仍未修（已知）**：`Intl.DateTimeFormat().resolvedOptions().locale` 仍跟随宿主而非档案语言（需要更完整的 locale 注入，风险高于本轮范围）；`window.open` 一律转标签页、没有 opener，OAuth/SSO 弹窗仍可能不兼容；OOPIF 与 Service Worker 的指纹覆盖需要真机复验；浏览器内核版本仍单一；手工填写 macOS/Linux UA 时引擎仍是 Windows Chromium，字体/GPU/平台特性仍会露出矛盾（商用前应限制为 Windows UA，或补对应平台内核）。
 
 
 ---
