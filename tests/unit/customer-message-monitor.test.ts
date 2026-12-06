@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => {
   const inserted: unknown[][] = []
@@ -33,6 +33,88 @@ import {
   interpretCustomerMessageProbe
 } from '../../apps/desktop/src/main/services/customer-message-monitor'
 import { isCustomerMessageCheckFresh } from '../../packages/shared/src/contracts/customer-service'
+
+describe('工作台红点数据（2026-12-07 审查：每次读数都同步，监控停了保留最后读数并广播暂停）', () => {
+  type Unread = number | null
+  const probe = (unreadCount: Unread) => ({
+    documentReady: true, messageContext: true, unreadCount, conversationCount: 1,
+    unreadSignals: 1, conversationSignals: 1, loginSignals: 0
+  })
+  function makeMonitor(readUnread: () => { kind: 'ok' | 'login'; unread: Unread }) {
+    const emit = vi.fn()
+    const wc = {
+      isDestroyed: () => false,
+      loadURL: vi.fn(async () => undefined),
+      executeJavaScript: vi.fn(async () => {
+        const reading = readUnread()
+        return reading.kind === 'login'
+          ? { documentReady: true, messageContext: false, unreadCount: null, conversationCount: null, unreadSignals: 0, conversationSignals: 0, loginSignals: 2 }
+          : probe(reading.unread)
+      })
+    }
+    const monitor = new CustomerMessageMonitor({
+      now: () => 1_700_000_000_000,
+      borrowPage: () => ({ waitForWebContents: async (): Promise<any> => wc, release: vi.fn() }),
+      emit,
+      closeAll: vi.fn()
+    })
+    return { monitor, emit }
+  }
+  const badgeEvents = (emit: ReturnType<typeof vi.fn>): Array<{ unreadCount: Unread; sound: boolean }> =>
+    emit.mock.calls.filter(call => call[0] === 'customerService:newMessage').map(call => call[1] as { unreadCount: Unread; sound: boolean })
+  const monitorStates = (emit: ReturnType<typeof vi.fn>): boolean[] =>
+    emit.mock.calls.filter(call => call[0] === 'customerService:monitorState').map(call => (call[1] as { active: boolean }).active)
+
+  beforeEach(() => {
+    mocks.getStore.mockReturnValue({ id: 'store-1', platform: '抖店' })
+    mocks.listStores.mockReturnValue([{ id: 'store-1', platform: '抖店' }])
+  })
+  afterEach(() => {
+    // 这组用例改写了全局假实现的返回值：还原成 vi.fn 自带的默认实现，不渗到下一组
+    mocks.getStore.mockReset()
+    mocks.listStores.mockReset()
+  })
+
+  it('用户把消息读掉后红点跟着回落（此前只有"提醒"时才发事件，红点一直停在旧数字）', async () => {
+    let unread: Unread = 3
+    const { monitor, emit } = makeMonitor(() => ({ kind: 'ok', unread }))
+    await monitor.check('store-1')
+    unread = 1
+    await monitor.check('store-1')
+    unread = 0
+    await monitor.check('store-1')
+    expect(badgeEvents(emit).map(event => event.unreadCount)).toEqual([3, 1, 0])
+    // 只有第一次是"新消息"（响铃）；回落只更新红点
+    expect(badgeEvents(emit).map(event => event.sound)).toEqual([true, false, false])
+  })
+
+  it('读不到有效结果（登录失效）时红点清掉：事件带 unreadCount=null', async () => {
+    let kind: 'ok' | 'login' = 'ok'
+    const { monitor, emit } = makeMonitor(() => ({ kind, unread: 3 }))
+    await monitor.check('store-1')
+    kind = 'login'
+    await monitor.check('store-1')
+    expect(badgeEvents(emit).map(event => event.unreadCount)).toEqual([3, null])
+  })
+
+  it('监控停止时保留最后读数并广播暂停状态（不再把未读清零）', async () => {
+    const { monitor, emit } = makeMonitor(() => ({ kind: 'ok', unread: 2 }))
+    monitor.start()
+    await monitor.check('store-1')
+    expect(badgeEvents(emit).map(event => event.unreadCount)).toEqual([2])
+    monitor.stop()
+    // 未读不再更新，但"最后读数 2"不能被当成 0；界面靠 monitorState=false 标注已暂停
+    expect(badgeEvents(emit).map(event => event.unreadCount)).toEqual([2])
+    expect(monitorStates(emit)).toEqual([true, false])
+  })
+
+  it('店铺删除后丢掉它的红点', async () => {
+    const { monitor, emit } = makeMonitor(() => ({ kind: 'ok', unread: 4 }))
+    await monitor.check('store-1')
+    monitor.forgetStore('store-1')
+    expect(badgeEvents(emit).map(event => event.unreadCount)).toEqual([4, null])
+  })
+})
 
 describe('客服消息监控', () => {
   it('只把实时窗口内的检查当作可用摘要', () => {
@@ -240,7 +322,10 @@ describe('客服消息监控', () => {
     releaseLoad?.()
     await expect(checking).resolves.toMatchObject({ status: 'ERROR', reasonCode: 'MONITOR_STOPPED' })
     expect(mocks.inserted).toHaveLength(0)
-    expect(mocks.emit.mock.calls.map(call => (call[1] as any).reasonCode)).toEqual(['CHECK_IN_PROGRESS'])
+    const statusEvents = mocks.emit.mock.calls.filter(call => call[0] === 'customerService:statusChanged')
+    expect(statusEvents.map(call => (call[1] as any).reasonCode)).toEqual(['CHECK_IN_PROGRESS'])
+    // stop 只广播监控暂停，不把这次被中断的检查写成台账/红点
+    expect(mocks.emit.mock.calls.some(call => call[0] === 'customerService:monitorState' && (call[1] as any).active === false)).toBe(true)
   })
 
   it('店铺删除竞态不会把第二次请求误报为检查中', async () => {

@@ -6,12 +6,10 @@
 
 ## 项目状态
 
-**版本**: v0.5.0 · **构建标签**: `INTERNAL_BUILD`（未做代码签名，§21.5）
-**里程碑**: M0 技术验证 ✅ · M1 工作台核心 ✅ · M2 环境/代理/备份 ✅ · M3 任务辅助 ✅ · M4 发布工程 ✅ · 自动更新（§21）✅
-**界面**: 2026-09-29 按设计稿复刻完成（深色左栏 248px + 深色「销售概览」hero 卡 + 浅色内容区：页头面包屑/时钟/通知/头像、六项 KPI 带涨跌、双序列趋势图、快捷操作格（2026-10-19 移除「短视频去重」和「影像级干扰」占位，仅保留已接入项）、右栏平台同步/AI 助手/待办任务；工作台内嵌页面与其余页面同步浅色化）
-**验收**: 本轮实测（2026-10-20，当前工作区源码）`pnpm.cmd test` = **172 个文件 / 1911 用例全绿**，`pnpm.cmd typecheck` 与 `pnpm.cmd build` 通过，`pnpm.cmd lint` 0 errors / 1151 warnings（存量），`git diff --check` 通过。详情快照即使已保存但仍有 `missingFields` 也会保持 `PARTIAL`，不会误报全量完成。本轮完整修复清单、CDP 复验与未完成项见 `docs/FIXES-2026-10-19.md`。历史记录（仅供追溯）：M 阶段历史基线为 Vitest **148 个文件 / 1571 项**；2026-10-18 一轮工作区实测为 **160 个文件 / 1761 项，其中 1760 项通过、1 项被既有邀约导入字符串断言阻塞**（该问题已在本轮修复）。2026-10-18（打包产物，已过独立对抗性复验并把发现的问题全部修掉）本轮涉税/发票相关测试 **3 个文件 / 61 项通过**。标签页批量关闭 + 固定/拖拽重排 + 页面内真实按键转发 + 采集内部标签 CDP **42/42**；渲染层入口（店铺分组 / 主动检测登录状态 / AI 商品分析未配置态 / 占位删除防回退：锚点 + 文本双层）CDP **16/16**；AI 商品分析**成功路径**（本地 OpenAI 兼容桩，零费用）CDP **11/11**，并做了反向验证（桩不启动时 **5/11 必红**）；浏览器扩展 CDP **15/15**；tsc / vue-tsc 0 错误、eslint 0 error、`run-acceptance.ps1` 在 PowerShell 5.1 解析器下 0 错误。最终日志见 `artifacts/final-evidence-20261018-final/`，独立复验报告 `artifacts/verify-round2.md` / `verify-round3.md` / `verify-round4.md`，补齐清单与证据见 `docs/GAP-FIXES-2026-10-18.md`。历史套件结果：M1 108/108（含真实 DOM `<webview>`、重载重注册和跨店隔离）；M2 阶段 1 30/30、阶段 2 指纹字段实测通过；M3 114/114；安全 44/44；设置中心 47/47（6 页签）；发票中心 51/51；M4 13/13（解包、安装、升级、卸载）；自定义任务 54/54；达人邀约实时日志 16/16；Agent 域与打包 smoke 通过（历史结果见 `docs/RELEASE_NOTES.md`，本版清单见 `release/release.json`）。当前源码 Electron 的 CDP 标签页复验为 **35/35**，720px/480px 为响应式视口验收并已通过。原生 Windows UIA 为 **PARTIAL**：目标 PID/HWND 已按 Win32 枚举严格锁定，Dashboard/客服抽屉、Escape/遮罩、标签切换/关闭、Ctrl+W、Ctrl+Alt+W、零标签清理与店铺重开已通过；`Ctrl+Shift+W` 未在原生 SendInput 路径触发关闭全部确认，保留为待验收，不计入通过项。未做代码签名，保留 `INTERNAL_BUILD`。
-
-**窗口与响应式验收边界**：主 BrowserWindow 设计尺寸为 1400×900，原生最小尺寸为 1200×700（`apps/desktop/src/main/index.ts`）；720px / 480px 指 CDP 响应式视口验收，不要求把原生窗口缩到该尺寸。2026-10-18 已修正 UIA helper 的 HWND 发现与 PID/根窗口校验；当前源码运行记录（`artifacts/native-ui-current-20261018-184035/`）经 Win32 `EnumWindows + GetWindowThreadProcessId` 确认为 Electron PID 14508、根 HWND 96406462（`ShopPilot` / `Chrome_WidgetWin_1`），错误 PID 会被拒绝。原生 UIA 已完成非破坏性部分验收，但 `Ctrl+Shift+W` 仍受原生输入路径限制，完整桌面验收状态为 **PARTIAL**，不是 20/20 全通过。
+**版本**: v0.9.79 · **构建标签**: `INTERNAL_BUILD`（未做代码签名，§21.5）
+**本地门禁**（2026-12-07 工作区实测）：`pnpm typecheck` / `pnpm typecheck:tests` 0 error；`pnpm lint:ci` 0 error / 1014 warnings（预算 1145）；`pnpm test` **172 文件 / 1795 用例全绿**；`git diff --check` 干净。
+**商用边界**：Windows 桌面，国内四家平台（拼多多 / 微信小店 / 快手小店 / 抖店）+「其他」自定义平台。生产构建关闭验收钩子；未签名产物不得对外分发。时区/语言尚未与代理出口国家联动，WebRTC 只做了 `disable_non_proxied_udp` 策略、没有页面内泄漏体检。
+**最近审查**：[COMMERCIAL_READINESS_2026-12-07.md](./docs/COMMERCIAL_READINESS_2026-12-07.md)（商用差距与下一步）、[CODE_REVIEW_2026-12-06.md](./docs/CODE_REVIEW_2026-12-06.md)（P1 已修）、[CODE_REVIEW_2026-11-29.md](./docs/CODE_REVIEW_2026-11-29.md)、[STATUS_REPORT.md](./docs/STATUS_REPORT.md)（历史明细）。
 
 ## 文档索引
 

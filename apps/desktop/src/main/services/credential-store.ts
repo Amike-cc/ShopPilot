@@ -13,6 +13,7 @@
 import { safeStorage } from 'electron'
 import { getDatabase } from '../db/database'
 import { logMain } from './logger'
+import { acceptanceHooksEnabled } from './acceptance-gate'
 
 /**
  * 安全存储不可用时的统一错误（fail-closed）。
@@ -25,9 +26,10 @@ function storageUnavailable(detail: string): Error {
   return new Error(`AGENT_MODEL_KEY_STORAGE_UNAVAILABLE: ${detail}`)
 }
 
-/** 唯一放行明文回退的开关：仅给测试/本地兜底用，打包态不得设置 */
+/** 唯一放行明文回退的开关：仅给测试/本地兜底用，打包态不得设置。
+ *  2026-12-05 审查：此前只看环境变量，生产包里设了同名变量就会把凭据明文落盘——补上统一验收门禁。 */
 function plaintextFallbackAllowed(): boolean {
-  return process.env.SHOPILOT_ALLOW_PLAINTEXT_CREDENTIALS === '1'
+  return process.env.SHOPILOT_ALLOW_PLAINTEXT_CREDENTIALS === '1' && acceptanceHooksEnabled()
 }
 
 function keyFor(proxyId: string, field: 'u' | 'p'): string {

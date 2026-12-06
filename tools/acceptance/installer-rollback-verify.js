@@ -3,10 +3,31 @@ const { spawn, spawnSync, execFileSync } = require('child_process')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { childEnv } = require('./app-launch')
 
 const ROOT = path.resolve(__dirname, '../..')
-const CURRENT_SETUP = path.join(ROOT, 'release', 'ShopPilot-Setup-0.4.47.exe')
-const PREVIOUS_SETUP = path.join(ROOT, 'release', 'ShopPilot-Setup-0.4.46.exe')
+/** 从 release/ 自动取最新的两个安装包，避免硬编码版本号在发版后立即失效（2026-12-06 审查 P3-16）。 */
+function installerFiles() {
+  let names = []
+  try { names = fs.readdirSync(path.join(ROOT, 'release')) } catch { return [] }
+  const parse = name => {
+    const m = /^ShopPilot-Setup-(\d+(?:\.\d+)*)\.exe$/i.exec(name)
+    return m ? m[1].split('.').map(Number) : null
+  }
+  const compare = (a, b) => {
+    const av = parse(a); const bv = parse(b)
+    if (!av || !bv) return 0
+    for (let i = 0; i < Math.max(av.length, bv.length); i++) {
+      const d = (av[i] || 0) - (bv[i] || 0)
+      if (d !== 0) return d
+    }
+    return 0
+  }
+  return names.filter(name => parse(name)).sort(compare)
+}
+const installers = installerFiles()
+const CURRENT_SETUP = installers.length >= 2 ? path.join(ROOT, 'release', installers[installers.length - 1]) : ''
+const PREVIOUS_SETUP = installers.length >= 2 ? path.join(ROOT, 'release', installers[installers.length - 2]) : ''
 const PORT = Number(process.env.SHOPPILOT_ROLLBACK_PORT || 9252)
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -105,7 +126,7 @@ async function install(setup, installDir) {
 async function launch(exe, userData, port) {
   const appData = path.join(userData, 'appdata')
   const child = spawn(exe, ['--no-sandbox', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`, '--disable-features=CalculateNativeWinOcclusion'], {
-    cwd: path.dirname(exe), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, APPDATA: appData, LOCALAPPDATA: appData, SHOPPILOT_DISABLE_CDP_FP: '1' }
+    cwd: path.dirname(exe), stdio: ['ignore', 'pipe', 'pipe'], env: childEnv({ APPDATA: appData, LOCALAPPDATA: appData, SHOPILOT_DISABLE_CDP_FP: '1' })
   })
   await waitFor(async () => fetch(`http://127.0.0.1:${port}/json/version`).then(response => response.ok).catch(() => false), 30000)
   const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json()

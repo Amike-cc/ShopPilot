@@ -317,7 +317,10 @@ const api = {
       invoke(IPC_CHANNELS.CUSTOMER_SERVICE_CHECK_NOW, { storeId }),
     /** 进入客服工作区才启动后台监控；离开即停，避免未打开客服时也常驻隐藏页。 */
     setMonitorActive: (active: boolean) =>
-      invoke(IPC_CHANNELS.CUSTOMER_SERVICE_MONITOR_ACTIVE, { active })
+      invoke(IPC_CHANNELS.CUSTOMER_SERVICE_MONITOR_ACTIVE, { active }),
+    /** 当前后台监控是否在跑（启动/重载时对齐红点状态） */
+    getMonitorState: () =>
+      invoke(IPC_CHANNELS.CUSTOMER_SERVICE_MONITOR_STATE)
   },
   
   // 窗口装饰 - §17（顶部融合标题栏：右上角原生窗口按钮 overlay 底色随 UI 状态切换）

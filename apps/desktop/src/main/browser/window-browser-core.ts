@@ -12,7 +12,7 @@
 import { BrowserWindow, Menu, clipboard, webContents } from 'electron'
 import { getSession, waitForSessionReady } from './shop-session-manager'
 import { StorePageLeases } from './page-lease'
-import { registerFingerprintTarget, setFingerprintTargetActive, unregisterFingerprintTarget } from './fingerprint-injector'
+import { registerFingerprintTarget, setFingerprintTargetActive, unregisterFingerprintTarget, waitForFingerprintReady } from './fingerprint-injector'
 import { buildStoreContextMenu, runStoreMenuAction, toStoreMenuInput, toElectronMenuTemplate } from './store-context-menu'
 import type { StoreContextMenuParams, StoreMenuDeps } from './store-context-menu'
 import { buildElementProbeScript, formatElementProbe } from './element-probe'
@@ -812,7 +812,15 @@ export async function registerWebview(
   await waitForSessionReady(storeId)
   attachGuestWebContents(tab, guest)
   const currentUrl = guest.getURL() || 'about:blank'
-  const pendingUrl = tab.url && tab.url !== 'about:blank' && currentUrl === 'about:blank' ? tab.url : currentUrl
+  // 只有"新建的空 guest 即将首次导航"才需要等钩子；重挂一个已经加载过真实页面的 guest
+  // 不会再发生首次导航，等 1.5 秒只会让切页/渲染层重载变慢。
+  const firstNavigationPending = !!tab.url && tab.url !== 'about:blank' && currentUrl === 'about:blank'
+  const pendingUrl = firstNavigationPending ? tab.url : currentUrl
+  if (firstNavigationPending) {
+    // 首次导航必须等时区覆盖与 document-start 钩子装完：渲染层是收到本次返回值才 loadURL 的，
+    // 这里不等，页面脚本（含平台风控 SDK）就会跑在注入前面读到宿主真值（2026-12-05 真机实测）。
+    await waitForFingerprintReady(guest)
+  }
   return {
     storeId,
     tabId,
@@ -1141,9 +1149,17 @@ export function activateTab(storeId: string, tabId: string): void {
  */
 export function closeTab(storeId: string, tabId: string): void {
   const state = browserStates.get(storeId)
-  if (!state) return
+  /**
+   * 店铺浏览器没开着（或这张页已不在内存）时收到关闭：IPC 仍会回 success。
+   * 此前这里直接 return，库里的 tabs 行还在——下次开店/重启这张页又"复活"，等于一次静默的假关闭
+   * （2026-12-05 审查）。现在把该店名下的这一行一并清掉，关闭请求永不落空。
+   */
+  const forgetStoredRow = (): void => {
+    try { getDatabase().prepare('DELETE FROM tabs WHERE id = ? AND store_id = ?').run(tabId, storeId) } catch { /* 库不可用时保持原行为 */ }
+  }
+  if (!state) { forgetStoredRow(); return }
   const tab = state.tabs.get(tabId)
-  if (!tab) return
+  if (!tab) { forgetStoredRow(); return }
 
   /**
    * 后台页（worker）不是用户的标签页：没有 DOM guest、没有落库行、也不参与标签栏重排。
@@ -1672,7 +1688,9 @@ export function openStandaloneWindow(storeId: string, tabId?: string): void {
   // tab.url 建页时已过白名单；window.open 的 targetUrl 来自页面，必须再过一遍。
   // 首次导航要等 Session 就绪：代理/UA/客户端提示都在异步配置里，先加载会漏真实出口。
   if (url) {
-    void waitForSessionReady(storeId).then(() => {
+    void waitForSessionReady(storeId).then(async () => {
+      // 与主窗口 guest 同一条规矩：先等钩子装完再首次导航。
+      await waitForFingerprintReady(win.webContents)
       try { win.loadURL(assertNavigableUrl(url)).catch(() => { /* 错误由页面呈现 */ }) } catch { /* 非法地址保持空白窗口 */ }
     }).catch(() => { /* Session 未就绪：保持空白窗口，不静默加载错误出口 */ })
   }

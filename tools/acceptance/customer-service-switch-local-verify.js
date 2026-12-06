@@ -8,6 +8,7 @@ const fs = require('fs')
 const http = require('http')
 const os = require('os')
 const path = require('path')
+const { childEnv } = require('./app-launch')
 
 const root = path.resolve(__dirname, '../..')
 const electron = process.env.SHOPILOT_CUSTOMER_SERVICE_ELECTRON || path.join(root, 'node_modules', 'electron', 'dist', 'electron.exe')
@@ -150,7 +151,7 @@ async function main() {
     app = spawn(electron, args, {
       cwd: root,
       stdio: 'ignore',
-      env: { ...process.env, NODE_ENV: 'production', SHOPILOT_DISABLE_CDP_FP: '1' }
+      env: childEnv({ NODE_ENV: 'production', SHOPILOT_DISABLE_CDP_FP: '1' })
     })
     await waitForCdp()
     ui = await connectUi()

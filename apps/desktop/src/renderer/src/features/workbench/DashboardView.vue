@@ -101,7 +101,7 @@
           <div v-show="profileOpen" class="chrome-popover chrome-profile-menu" data-test="chrome-profile-menu" @click.stop>
             <div class="chrome-profile-head"><strong>{{ ws.stores.length }} 家店铺</strong><span>本地工作区</span></div>
             <button type="button" class="chrome-menu-item" data-test="chrome-profile-customer-service" @click="profileAction('customer-service')">
-              <AppIcon name="user" :size="15" /><span>电商客服</span><b v-if="customerUnreadTotal > 0" data-test="customer-service-unread">{{ customerUnreadTotal > 99 ? '99+' : customerUnreadTotal }}</b>
+              <AppIcon name="user" :size="15" /><span>电商客服</span><b v-if="customerUnreadTotal > 0" data-test="customer-service-unread" :title="ws.customerMonitorActive ? '客服未读消息' : '客服监控已暂停，显示最后一次读数'" :style="ws.customerMonitorActive ? undefined : { opacity: 0.55 }">{{ customerUnreadTotal > 99 ? '99+' : customerUnreadTotal }}</b>
             </button>
             <button type="button" class="chrome-menu-item" data-test="rail-new" @click="profileAction('add-store')"><AppIcon name="plus" :size="15" /><span>添加店铺</span></button>
             <button type="button" class="chrome-menu-item" data-test="trash-open" @click="profileAction('trash')"><AppIcon name="trash" :size="15" /><span>回收站</span></button>
@@ -284,13 +284,6 @@
     <div v-if="notice" class="appbar-notice" role="status">
       <AppIcon name="info" :size="14" />{{ notice }}
     </div>
-    <div class="ui-toast-host" aria-live="polite" aria-atomic="false">
-      <div
-        v-for="toast in ws.toasts"
-        :key="toast.id"
-        :class="['ui-toast', 'toast', toast.kind === 'error' ? 'ui-toast--error' : toast.kind === 'success' ? 'ui-toast--success' : '']"
-      >{{ toast.text }}</div>
-    </div>
   </section>
 </template>
 
@@ -384,7 +377,10 @@ const PAGE_TITLES: Record<string, string> = {
  * 只累加真读到的正数——读不到的店按 0 算，绝不虚报（口径与 @shared/customer-message-alert 一致）。
  */
 const customerUnreadTotal = computed(() =>
-  Object.values(ws.customerUnread || {}).reduce((sum, value) => sum + (Number.isFinite(value) && value > 0 ? Number(value) : 0), 0)
+  ws.stores.reduce((sum, store) => {
+    const value = Number(ws.customerUnread?.[store.id])
+    return sum + (Number.isFinite(value) && value > 0 ? value : 0)
+  }, 0)
 )
 /** 顶栏时间（设计稿里是实时时钟；每秒走一格，和系统时间一致） */
 const nowLabel = ref('')
@@ -464,6 +460,7 @@ const notifications = computed<WorkbenchNotificationItem[]>(() => buildWorkbench
   tasks: [],
   customerUnread: customerUnreadTotal.value,
   customerUnreadByStore: ws.customerUnread,
+  customerMonitorActive: ws.customerMonitorActive,
   stores: ws.stores.map(store => ({ id: store.id, name: store.name, platform: store.platform }))
 }))
 const notificationCount = computed(() => notifications.value.length)

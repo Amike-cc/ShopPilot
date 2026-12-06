@@ -230,7 +230,9 @@ window.DY = window.DY || {};
 
   window.addEventListener('message', e => {
     const m = e.data;
-    if (!m || m.source !== 'DY_DAREN_BRIDGE') return;
+    // 只认本窗口主世界 bridge 的消息:bridge 与本脚本同窗,来源必是 window 自己。
+    // 不校验来源的话,页面里任意 iframe 都能伪造达人列表/日志(2026-12-05 审查)。
+    if (e.source !== window || !m || m.source !== 'DY_DAREN_BRIDGE') return;
     if (m.kind === 'list') {
       DY.data.add(m.items);
       DY.data.total = m.total;
@@ -302,8 +304,12 @@ window.DY = window.DY || {};
     let n = 0;
     const tick = () => sleepRaw(rand(60, 160)); // 拟人节奏:取消勾选也带随机小间隔
     if (IS_KS) {
-      // 快手:连全选框一起取消(全选残留会导致所有行被视为已勾选)
+      // 快手:连全选框一起取消(全选残留会导致所有行被视为已勾选)。
+      // 只动平台页面的勾选框:插件自己的面板/挂件也在同一份 DOM 里,连它们一起点会把
+      // 「拟人节奏」「仅邀有联系方式」甚至 IM 的「演练」开关关掉并落库(2026-12-05 审查)。
+      const OWN_UI = '#dy-invite-panel, [id^="dy-peer"], [id^="dy-im"], [id^="dy-badge"]';
       for (const cbox of document.querySelectorAll('input[type="checkbox"]')) {
+        if (cbox.closest(OWN_UI)) continue;
         if (cbox.checked && !cbox.disabled) { try { cbox.click(); n++; } catch (e) { /* ignore */ } await tick(); }
       }
       return n;
@@ -345,6 +351,50 @@ window.DY = window.DY || {};
   function findCancelBtn() {
     const btns = [...document.querySelectorAll('button')];
     return btns.find(b => (b.textContent || '').replace(/\s/g, '') === CFG.text.cancelBtn && visible(b)) || null;
+  }
+
+  /**
+   * 平台「部分邀约发送失败」只点名失败者，不保证未点名的已经发送；抽屉关闭只是操作结束的信号。
+   * 这里让用户对照平台结果做一次确认：确认后才记入已邀/今日计数，避免把"未发送"误记成功；
+   * 选“未确认”时不记入，只在本会话跳过这批人（平台会对已邀约的达人再次拦截，不会重复发）。
+   * @returns {Promise<boolean|null>} true=确认已发送；false=暂不记入；null=页面已卸载
+   */
+  function askPartialSentConfirmation(sentCount, failedCount) {
+    return new Promise(resolve => {
+      if (!document.body) { resolve(false); return; }
+      let settled = false;
+      const done = value => {
+        if (settled) return;
+        settled = true;
+        try { wrap.remove(); } catch (e) { /* ignore */ }
+        resolve(value);
+      };
+      const wrap = document.createElement('div');
+      wrap.setAttribute('data-dy-partial-confirm', '1');
+      wrap.style.cssText = 'position:fixed;z-index:2147483647;top:16px;left:50%;transform:translateX(-50%);max-width:560px;width:calc(100vw - 32px);background:#fff;border:1px solid #e5b04a;border-radius:10px;box-shadow:0 10px 32px rgba(0,0,0,.22);padding:14px 16px;font:13px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:#222;';
+      const title = document.createElement('div');
+      title.textContent = '平台提示「部分邀约发送失败」';
+      title.style.cssText = 'font-weight:600;margin-bottom:4px;';
+      const body = document.createElement('div');
+      body.textContent = `弹窗点名 ${failedCount} 位失败；其余 ${sentCount} 位是否已经发送？确认后才记入今日计数，避免误记或重复邀约。`;
+      body.style.cssText = 'margin-bottom:10px;color:#444;';
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;';
+      const no = document.createElement('button');
+      no.type = 'button';
+      no.textContent = '未确认，暂不记入';
+      no.style.cssText = 'padding:6px 12px;border:1px solid #ccc;border-radius:6px;background:#fff;color:#333;cursor:pointer;';
+      no.onclick = () => done(false);
+      const yes = document.createElement('button');
+      yes.type = 'button';
+      yes.textContent = '已发送，记入今日';
+      yes.style.cssText = 'padding:6px 12px;border:1px solid #ff6a00;border-radius:6px;background:#ff6a00;color:#fff;cursor:pointer;';
+      yes.onclick = () => done(true);
+      row.append(no, yes);
+      wrap.append(title, body, row);
+      document.body.appendChild(wrap);
+      window.addEventListener('pagehide', () => done(null), { once: true });
+    });
   }
 
   // 平台风控/额度提示会以居中弹窗出现（例如「本周向 LV0-LV1 的达人发起邀约带货
@@ -582,16 +632,34 @@ window.DY = window.DY || {};
   }
 
   // ============ 引擎 ============
+  // 停止指令发出后,任何"点发送"之前都必须再确认一次运行态:等待类调用在 stopping 时照样往下走
+  // (pSleep 的返回值没人看),用户点了停止、抽屉里的这一批仍然会被发出去(2026-12-05 审查)。
+  const engineStopped = () => engine.state === 'stopping';
+  const SEND_ABORTED = { ok: false, reason: 'stopped' };
+  /**
+   * 每日上限的唯一解析口径：空值、0、负数、非数字一律视为 0（已达上限）。
+   * 主循环与同行流程必须共用，否则会出现"主循环暂停、同行流程按默认 300 继续发"（2026-12-06 审查 P1-4）。
+   */
+  function parseDailyLimit(value) {
+    const n = typeof value === 'number' ? value : Number(String(value == null ? '' : value).trim());
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.floor(n);
+  }
   const engine = {
     state: 'idle',        // idle | running | paused | stopping
     pauseReason: '',
     settings: null,
     invitedSet: new Set(),
     blockedSet: new Set(),   // 本会话内命中「近7天有未处理邀约」的达人,跳过
+    uncertainSet: new Set(), // 部分失败弹窗里"未点名但用户未确认已发送"的达人,本会话跳过
     sessionFailed: new Set(),// 本会话内发送失败的达人(如超时),跳过避免反复重试
     pendingSelected: [],
     stats: { batches: 0, sent: 0, errors: 0, startedAt: 0 },
     consecutiveErrors: 0,
+    /** start() 进行中:挡住连点/并发启动 */
+    starting: false,
+    /** 停止代次:start 在 await 期间遇到 stop（哪怕 stop 已把 state 复位 idle）也不能再启动 */
+    stopEpoch: 0,
 
     log,
 
@@ -617,6 +685,12 @@ window.DY = window.DY || {};
     // ---- 状态控制 ----
     async start() {
       if (engine.state === 'running') return;
+      // 连点保护:start 在 await 期间会让出事件循环,两次快速点击会一齐穿过上面的检查、
+      // 各自拉起一条主循环(双倍发送、互相抢弹窗)(2026-12-05 审查)。
+      if (engine.starting) return;
+      // 人工暂停时主循环还活着(停在 pSleep 里等恢复):直接恢复原循环,保留统计与勾选进度。
+      // 此前会走到下面的「正在退出」判断被拒,「继续」按钮点了没反应(2026-12-05 审查)。
+      if (engine.state === 'paused' && engine.loopAlive) { engine.resume(); return; }
       // 上一次任务(尤其停止后)仍在收尾时不允许并发启动,避免双主循环抢弹窗
       if (engine.loopAlive) { log('上一次任务正在退出,请稍候再开始', 'warn'); return; }
       // 人工补全场景:弹窗仍开着且因信息/联系方式为空暂停 → 直接完成本次发送
@@ -626,29 +700,45 @@ window.DY = window.DY || {};
         await engine.completeManualSend();
         return;
       }
-      await engine.init();
-      engine.stats = { batches: 0, sent: 0, errors: 0, startedAt: Date.now() };
-      engine.consecutiveErrors = 0;
-      engine._ksPageFlips = 0; // 快手单发翻页计数:新任务重置
-      engine._ksSentSinceRest = 0; // 快手单发长休息计数:新任务重置
-      engine.state = 'running';
-      engine.pauseReason = '';
-      DY.store.setRunning(true); // 运行标记:页面刷新/应用重启后只用于提示“上次任务已中断”
-      DY.events.emit('state', engine.state);
-      // 启动时应用已保存的页面原生筛选(主推类目搜索 / 达人类型)
+      engine.starting = true;
+      const stopEpoch = engine.stopEpoch || 0;
       try {
-        if (engine.settings.nativeCate || engine.settings.nativeType) {
-          log('应用页面筛选: ' + [engine.settings.nativeCate, engine.settings.nativeType].filter(Boolean).join(' / '));
-          await engine.applyNativeFilters({ cate: engine.settings.nativeCate || '', type: engine.settings.nativeType || undefined });
-          await engine.pSleep(2500);
+        await engine.init();
+        // init 期间用户可能点了停止；stop 的 300ms 复位可能已把 state 改回 idle，
+        // 所以必须看代次，不能只看 state（2026-12-06 审查 P3-10）。
+        if ((engine.stopEpoch || 0) !== stopEpoch || engineStopped()) {
+          log('启动期间已停止,不再开始', 'warn');
+          return;
         }
-      } catch (e) { /* 原生筛选失败不阻塞 */ }
-      log('开始自动邀约');
-      engine.loop().catch(err => {
-        log('引擎异常: ' + (err && err.message || err), 'error');
-        engine.state = 'idle';
+        // 从暂停继续 = 同一任务的中途恢复:统计、连错计数与快手翻页计数都沿用,不归零
+        const resumed = engine.state === 'paused';
+        if (!resumed) {
+          engine.stats = { batches: 0, sent: 0, errors: 0, startedAt: Date.now() };
+          engine.consecutiveErrors = 0;
+          engine._ksPageFlips = 0; // 快手单发翻页计数:新任务重置
+          engine._ksSentSinceRest = 0; // 快手单发长休息计数:新任务重置
+        }
+        engine._ksStalledRounds = 0;
+        engine.state = 'running';
+        engine.pauseReason = '';
+        DY.store.setRunning(true); // 运行标记:页面刷新/应用重启后只用于提示“上次任务已中断”
         DY.events.emit('state', engine.state);
-      });
+        // 启动时应用已保存的页面原生筛选(主推类目搜索 / 达人类型)
+        try {
+          if (engine.settings.nativeCate || engine.settings.nativeType) {
+            log('应用页面筛选: ' + [engine.settings.nativeCate, engine.settings.nativeType].filter(Boolean).join(' / '));
+            await engine.applyNativeFilters({ cate: engine.settings.nativeCate || '', type: engine.settings.nativeType || undefined });
+            await engine.pSleep(2500);
+          }
+        } catch (e) { /* 原生筛选失败不阻塞 */ }
+        if ((engine.stopEpoch || 0) !== stopEpoch) { log('启动期间已停止,不再开始', 'warn'); return; }
+        log(resumed ? '继续执行' : '开始自动邀约');
+        engine.loop().catch(err => {
+          log('引擎异常: ' + (err && err.message || err), 'error');
+          engine.state = 'idle';
+          DY.events.emit('state', engine.state);
+        });
+      } finally { engine.starting = false; }
     },
     pause(reason) {
       if (engine.state !== 'running') return;
@@ -676,6 +766,7 @@ window.DY = window.DY || {};
       }
     },
     stop() {
+      engine.stopEpoch = (engine.stopEpoch || 0) + 1;
       engine.state = 'stopping';
       log('停止指令已发出');
       DY.events.emit('state', engine.state);
@@ -698,7 +789,9 @@ window.DY = window.DY || {};
     async pSleep(ms) {
       let waited = 0;
       while (waited < ms) {
-        if (engine.state === 'stopping') return false;
+        // 停止后仍然真等一小会儿再返回:调用方多数不看返回值,立即返回会让
+        // 「等按钮就绪」这类轮询在停止后变成空转(页面卡死几秒)(2026-12-05 审查)。
+        if (engine.state === 'stopping') { await sleepRaw(60); return false; }
         if (engine.state === 'paused') {
           while (engine.state === 'paused' && engine.state !== 'stopping') await sleepRaw(200);
           if (engine.state === 'stopping') return false;
@@ -722,6 +815,7 @@ window.DY = window.DY || {};
       for (const it of DY.data.all()) {
         if (engine.invitedSet.has(it.uid)) continue;
         if (engine.blockedSet.has(it.uid)) continue;     // 本会话内命中未处理邀约规则
+        if (engine.uncertainSet.has(it.uid)) continue;   // 部分失败后未确认已发送,本会话不重复勾选
         if (engine.sessionFailed.has(it.uid)) continue;  // 本会话内发送失败,跳过
         if (IS_KS && it.hasInvited) continue;            // 快手:已邀约过的达人跳过
         if (IS_KS && !it.isAllowedInvite) continue;      // 快手:仅允许邀约
@@ -1716,21 +1810,32 @@ window.DY = window.DY || {};
           const okBtn = [...document.querySelectorAll('button')].find(b => b.offsetParent && (b.textContent || '').replace(/\s/g, '') === '知道了');
           if (okBtn) { await human.think(200, 600); try { okBtn.click(); } catch (e) { /* ignore */ } await engine.pSleep(800); }
           // 抽屉仍开着 → 取消本批
-          if (findInviteTextarea()) {
+          const drawerOpen = !!findInviteTextarea();
+          if (drawerOpen) {
             const cb = findCancelBtn();
             if (cb) { try { cb.click(); } catch (e) { /* ignore */ } await engine.pSleep(800); }
           }
-          return { outcome: 'partial-failed', failedIds, toast: '部分邀约发送失败(近7天有未处理邀约单)' };
+          // 抽屉是自己关掉的 = 没被点名的达人已经发出去;还开着就被取消 = 这一批到底发没发说不准,调用方不能记成功
+          return { outcome: 'partial-failed', failedIds, sentRest: !drawerOpen, toast: '部分邀约发送失败(近7天有未处理邀约单)' };
         }
         // 邀约提示校验弹窗 → 继续发送邀约
         const contBtn = [...document.querySelectorAll('button')].find(b => b.offsetParent && (b.textContent || '').replace(/\s/g, '') === '继续发送邀约');
-        if (contBtn) { await human.think(300, 900); try { contBtn.click(); } catch (e) { /* ignore */ } await engine.pSleep(1500); continue; }
+        if (contBtn) {
+          await human.think(300, 900);
+          // 停顿期间可能点了停止：「继续发送邀约」会完成一次真实发送，必须再确认一次（2026-12-06 审查 P1-2）
+          if (engine.state === 'stopping') return { outcome: 'unknown', toast: '已停止，发送结果未知' };
+          try { contBtn.click(); } catch (e) { /* ignore */ }
+          await engine.pSleep(1500);
+          continue;
+        }
         // 抽屉已关闭 = 发送完成
         if (!findInviteTextarea() && !document.querySelector('[class*="drawer-content-wrapper"]')) {
           return { outcome: 'sent', toast: lastToastText() };
         }
         await engine.pSleep(500);
       }
+      // 发送点击已经发生，随后才收到停止：不能当成超时/失败，调用方按"结果未知"处理（P1-5）
+      if (engine.state === 'stopping') return { outcome: 'unknown', toast: '已停止，发送结果未知' };
       return { outcome: 'timeout', toast: lastToastText() };
     },
 
@@ -1740,6 +1845,7 @@ window.DY = window.DY || {};
       // ---- 快手流程:商品自动添加 → 描述模板 → 可信点击发送(失败转人工) ----
       if (IS_KS) {
         const prodOk = await engine.ensureKsProducts();
+        if (engineStopped()) return SEND_ABORTED;
         if (!prodOk) log('商品自动添加未成功,如发送失败请检查抽屉内商品', 'warn');
         // 商品操作会重绘抽屉,重新获取描述输入框引用
         const ta2 = findInviteTextarea() || ta;
@@ -1772,6 +1878,7 @@ window.DY = window.DY || {};
           DY.events.emit('manual-send-needed', {});
           return { ok: false, reason: 'no-template' };
         }
+        if (engineStopped()) return SEND_ABORTED;
         // 抽屉仍开着:解析今日剩余邀约次数(打开瞬间可能尚未渲染)
         engine.parseKsDailyQuota();
         // 平台今日配额用完:发送按钮会禁用,立即暂停并明示原因(避免反复「未找到按钮」)
@@ -1802,10 +1909,12 @@ window.DY = window.DY || {};
           log('未找到「发送邀请」按钮', 'error');
           return { ok: false, reason: 'no-send-btn' };
         }
+        if (engineStopped()) return SEND_ABORTED;
         // 优先合成点击(实测有效);出现校验弹窗/抽屉关闭即认为生效,否则回退可信点击
         const sendEffective = () => /继续发送邀约|部分邀约发送失败/.test(document.body.textContent || '')
           || (!findInviteTextarea() && !document.querySelector('[class*="drawer-content-wrapper"]'));
         await human.tickEngine(); // 拟人节奏:发送前随机停顿
+        if (engineStopped()) return SEND_ABORTED; // 拟人停顿期间用户可能点了停止
         try { sendBtn.click(); } catch (e) { /* ignore */ }
         await engine.pSleep(1500);
         let effective = sendEffective();
@@ -1816,6 +1925,7 @@ window.DY = window.DY || {};
         }
         let trusted = { ok: true };
         if (!effective) {
+          if (engineStopped()) return SEND_ABORTED; // 已经点了停止,不再补第二次(可信)点击
           log('合成点击发送无反应,改用可信点击');
           // 可信点击(后台注入;ShopPilot 下自动退回 DOM 点击)
           // (面板可能遮挡抽屉内的发送按钮,点击期间临时隐藏)
@@ -1823,10 +1933,12 @@ window.DY = window.DY || {};
             const rr = sendBtn.getBoundingClientRect();
             if (rr.y < 0 || rr.y > window.innerHeight - 10) sendBtn.scrollIntoView({ block: 'center' });
             await engine.pSleep(300);
+            if (engineStopped()) return { ok: false, err: 'stopped' };
             const r2 = sendBtn.getBoundingClientRect();
             return await trustedClick(Math.round(r2.x + r2.width / 2), Math.round(r2.y + r2.height / 2));
           });
         }
+        if (engineStopped()) return SEND_ABORTED;
         if (!trusted.ok) {
           log('可信点击失败(' + (trusted.err || '未知') + '),请手动点击「发送邀请」(2分钟内完成)', 'warn');
           engine.pause('请在抽屉中点击「发送邀请」完成本批发送');
@@ -1837,13 +1949,15 @@ window.DY = window.DY || {};
         // 发送后弹窗链:邀约提示校验(继续发送邀约)→ 创建成功/部分邀约发送失败(知道了)
         const post = await engine.handleKsPostSend();
         if (post.outcome === 'sent') return { ok: true, toast: post.toast, msg };
-        if (post.outcome === 'partial-failed') return { ok: false, reason: 'has-pending-invite', failedIds: post.failedIds, toast: post.toast, msg };
+        if (post.outcome === 'unknown') return { ok: false, reason: 'unknown', toast: post.toast, msg };
+        if (post.outcome === 'partial-failed') return { ok: false, reason: 'has-pending-invite', failedIds: post.failedIds, sentRest: post.sentRest === true, toast: post.toast, msg };
         return { ok: false, reason: 'send-timeout', toast: post.toast, msg };
       }
 
       // ---- 抖音流程 ----
       // 指定推广商品(设置了商品ID时,在发送前加入专属推荐商品区;失败不阻塞)
       try { await engine.ensureDyProducts(); } catch (e) { /* 保持平台推荐商品 */ }
+      if (engineStopped()) return SEND_ABORTED;
       // 话术以弹窗中平台记忆的邀约信息为准,为空则交人工填写
       try { window.__dyPeerStage = 'dy-msg'; } catch (e) { /* ignore */ }
       const msg = (ta.value || '').trim();
@@ -1856,11 +1970,12 @@ window.DY = window.DY || {};
       try { window.__dyPeerStage = 'dy-contact'; } catch (e) { /* ignore */ }
       let contactOk = false;
       const cDeadline = Date.now() + 3000;
-      while (Date.now() < cDeadline) {
+      while (Date.now() < cDeadline && !engineStopped()) {
         const cins = contactInputs();
         if (!cins.length || cins.some(i => (i.value || '').trim())) { contactOk = true; break; }
         await engine.pSleep(300);
       }
+      if (engineStopped()) return SEND_ABORTED;
       if (!contactOk) {
         engine.pause('联系方式为空,请在弹窗中手动补全手机号或微信号');
         DY.events.emit('manual-send-needed', {});
@@ -1871,14 +1986,16 @@ window.DY = window.DY || {};
       // 等待发送按钮就绪(描述输入后 UI 需要短暂更新,轮询重试)
       let sendBtn = null;
       const btnDeadline = Date.now() + 2500;
-      while (Date.now() < btnDeadline) {
+      while (Date.now() < btnDeadline && !engineStopped()) {
         sendBtn = findSendBtn();
         if (sendBtn) break;
         await engine.pSleep(300);
       }
+      if (engineStopped()) return SEND_ABORTED;
       if (!sendBtn) { log('未找到「确认发送」按钮', 'error'); return { ok: false, reason: 'no-send-btn' }; }
       try { window.__dyPeerStage = 'dy-click'; } catch (e) { /* ignore */ }
       await human.tickEngine(); // 拟人节奏:发送前随机停顿
+      if (engineStopped()) return SEND_ABORTED; // 拟人停顿期间用户可能点了停止
       sendBtn.click();
 
       // 短等检测平台规则错误(如「近7天有未处理/被拒绝的邀约单」,抽屉不会关闭)
@@ -1899,7 +2016,8 @@ window.DY = window.DY || {};
         if (!findInviteTextarea()) {
           return { ok: true, toast: lastToastText(), msg };
         }
-        if (!upgraded && Date.now() - t0 > 3500) {
+        // 已经点了停止就不再补第二次(可信)点击;这一次点击之后的结果仍照常等待并记录
+        if (!upgraded && !engineStopped() && Date.now() - t0 > 3500) {
           upgraded = true;
           const btn2 = findSendBtn();
           if (btn2) {
@@ -1941,6 +2059,8 @@ window.DY = window.DY || {};
 
     // ---- 人工补全后发送(邀约信息/联系方式为空时) ----
     async completeManualSend() {
+      // 人工补全发送同样受「停止」约束：入口、拟人停顿后、点击前都要重查（2026-12-06 审查 P1-1）
+      if (engineStopped()) { log('已停止,不再发送', 'warn'); return; }
       const ta = findInviteTextarea();
       if (!ta) { log('弹窗已不在,无法继续发送', 'warn'); return; }
       const msg = (ta.value || '').trim();
@@ -1953,6 +2073,7 @@ window.DY = window.DY || {};
       const sendBtn = findSendBtn();
       if (!sendBtn) { log('未找到「确认发送」按钮', 'error'); return; }
       await human.think(300, 900); // 拟人节奏:人工补全后发送前的停顿
+      if (engineStopped()) { log('已停止,不再发送', 'warn'); return; }
       sendBtn.click();
       const deadline = Date.now() + (engine.settings.sendWaitMs || 20000);
       while (Date.now() < deadline) {
@@ -1964,17 +2085,21 @@ window.DY = window.DY || {};
           }
           engine.pendingSelected = [];
           log('人工确认发送完成');
-          engine.state = 'running';
-          engine.pauseReason = '';
-          DY.events.emit('state', engine.state);
           DY.events.emit('manual-sent');
-          // 补齐人工操作后继续自动化(原循环已退出时重新拉起,否则会卡在「执行中」无循环)
-          if (!engine.loopAlive) {
-            engine.loop().catch(err => {
-              log('引擎异常: ' + (err && err.message || err), 'error');
-              engine.state = 'idle';
-              DY.events.emit('state', engine.state);
-            });
+          // 点击已经发生、平台确认已关闭抽屉：即使这期间点了停止，也要如实记录这次发送；
+          // 但绝不再把停止态覆盖成 running，也不重新拉起主循环（2026-12-06 审查 P1-1）。
+          if (engine.state !== 'stopping') {
+            engine.state = 'running';
+            engine.pauseReason = '';
+            DY.events.emit('state', engine.state);
+            // 补齐人工操作后继续自动化(原循环已退出时重新拉起,否则会卡在「执行中」无循环)
+            if (!engine.loopAlive) {
+              engine.loop().catch(err => {
+                log('引擎异常: ' + (err && err.message || err), 'error');
+                engine.state = 'idle';
+                DY.events.emit('state', engine.state);
+              });
+            }
           }
           return;
         }
@@ -1985,6 +2110,8 @@ window.DY = window.DY || {};
     // ---- 主循环 ----
     loopAlive: false,
     async loop() {
+      // 同一页面只允许一条主循环(连点保护之外的兜底:两条循环会双倍发送、互相抢弹窗)
+      if (engine.loopAlive) { log('主循环已在运行,忽略重复启动', 'warn'); return; }
       const s = engine.settings;
       engine.loopAlive = true;
       try {
@@ -2007,16 +2134,20 @@ window.DY = window.DY || {};
     },
 
     async loopBody() {
-      const s = engine.settings;
+      let s = engine.settings;
       let consecutiveEmpty = 0; // 连续无可勾选批数(候选耗尽/配额不足时避免无限循环)
       while (engine.state === 'running') {
+        // 每一轮都读最新设置:运行中调低「每日上限」要立刻生效。
+        // 此前这里是开跑时的快照,改了设置对正在跑的任务不起作用(2026-12-05 审查)。
+        s = engine.settings || s;
         // 平台额度/风控提示可能在任何一批之间弹出;先关掉再判断配额。
         if (dismissBlockingNotice()) await engine.pSleep(600);
         // 每日限额
         const today = await DY.store.todayCount();
-        const remainingToday = Math.max(0, s.dailyLimit - today);
+        const dailyLimit = parseDailyLimit(s.dailyLimit);
+        const remainingToday = Math.max(0, dailyLimit - today);
         if (remainingToday <= 0) {
-          engine.pause(`已达今日上限 ${today}/${s.dailyLimit}`);
+          engine.pause(`已达今日上限 ${today}/${dailyLimit}`);
           break;
         }
 
@@ -2046,32 +2177,51 @@ window.DY = window.DY || {};
               await engine.pSleep(800);
             }
             const r = await engine.ksSingleSend();
+            // ksSingleSend 在"发送点击后才收到停止"时会返回 reason=unknown；这个结果必须先于
+            // running 守卫处理，否则会被当成普通中断直接 break，永远走不到下面的分支（2026-12-06 审查 P3-14）。
+            if (r && r.res && (r.res.reason === 'unknown' || r.res.reason === 'stopped')) {
+              if (r.res.reason === 'unknown') {
+                engine.uncertainSet.add(r.hit.uid);
+                log(`「${r.hit.nickname}」停止后发送结果未知，已跳过（请到平台核对）`, 'warn');
+              }
+              break;
+            }
             if (engine.state !== 'running') break;
             if (!r.hit) {
               // 当前页无可发候选行:翻页继续(上限10次,防止候选耗尽后无限翻页)
               if (!engine._ksPageFlips) engine._ksPageFlips = 0;
               let advanced = false;
+              let advanced2 = false;
               if (engine._ksPageFlips < 10) {
                 advanced = await engine.gotoNextPage();
                 if (advanced) engine._ksPageFlips++;
               }
               if (!advanced) {
                 await engine.collectMore(s.rowsPerBatch);
-                let advanced2 = false;
                 if (engine._ksPageFlips < 10) {
                   advanced2 = await engine.gotoNextPage();
                   if (advanced2) engine._ksPageFlips++;
                 }
-                if (!advanced2 && !engine.candidates().length) {
-                  engine._ksPageFlips = 0;
-                  engine.pause('没有更多符合条件的候选达人(候选耗尽或当日配额不足),已暂停');
-                  break;
+                if (!advanced2) {
+                  // 翻页到顶也找不到可发送的行:候选为空直接暂停;候选还有(页面与捕获数据对不上)
+                  // 同样不能每 1.5 秒空转下去——此前这种情况下会无限循环且不打任何日志
+                  // (2026-12-05 审查)。连续 3 轮没有任何进展就暂停并说明原因。
+                  engine._ksStalledRounds = (engine._ksStalledRounds || 0) + 1;
+                  if (!engine.candidates().length || engine._ksStalledRounds >= 3) {
+                    engine._ksPageFlips = 0;
+                    engine.pause(engine.candidates().length
+                      ? `连续 ${engine._ksStalledRounds} 轮都找不到可发送的候选行(页面与数据不一致),已暂停`
+                      : '没有更多符合条件的候选达人(候选耗尽或当日配额不足),已暂停');
+                    break;
+                  }
                 }
               }
+              if (advanced || advanced2) engine._ksStalledRounds = 0;
               await engine.pSleep(1500);
               continue;
             }
             engine._ksPageFlips = 0;
+            engine._ksStalledRounds = 0;
             const res = r.res || {};
             let sentOk = false;
             if (res.ok) {
@@ -2081,7 +2231,8 @@ window.DY = window.DY || {};
               sentOk = true;
               log(`✅ 已邀约「${r.hit.nickname}」` + (res.toast ? ` (${res.toast})` : ''), 'success');
             } else if (res.reason === 'has-pending-invite') {
-              const ids = Array.isArray(res.failedIds) && res.failedIds.length ? res.failedIds : [r.hit.uid];
+              // 抽屉里只有这一位达人:「部分失败」即这位失败,弹窗里解析到的 ID 与本行一起拉黑
+              const ids = [...new Set([...(Array.isArray(res.failedIds) ? res.failedIds : []), r.hit.uid])];
               for (const id of ids) engine.blockedSet.add(id);
               DY.store.addBlocked(ids);
               log(`「${r.hit.nickname}」近7天有未处理邀约单,已跳过`, 'warn');
@@ -2236,12 +2387,61 @@ window.DY = window.DY || {};
               }
               continue;
             }
+            if (res.reason === 'stopped') {
+              // 用户已点停止:这一批没有发出,不算错误(弹窗留着,下次开始时会清理)
+              break;
+            }
+            if (res.reason === 'unknown') {
+              // 发送点击后才收到停止：结果未知，本会话跳过这批，不记失败也不记成功（2026-12-06 审查 P1-5）
+              for (const it of selected) engine.uncertainSet.add(it.uid);
+              log('停止后本批发送结果未知，已跳过（请到平台核对今日计数）', 'warn');
+              engine.pendingSelected = [];
+              break;
+            }
             if (res.reason === 'has-pending-invite') {
               // 平台规则:近7天有未处理/被拒绝的邀约单 → 命中者记入本会话黑名单,换下一批候选(不算错误)
               const ids = Array.isArray(res.failedIds) && res.failedIds.length ? res.failedIds : selected.map(it => it.uid);
               for (const id of ids) engine.blockedSet.add(id);
               DY.store.addBlocked(ids); // 持久化,页面跳转后仍然跳过
               log(`本批 ${ids.length} 位达人近7天有未处理/被拒绝的邀约单,已跳过并换下一批候选`, 'warn');
+              // 快手「部分邀约发送失败」= 弹窗点名的那几位失败；未点名的达人平台不再逐条确认。
+              // 抽屉关闭只说明弹窗链走完，不能据此自动记成功：让用户对照平台结果确认，
+              // 确认后才记入已邀/今日计数；选“未确认”则不记入、本会话跳过这批（2026-12-06 审查）。
+              if (res.sentRest === true && Array.isArray(res.failedIds) && res.failedIds.length) {
+                const failedSet = new Set(res.failedIds);
+                const sentRows = selected.filter(it => !failedSet.has(it.uid));
+                if (sentRows.length) {
+                  engine.pause('平台提示部分邀约发送失败,等待确认其余达人是否已发送');
+                  const confirmed = await askPartialSentConfirmation(sentRows.length, res.failedIds.length);
+                  if (engine.state === 'stopping' || confirmed === null) {
+                    engine.pendingSelected = [];
+                    break;
+                  }
+                  if (confirmed === true) {
+                    await engine.recordSuccess(sentRows, res.msg || '');
+                    engine.stats.batches++;
+                    engine.consecutiveErrors = 0;
+                    log(`本批 ${sentRows.length} 位达人已确认发送，已记入今日`, 'success');
+                  } else {
+                    // 不记入今日，但本会话跳过这批：否则下一批会立刻重复勾选；
+                    // 平台对已邀约的达人仍会拦截，不会因此重复发送。
+                    for (const it of sentRows) engine.uncertainSet.add(it.uid);
+                    log(`本批 ${sentRows.length} 位达人未确认已发送，未记入今日，本会话跳过该批`, 'warn');
+                  }
+                  // 确认框期间用户可能点了暂停/停止：停止就交给外层收尾，否则回到运行态继续
+                  if (engine.state !== 'stopping') {
+                    engine.state = 'running';
+                    engine.pauseReason = '';
+                    DY.store.setRunning(true);
+                    DY.events.emit('state', engine.state);
+                  }
+                }
+                // 这一批已结算(确认/未确认/全失败),清掉待发送快照:
+                // 否则残留的 pendingSelected 可能被「补全后继续发送」再次记账
+                engine.pendingSelected = [];
+              }
+              // 抽屉被取消的 partial-failed 也走这里：同样不能在内存里留下本批快照
+              engine.pendingSelected = [];
               const cb2 = findCancelBtn();
               if (cb2) { try { cb2.click(); } catch (e) { /* ignore */ } }
               await engine.pSleep(1200);
@@ -2372,8 +2572,25 @@ window.DY = window.DY || {};
         const btn = document.createElement('button');
         btn.className = 'pp-btn primary';
         btn.textContent = '▶ 继续(补全后点此)';
-        btn.onclick = () => { el.remove(); runPeerProfileStep().catch(() => {}); };
+        btn.onclick = () => { el.remove(); runPeerProfileStep(true).catch(() => {}); };
         btnRow.appendChild(btn);
+      }
+      // 停止流程:同行流程在达人主页之间自动跳转,用户根本回不到店铺页的控制条,
+      // 此前一旦开始就只能等它跑完(或关页面——而关掉后流程仍是激活状态)。2026-12-05 审查补上。
+      {
+        const stopBtn = document.createElement('button');
+        stopBtn.className = 'pp-btn ghost';
+        stopBtn.textContent = '⏹ 停止流程';
+        stopBtn.title = '停止后不再邀约剩余达人;本页若正在发送,会在点「发送」之前中止';
+        stopBtn.onclick = async () => {
+          try {
+            await DY.store.clearPeerFlow();
+            engine.state = 'stopping'; // 本页正在进行的发送步骤会在下一个「点发送」之前中止
+            try { await DY.store.addPeerLog({ type: 'info', name: '', note: '流程已被用户停止' }); } catch (e) { /* ignore */ }
+          } catch (e) { /* ignore */ }
+          setPeerProgress('流程已停止');
+        };
+        btnRow.appendChild(stopBtn);
       }
       // 跳过此达人:加入跳过名单(当前流程中立即生效)
       const curUid = uid || new URLSearchParams(location.search).get('uid') || '';
@@ -2674,13 +2891,15 @@ window.DY = window.DY || {};
         } catch (e) { /* ignore */ }
         msg.textContent = '开始逐个邀约…共 ' + queue.length + ' 位';
         await human.think(1200, 3000); // 拟人节奏:跳转第一位达人前的停顿
-        location.href = PROFILE_URL(queue[0]);
+        await peerHop(flow, queue[0]);
       } finally {
         startBtn.disabled = false;
         startBtn.textContent = '按当前排序逐个邀约';
       }
     };
     stopBtn.onclick = async () => {
+      // 先置停止，再清存储：在途 peerStepDone/peerHop 的「读-判-写」看到 stopping 就不会把 flow 写回去
+      engine.state = 'stopping';
       await DY.store.clearPeerFlow();
       msg.textContent = '已停止';
       stopBtn.style.display = 'none';
@@ -2705,30 +2924,118 @@ window.DY = window.DY || {};
   }
 
   // 达人主页:执行一步(邀约当前达人 → 跳到下一位/返回店铺主页)
+  // manual=true 只来自用户亲手点的「继续」按钮(补全发送 / 中断后恢复)
   const peerStage = s => { try { window.__dyPeerStage = s; } catch (e) { /* ignore */ } };
-  async function runPeerProfileStep() {
+  /** 流程跳到某位达人的主页:记下目标与跳转时刻,下个页面据此判断"该不该自动接着发" */
+  async function peerHop(flow, uid) {
+    // 跳转前再确认流程仍处于激活态,且仍是这一次流程:启动后的拟人停顿里用户可能点了「停止」
+    // 并立刻重新开始,只校验 active 会把旧流程写回去、劫持新流程并跳到旧队列的第一位
+    // (2026-12-05 审查)。
+    const current = await DY.store.getPeerFlow();
+    if (!current || !current.active || current.startedAt !== flow.startedAt || engineStopped()) {
+      // 不跳转时页面不会重载：必须自己放开本页的步骤锁，否则同一页再也接不了新流程
+      window.__dyPeerStepRunning = false;
+      return false;
+    }
+    flow.hopAt = Date.now();
+    // 一次性令牌：只有真正由 peerHop 触发的那次整页导航能自动继续；
+    // 页面刷新/后退/重启后令牌已被消费或导航类型不是 navigate，必须人工点继续（2026-12-06 审查 P1-3）。
+    flow.hopToken = Date.now() + ':' + Math.random().toString(36).slice(2);
+    await DY.store.setPeerFlow(flow);
+    location.href = PROFILE_URL(uid);
+    return true;
+  }
+  /** 跳转后多久之内算"流程正常接续":超过就按中断处理,必须人工点继续 */
+  const PEER_HOP_FRESH_MS = 10 * 60 * 1000;
+  /** 当前这次文档加载是不是用户刷新/后退恢复的（这类加载绝不能自动续跑） */
+  function peerNavigationType() {
+    try {
+      const [entry] = performance.getEntriesByType('navigation');
+      return String(entry && entry.type || '');
+    } catch (e) { return ''; }
+  }
+  async function runPeerProfileStep(manual) {
     if (!IS_DAREN_PROFILE) return;
     peerStage('start');
     const flow = await DY.store.getPeerFlow();
     if (!flow || !flow.active) { peerStage('no-flow'); return; }
+    const uid = new URLSearchParams(location.search).get('uid') || '';
+    // 只自动处理"流程正等着的那一位"(队列里 index 指向的达人),且必须是刚跳过来的。
+    // 此前只要流程处于激活状态,打开任意达人主页都会给他发邀约并继续跑完剩余队列——
+    // 中途关掉页面/应用,几天后随手点开一位达人,邀约就发出去了。这与主引擎
+    // 「页面加载后不自动续发、必须人工点继续」的安全策略相悖(2026-12-05 审查)。
+    const expected = (flow.queue && flow.queue[flow.index]) || '';
+    if (manual) {
+      if (uid !== expected || !expected) {
+        // 人工点的「继续」落在别的页面:回到流程正等着的那一位,而不是给当前这位发
+        if (expected) await peerHop(flow, expected);
+        return;
+      }
+      flow.hopAt = Date.now();
+      flow.hopToken = '';
+      await DY.store.setPeerFlow(flow);
+    } else {
+      const navType = peerNavigationType();
+      const tokenFresh = typeof flow.hopToken === 'string' && flow.hopToken
+        && Date.now() - (flow.hopAt || 0) <= PEER_HOP_FRESH_MS;
+      // 只认"peerHop 刚触发的一次正常导航"：刷新、前进后退、令牌缺失/过期都不自动
+      const autoAllowed = tokenFresh && navType === 'navigate' && uid === expected;
+      if (!autoAllowed) {
+        // 消费掉旧令牌：即使这次是刷新导致的拒绝，后续再刷新也不能自动
+        if (flow.hopToken) {
+          flow.hopToken = '';
+          try { await DY.store.setPeerFlow(flow); } catch (e) { /* ignore */ }
+        }
+        peerStage('not-expected');
+        const reason = navType === 'reload' || navType === 'back_forward'
+          ? '页面刷新/后退后不会自动继续，需人工点「继续」'
+          : uid !== expected
+            ? '同行邀约流程并不在当前这位达人上等待，未自动发送;确认后点继续'
+            : '同行邀约流程已中断(上次跳转距今较久),未自动发送;确认后点继续';
+        setPeerProgress(reason, true, uid);
+        return;
+      }
+      // 先消费令牌再发送：发送过程中刷新页面也不会再自动发一次
+      flow.hopToken = '';
+      try { await DY.store.setPeerFlow(flow); } catch (e) { /* ignore */ }
+    }
     // 防止同一页面重复执行(同页二次触发)
     if (window.__dyPeerStepRunning) { peerStage('guard'); return; }
     window.__dyPeerStepRunning = true;
+    // 任何 await 抛错都必须释放本页步骤锁，否则「继续」在本页永久失效（2026-12-06 审查 P2-4）
+    try {
     // 关键:达人主页不启动引擎,engine.settings 为 null,doSend 会因读取设置而异常 —— 先初始化
     if (!engine.settings) {
       try { await engine.init(); } catch (e) { /* 初始化失败按默认设置继续 */ }
+    }
+    // 每日上限对同行流程同样生效:此前只计数不设限,队列有多长就发多少(2026-12-05 审查)。
+    // 口径与主循环一致:剩余额度 <= 0 就停。
+    {
+      const limit = parseDailyLimit(engine.settings && engine.settings.dailyLimit);
+      const todayCount = await DY.store.todayCount();
+      if (Math.max(0, limit - todayCount) <= 0) {
+        await DY.store.clearPeerFlow();
+        try { await DY.store.addPeerLog({ type: 'info', name: '', note: `已达今日上限 ${todayCount}/${limit},流程已停止` }); } catch (e) { /* ignore */ }
+        setPeerProgress(`已达今日上限 ${todayCount}/${limit},流程已停止`);
+        window.__dyPeerStepRunning = false;
+        return;
+      }
     }
     // 上次步骤因人工补全而暂停:恢复运行态,否则 doSend 内部的 pSleep 会无限等待
     if (engine.state === 'paused') {
       engine.state = 'running';
       engine.pauseReason = '';
     }
-    const uid = new URLSearchParams(location.search).get('uid') || '';
     const pool = await DY.store.getPeerAuthors();
     const name = (pool[uid] && pool[uid].n) || '';
     const base = `${flow.index + 1}/${flow.queue.length} ✅${flow.ok} ⏭${flow.skip} ❌${flow.fail}`;
     setPeerProgress(base + (name ? ' · ' + name : ''), false, uid);
     peerStage('badge-set');
+    // 已经邀约过的不再发(页面中途刷新会重跑本步;此前只看跳过名单)
+    {
+      const invitedNow = await DY.store.getInvited();
+      if (invitedNow['peer:' + uid]) { await peerStepDone(flow, uid, 'skip', '此前已邀约过'); return; }
+    }
     // 跳过名单检查(流程进行中手动加入的也立即生效)
     const skNow = await DY.store.getPeerSkip();
     if ((skNow.ids && skNow.ids[uid]) || (skNow.names && skNow.names[String(name)])) {
@@ -2778,6 +3085,8 @@ window.DY = window.DY || {};
       const r0 = btn.getBoundingClientRect();
       peerStage('trusted-click');
       await human.think(1200, 3000); // 拟人节奏:点击「在线沟通」前的思考停顿
+      // 停顿期间用户可能点了「停止流程」
+      if (engineStopped()) { peerStage('stopped-before-open'); window.__dyPeerStepRunning = false; return; }
       const hit = await withPanelHidden(() => trustedClick(Math.round(r0.x + r0.width / 2), Math.round(r0.y + r0.height / 2)));
       peerStage('trusted-done:' + JSON.stringify(hit).slice(0, 60));
       if (hit.ok) ta = await engine.waitForInviteDialog(12000);
@@ -2817,6 +3126,10 @@ window.DY = window.DY || {};
       await DY.store.markInvited([{ uid: 'peer:' + uid, nickname: name, msg: res.msg || '' }]);
       await DY.store.incrToday(1);
       await peerStepDone(flow, uid, 'ok', '邀约成功');
+    } else if (res.reason === 'stopped') {
+      // 用户点了「停止流程」:这一位没有发出,不算失败;peerStepDone 的停止保护会收尾
+      peerStage('peer-stopped');
+      window.__dyPeerStepRunning = false;
     } else if (res.reason === 'has-pending-invite') {
       await DY.store.addBlocked(['peer:' + uid]);
       await peerStepDone(flow, uid, 'skip', '近7天有未处理邀约单');
@@ -2831,6 +3144,9 @@ window.DY = window.DY || {};
       return;
     } else {
       await peerStepDone(flow, uid, 'fail', '发送失败:' + (res.reason || '未知'));
+    }
+    } finally {
+      window.__dyPeerStepRunning = false;
     }
   }
 
@@ -2853,9 +3169,9 @@ window.DY = window.DY || {};
       if (!flow.done[flow.queue[i]]) { flow.index = i; next = flow.queue[i]; break; }
     }
     await sleepRaw(600);
-    // 停止保护:若流程在别处被停止(清空),不再续跳
+    // 停止/替换保护:流程被清空、或被「停止后重新开始」换成了新流程,都不再写回旧对象
     const cur = await DY.store.getPeerFlow();
-    if (!cur || !cur.active) {
+    if (!cur || !cur.active || cur.startedAt !== flow.startedAt || engineStopped()) {
       try { await DY.store.addPeerLog({ type: 'info', name: '', note: '流程已被停止' }); } catch (e) { /* ignore */ }
       setPeerProgress('流程已停止');
       window.__dyPeerStepRunning = false;
@@ -2864,7 +3180,15 @@ window.DY = window.DY || {};
     if (next) {
       await DY.store.setPeerFlow(flow);
       await human.think(1200, 3000); // 拟人节奏:跳转下一位前的停顿
-      location.href = PROFILE_URL(next);
+      // 停顿期间用户可能点了「停止流程」:停止后不再跳向下一位
+      const cur2 = await DY.store.getPeerFlow();
+      if (!cur2 || !cur2.active || cur2.startedAt !== flow.startedAt || engineStopped()) {
+        try { await DY.store.addPeerLog({ type: 'info', name: '', note: '流程已被停止' }); } catch (e) { /* ignore */ }
+        setPeerProgress('流程已停止');
+        window.__dyPeerStepRunning = false;
+        return;
+      }
+      await peerHop(flow, next);
     } else {
       flow.active = false;
       await DY.store.setPeerFlow(flow);

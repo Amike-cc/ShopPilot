@@ -196,7 +196,7 @@ async function main() {
       '--disable-backgrounding-occluded-windows'
     ], {
       cwd: root,
-      env: { ...process.env, NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1', SHOPILOT_DISABLE_CDP_FP: '1' },
+      env: { ...process.env, SHOPILOT_ACCEPTANCE: '1', NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1', SHOPILOT_DISABLE_CDP_FP: '1' },
       stdio: 'ignore'
     })
     const pid = app.pid

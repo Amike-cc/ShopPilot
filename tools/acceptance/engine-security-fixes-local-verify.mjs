@@ -17,6 +17,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+
+const require = createRequire(import.meta.url)
+const { childEnv } = require('./app-launch.js')
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const CDP_PORT = 9274
@@ -84,7 +88,7 @@ async function main() {
     ], {
       cwd: ROOT,
       stdio: 'ignore',
-      env: { ...process.env, NODE_ENV: 'production', SHOPILOT_DISABLE_CDP_FP: '1' }
+      env: childEnv({ NODE_ENV: 'production', SHOPILOT_DISABLE_CDP_FP: '1' })
     })
 
     await waitForCDP()

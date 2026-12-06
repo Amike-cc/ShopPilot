@@ -23,6 +23,26 @@ export function usableCustomerCheck(
   return check
 }
 
+/**
+ * 状态变化时校准界面上的"现在"。
+ *
+ * 界面的 now 每 15 秒才走一格，而新结果的 capturedAt 一定晚于上一格；
+ * isCustomerMessageCheckFresh 要求 now >= capturedAt——不校准的话，刚点完「刷新状态」
+ * 拿到的新结果会在最长 15 秒里被判成"状态过期"，未读数也不显示（2026-12-05 审查）。
+ */
+export function freshnessNowAfterStatusChange(
+  checks: Readonly<Record<string, CustomerMessageCheck | null | undefined>>,
+  previousNow: number,
+  now = Date.now()
+): number {
+  let latest = Math.max(Number.isFinite(previousNow) ? previousNow : now, now)
+  for (const check of Object.values(checks)) {
+    const capturedAt = Number(check?.capturedAt)
+    if (Number.isFinite(capturedAt) && capturedAt > latest) latest = capturedAt
+  }
+  return latest
+}
+
 export function customerUnreadOf(
   check: CustomerMessageCheck | null | undefined,
   now = Date.now()

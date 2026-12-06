@@ -24,6 +24,7 @@ import { buildStoreCsv, parseStoreCsv } from '@shared/store-csv'
 import { ensureCsvExtension } from '@shared/invoice-csv'
 import { platformAdminUrl } from '@shared/constants/platforms'
 import { writeAudit } from '../services/audit-logger'
+import { acceptanceHooksEnabled } from '../services/acceptance-gate'
 import { randomUUID } from 'crypto'
 import { ipcOk as success, ipcFail as error, ipcErrFromUnknown } from './envelope'
 
@@ -106,7 +107,9 @@ export function registerStoreHandlers(): void {
     const requestId = generateRequestId()
     try {
       const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0]
-      const testFile = process.env.SHOPILOT_ACCEPTANCE === '1' ? String(process.env.SHOPILOT_TEST_STORE_IMPORT_CSV || '') : ''
+      // 验收钩子（跳过原生文件框）走统一验收门禁：开发态或验收构建 + 显式运行期开关；
+      // 此前只看 SHOPILOT_ACCEPTANCE，生产包里设了同名变量也能绕过文件选择框
+      const testFile = acceptanceHooksEnabled() ? String(process.env.SHOPILOT_TEST_STORE_IMPORT_CSV || '') : ''
       let filePath = testFile
       if (!filePath) {
         const picked = await dialog.showOpenDialog(win, {

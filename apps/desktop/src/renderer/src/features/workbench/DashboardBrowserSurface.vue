@@ -23,7 +23,7 @@
           >
             <span class="chrome-store-dot sm" :style="{ background: platformColor(row.platform) }">{{ row.name.slice(0, 1) }}</span>
             <span class="chrome-store-option-copy"><b class="store-name">{{ row.name }}</b><small>{{ row.platform }} · {{ statusText(row.status) }}</small></span>
-            <span v-if="(ws.customerUnread[row.id] || 0) > 0" class="unread-badge store-unread-badge" data-test="store-unread" :title="`${ws.customerUnread[row.id]} 条客服未读`">{{ ws.customerUnread[row.id] > 99 ? '99+' : ws.customerUnread[row.id] }}</span>
+            <span v-if="(ws.customerUnread[row.id] || 0) > 0" class="unread-badge store-unread-badge" data-test="store-unread" :title="`${ws.customerUnread[row.id]} 条客服未读${ws.customerMonitorActive ? '' : '（监控已暂停，显示最后读数）'}`" :style="ws.customerMonitorActive ? undefined : { opacity: 0.6 }">{{ ws.customerUnread[row.id] > 99 ? '99+' : ws.customerUnread[row.id] }}</span>
             <span v-if="row.id === ws.displayedStoreId" class="chrome-store-check">✓</span>
           </button>
           <button v-if="ws.displayedStoreId" type="button" class="chrome-store-menu-link" data-test="browser-new-store-tab" @click="newStoreTab">新建店铺标签页</button>
@@ -1638,6 +1638,10 @@ async function setPanelOpen(next: boolean) {
 function openPanel(next: PanelKey) { panel.value = next; void setPanelOpen(true); selectPanel(next) }
 
 function onBrowserKeydown(event: KeyboardEvent) {
+  // 客服工作区打开时经营工作台整体隐藏，但本组件常驻挂载、监听仍在 window 上。
+  // 没有这道守卫，在客服里按 Ctrl+W / Ctrl+R / Ctrl+L / Ctrl+1-9 会作用到背后的经营标签
+  // （焦点落在客服侧栏按钮或搜索框时，keydown 一样会冒泡到 window）。（2026-12-05 审查）
+  if (!props.active) return
   inputDiagnostic('keydown', describeKeyboardEvent(event))
   if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'b') { event.preventDefault(); toggleBookmarksBar(); return }
   // Esc 逐层退出：确认框 → 右键菜单 → 多选
@@ -1856,7 +1860,9 @@ async function verifyEnv() {
   const failed = verifyItems.value.filter(item => item.state !== 'verified').length
   // 文案按**实际覆盖到的字段**措辞（2026-10-16 审查）：此前一句"全部字段实测一致"，
   // 而 platform / UA-CH / languages / deviceMemory 这些最易矛盾的项根本没在验证范围内。
+  // 「workerEnv」同理：页面安全策略禁止 Worker 时要说真实原因，而不是劝人去打开店铺页面。
   const detail = verifyItems.value.find(item => item.field === '实测取值')?.actual
+    || verifyItems.value.find(item => item.field === 'workerEnv')?.actual
   ws.toast(
     failed
       ? `已实测 ${verifiedCount} 项一致、${failed} 项未验证${detail ? `（${detail}）` : '（点「验证环境」前先打开该店铺页面）'}`

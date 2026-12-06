@@ -4,7 +4,7 @@ const { spawn, execSync } = require('child_process')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
-const { resolveApp, appArgs } = require('./app-launch')
+const { resolveApp, appArgs, childEnv } = require('./app-launch')
 
 const ROOT = path.resolve(__dirname, '../..')
 const APP_CONFIG = resolveApp(ROOT)
@@ -66,7 +66,7 @@ async function main() {
     appProcess = spawn(APP, appArgs(ROOT, APP_CONFIG, { port: PORT, userData, extra: ['--disable-features=CalculateNativeWinOcclusion'] }), {
       cwd: ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, APPDATA: path.join(userData, 'appdata'), LOCALAPPDATA: path.join(userData, 'appdata'), NODE_ENV: 'production', SHOPILOT_DISABLE_CDP_FP: '1' }
+      env: childEnv({ SHOPILOT_ACCEPTANCE: '1', APPDATA: path.join(userData, 'appdata'), LOCALAPPDATA: path.join(userData, 'appdata'), NODE_ENV: 'production', SHOPILOT_DISABLE_CDP_FP: '1' })
     })
     const ready = await waitFor(async () => fetch(`http://127.0.0.1:${PORT}/json/version`).then(response => response.ok).catch(() => false))
     check('Electron Main 启动并暴露 CDP', ready)

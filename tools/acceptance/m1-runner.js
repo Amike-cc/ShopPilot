@@ -10,7 +10,7 @@ const { spawn, execSync } = require('child_process')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
-const { resolveApp, appArgs } = require('./app-launch')
+const { resolveApp, appArgs, childEnv } = require('./app-launch')
 
 const root = path.resolve(__dirname, '../..')
 const app = resolveApp(root)
@@ -99,7 +99,7 @@ async function main() {
     '--disable-features=CalculateNativeWinOcclusion',
     '--disable-backgrounding-occluded-windows'
     ]
-  }), { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1' } })
+  }), { stdio: ['ignore', 'pipe', 'pipe'], env: childEnv({ NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1' }) })
 
   let appLog = ''
   // 只有"收尾前就自己退出"才算异常；收尾时被我们杀掉是正常路径，无条件报 !!! 会被误读成崩溃

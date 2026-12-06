@@ -217,6 +217,8 @@ export const IPC_CHANNELS = {
   CUSTOMER_SERVICE_STATUS_LIST: 'customerService:status:list',
   CUSTOMER_SERVICE_CHECK_NOW: 'customerService:checkNow',
   CUSTOMER_SERVICE_MONITOR_ACTIVE: 'customerService:monitorActive',
+  /** 读取当前后台监控是否在跑（渲染层启动时对齐红点，事件不会补发） */
+  CUSTOMER_SERVICE_MONITOR_STATE: 'customerService:monitorState:get',
 
   // 环境配置 - §6.6
   PROFILE_GET: 'profile:get',
@@ -473,6 +475,8 @@ export const EVENT_CHANNELS = {
   CUSTOMER_SERVICE_STATUS_CHANGED: 'customerService:statusChanged',
   /** 客服有新消息（未读从少变多）：界面据此挂红点并响提示音；桌面通知由主进程直接弹 */
   CUSTOMER_SERVICE_NEW_MESSAGE: 'customerService:newMessage',
+  /** 客服监控启停：界面据此把未读红点标成"暂停/最后读数"，而不是把读数清零 */
+  CUSTOMER_SERVICE_MONITOR_STATE_CHANGED: 'customerService:monitorState',
   AGENT_STATUS_CHANGED: 'agent:statusChanged',
   AGENT_PANEL_OPEN: 'agent:panelOpen',
   AGENT_JOB_PROGRESS: 'agent:jobProgress',
@@ -720,6 +724,7 @@ export interface IpcContract {
   }
   'customerService:checkNow': { req: { storeId: string }; res: CustomerMessageCheck }
   'customerService:monitorActive': { req: { active: boolean }; res: { active: boolean } }
+  'customerService:monitorState:get': { req: void; res: { active: boolean } }
 
   // ------------------------------ 经营指标 §9 ------------------------------
   'salesMetrics:collect': {

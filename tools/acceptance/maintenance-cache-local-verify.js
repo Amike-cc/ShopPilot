@@ -19,6 +19,7 @@ const { spawn, execSync } = require('child_process')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { childEnv } = require('./app-launch')
 
 const ROOT = path.resolve(__dirname, '../..')
 const APP = process.env.SHOPILOT_PACKAGED_APP
@@ -99,7 +100,7 @@ async function main() {
   fs.mkdirSync(userData, { recursive: true })
 
   // 坑 1：宿主环境里的 ELECTRON_RUN_AS_NODE 会把 Electron 变成纯 Node
-  const env = { ...process.env }
+  const env = childEnv()
   delete env.ELECTRON_RUN_AS_NODE
 
   const child = spawn(APP, [`--user-data-dir=${userData}`, `--remote-debugging-port=${PORT}`, '--no-sandbox'], {

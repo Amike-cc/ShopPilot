@@ -4,7 +4,7 @@ const { spawn, execSync } = require('child_process')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
-const { resolveApp, appArgs } = require('./app-launch')
+const { resolveApp, appArgs, childEnv } = require('./app-launch')
 
 const ROOT = path.resolve(__dirname, '../..')
 const APP_CONFIG = resolveApp(ROOT)
@@ -52,7 +52,7 @@ async function main() {
     extra: ['--disable-features=CalculateNativeWinOcclusion']
   }), {
     cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, APPDATA: appData, LOCALAPPDATA: appData, NODE_ENV: 'production', SHOPILOT_DISABLE_CDP_FP: '1' }
+    env: childEnv({ SHOPILOT_ACCEPTANCE: '1', APPDATA: appData, LOCALAPPDATA: appData, NODE_ENV: 'production', SHOPILOT_DISABLE_CDP_FP: '1' })
   })
   // 必须消费子进程管道：Electron 启动期间可能输出 Chromium 警告，若 pipe
   // 无人读取，Windows 缓冲区填满后主进程会卡在写日志，DevTools 端点也就

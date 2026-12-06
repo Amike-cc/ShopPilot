@@ -4,9 +4,9 @@
  */
 
 import { app, BrowserWindow, dialog, crashReporter, Menu } from 'electron'
-import { join } from 'path'
+import { join, resolve } from 'path'
 import { pathToFileURL } from 'url'
-import { writeFileSync, existsSync, rmSync } from 'fs'
+import { writeFileSync, existsSync, rmSync, mkdirSync } from 'fs'
 import { randomUUID } from 'crypto'
 import { EVENT_CHANNELS } from '@shared/contracts/ipc'
 import {
@@ -36,13 +36,14 @@ import { registerAgentHandlers } from './ipc/agent-handlers'
 import { registerAgentDomainHandlers } from './ipc/agent-domain-handlers'
 import { registerCustomerServiceHandlers } from './ipc/customer-service-handlers'
 import { scheduleStartupCheck } from './services/update-manager'
+import { acceptanceHooksEnabled } from './services/acceptance-gate'
 import { installLockGate, startBackgroundServices } from './services/bg-services'
 import * as Security from './services/security-manager'
 import { setBrowserHostWindow, setBrowserViewsVisible, setStoreWarmCacheLimit, setTabKeepAliveLimit, emitToRenderer, closeStandaloneWindows } from './browser/window-manager'
 import { customerMessageMonitor } from './services/customer-message-monitor'
 import { isCustomerBackgroundMonitorEnabled } from './services/customer-service-mode'
 import { clearProxyAuthTracking, applyDefaultSessionPermissions, registerCustomerServiceWebContents, getStoreSession } from './browser/session-manager'
-import { verifyStoreFingerprint, registerFingerprintTarget, unregisterFingerprintTarget } from './browser/fingerprint-injector'
+import { verifyStoreFingerprint, registerFingerprintTarget, unregisterFingerprintTarget, CUSTOMER_WEBVIEW_FINGERPRINT_PREFIX } from './browser/fingerprint-injector'
 import { applyStoreIsolationPolicies } from './browser/isolation'
 import { createStore, deleteStorePermanent, getStore, listStores } from './stores/store-manager'
 import { updateProfile } from './stores/profile-manager'
@@ -257,8 +258,9 @@ function createWindow(): void {
   shellWin.webContents.on('context-menu', (_event, params) => {
     const items = buildShellContextMenu(toShellMenuInput(params))
     if (!items.length) return
-    // 验收用：原生菜单截不进 CDP 截图，只能靠日志证明"事件到了、菜单项组出来了"
-    if (process.env.SHOPILOT_ACCEPTANCE === '1') {
+    // 验收用：原生菜单截不进 CDP 截图，只能靠日志证明"事件到了、菜单项组出来了"。
+    // 与其它测试钩子同一道门禁：生产构建里环境变量打不开它。
+    if (acceptanceHooksEnabled()) {
       logMain('info', `[shell-menu] popup items=${items.length} editable=${!!params.isEditable} selection=${String(params.selectionText || '').length}`)
     }
     const menu = Menu.buildFromTemplate(toShellMenuTemplate(items, id => {
@@ -383,7 +385,7 @@ function createWindow(): void {
       }
       registerCustomerServiceWebContents(guestWebContents, customerServiceStoreId)
       applyStoreIsolationPolicies(guestWebContents)
-      const fingerprintTargetId = `customer-webview:${guestWebContents.id}`
+      const fingerprintTargetId = `${CUSTOMER_WEBVIEW_FINGERPRINT_PREFIX}${guestWebContents.id}`
       registerFingerprintTarget(customerServiceStoreId, fingerprintTargetId, guestWebContents)
       guestWebContents.once('destroyed', () => {
         try { unregisterFingerprintTarget(customerServiceStoreId, fingerprintTargetId) } catch { /* guest 关闭时幂等 */ }
@@ -777,20 +779,39 @@ app.commandLine.appendSwitch('webrtc.ip_handling_policy', 'disable_non_proxied_u
 app.commandLine.appendSwitch('dns-prefetch-disable')
 
 /**
- * 验收隔离（2026-11-17）：
+ * 数据目录与 `--user-data-dir` 对齐（2026-11-17 提出，2026-12-05 审查改为无条件）：
  *
- * `--user-data-dir` 在 Chromium 里只是 profile 目录，Electron 的 `app.getPath('userData')`
- * 默认仍是 `%APPDATA%/<app>`。于是验收脚本以为跑在临时目录里，实际读写的却是用户的真实
- * 数据库——2026-11-17 浏览器验收当场把测试店铺写进了用户库。只在验收环境把两者对齐，
- * 正常启动不受影响。
+ * Electron 44 实测已把 `--user-data-dir` 原生映射到 userData/sessionData/logs/crashDumps；
+ * 这里仍显式 setPath 作为边界兜底：旧版本/手工参数/相对路径/空值都必须保证"出现即用、
+ * 绝不回落到真实库"。
+ *
+ * 2026-11-17 浏览器验收曾以为跑在临时目录里，实际读写的却是用户真实数据库，当场把测试店铺
+ * 写进了用户库。此前只在 `SHOPILOT_ACCEPTANCE=1` 时对齐，而"带没带这个变量"全靠每个启动
+ * 脚本自觉：2026-12-05 审查数了一遍，tools/acceptance 里 15 个启动脚本、tools/ui 与
+ * tools/release 下全部脚本都只传了 `--user-data-dir` 没带变量，等于一直对着真实库跑
+ * （清缓存、删店、恢复备份）。现在的规矩只有一条：**命令行显式指定了数据目录，就一定用它**。
+ * 正常启动不带这个参数，不受影响；指定的目录为空/建不出来/用不了时直接退出，绝不回落到默认目录。
  */
-if (process.env.SHOPILOT_ACCEPTANCE === '1') {
-  const userDataArg = process.argv.find(arg => arg.startsWith('--user-data-dir='))
-  if (userDataArg) {
-    try {
-      app.setPath('userData', userDataArg.slice('--user-data-dir='.length))
-    } catch {
-      // 路径无效时保持默认；验收日志里能看到后续 DB 路径，不静默伪造成功
+{
+  // 多个同名参数取最后一个（与 Chromium 一致）；相对路径先转绝对路径（Electron 要求 setPath 绝对路径）；
+  // 显式空值必须 fail-closed，否则 Chromium 会回落默认目录、静默写真实用户库（2026-12-06 审查 P2-8）。
+  const rawArg = process.argv.filter(arg => arg.startsWith('--user-data-dir=')).pop()
+  if (rawArg !== undefined) {
+    const raw = rawArg.slice('--user-data-dir='.length).trim()
+    let problem = ''
+    if (!raw) problem = '--user-data-dir 为空'
+    else {
+      try {
+        const cliDir = resolve(raw)
+        mkdirSync(cliDir, { recursive: true })
+        app.setPath('userData', cliDir)
+      } catch (error) {
+        problem = String((error as Error)?.message || error).slice(0, 200)
+      }
+    }
+    if (problem) {
+      console.error(`[startup] --user-data-dir 不可用，已拒绝启动（不回落到默认数据目录）：${problem}`)
+      app.exit(1)
     }
   }
 }
@@ -848,7 +869,8 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   createWindow()
 
-  if (process.env.SHOPILOT_FP_AUTOTEST === '1') {
+  // 指纹自检是测试钩子:生产包里设同名环境变量不能让应用建店、写文件后自行退出(2026-12-05 审查)
+  if (process.env.SHOPILOT_FP_AUTOTEST === '1' && acceptanceHooksEnabled()) {
     runFingerprintAutotest().catch(e => { console.error('FP_AUTOTEST_CRASH', e); app.exit(2) })
   }
 

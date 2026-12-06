@@ -38,7 +38,23 @@ interface TabReg {
   scriptId?: string | null
   fallbackListenerAttached?: boolean
   active?: boolean
+  /** 时区覆盖 + document-start 钩子的安装结果；首次导航前等它，页面脚本才不会跑在注入前面 */
+  ready?: Promise<boolean>
+  /** 正在进行的安装（去重用）：did-navigate 的重试不能和首次安装/刷新并发登记两份脚本 */
+  installing?: Promise<boolean>
+  /** 页面脚本先于注入执行的导航次数（钩子没覆盖到、由 dom-ready 兜底补注入） */
+  hookMisses: number
+  onDomReady?: () => void
+  /** Worker / 子框架启动拦截的调试器消息监听（注销时要摘掉） */
+  onDebuggerMessage?: (event: unknown, method: string, params: any, sessionId?: string) => void
 }
+
+/** 启动拦截的兜底时限：无论注入成不成功，目标到点都必须放行，不能把页面的 Worker/iframe 卡死。 */
+const WORKER_RESUME_GUARD_MS = 1500
+/** 客服 webview 指纹目标的 tabId 前缀：index.ts 注册与 prepare 等待必须用同一个值。 */
+export const CUSTOMER_WEBVIEW_FINGERPRINT_PREFIX = 'customer-webview:'
+/** 页面内会执行脚本、因而需要改写环境的子目标（主线程之外只有这三类）。 */
+const WORKER_TARGET_TYPES = new Set(['worker', 'shared_worker', 'service_worker'])
 
 /** storeId → tabId → 注册表（window-manager 在标签生命周期内调用） */
 const tabs = new Map<string, Map<string, TabReg>>()
@@ -146,7 +162,7 @@ export function buildInjectScript(o: FpOverrides): string {
   return `(() => {
   // 状态只存在本次脚本闭包里，不在 Navigator 上挂 Symbol/自有属性。
   // 真实页面使用 document-start 单次注入；兜底路径由主进程保证监听器幂等。
-  const state = { masked: new WeakMap(), canvas: false, canvasGet: null, audio: false, audioSeen: new WeakMap(), analyser: false, webgl: new WeakSet() };
+  const state = { masked: new WeakMap(), canvas: false, canvasGet: null, offscreen: false, offscreenGet: null, audio: false, audioSeen: new WeakMap(), analyser: false, webgl: new WeakSet() };
   const P = ${JSON.stringify(payload)};
   // Chromium 只暴露 0.25/0.5/1/2/4/8 这几档，越界的值本身就是特征
   const clampDeviceMemory = (v) => [0.25, 0.5, 1, 2, 4, 8].includes(v) ? v : 8;
@@ -258,7 +274,11 @@ export function buildInjectScript(o: FpOverrides): string {
     } catch (e) {}
     if (P.userAgent && P.clientHints) {
       const parsed = P.clientHints;
+      let cached = null;
       const makeUserAgentData = () => {
+        // 真 Chrome 的 navigator.userAgentData 是稳定引用；每次访问都新建对象会让
+        // navigator.userAgentData === navigator.userAgentData 变成 false（一行可检出）。
+        if (cached) return cached;
         const proto = (typeof NavigatorUAData !== 'undefined' && NavigatorUAData.prototype) ? NavigatorUAData.prototype : Object.prototype;
         const data = Object.create(proto);
         const brands = Object.freeze(parsed.brands.map(item => ({ ...item })));
@@ -285,6 +305,7 @@ export function buildInjectScript(o: FpOverrides): string {
           }, 'getHighEntropyValues'), enumerable: false },
           toJSON: { value: mask(function () { return { brands, mobile: parsed.mobile, platform: parsed.platform }; }, 'toJSON'), enumerable: false }
         });
+        cached = data;
         return data;
       };
       define(navigatorTarget, 'userAgentData', makeUserAgentData, 'get userAgentData');
@@ -297,8 +318,11 @@ export function buildInjectScript(o: FpOverrides): string {
         if (!proto || state.webgl.has(proto)) return;
         const orig = proto.getParameter;
         const patched = mask(function (pname) {
-          if (P.webglVendor && (pname === 37445 || pname === 7936)) return P.webglVendor;
-          if (P.webglRenderer && (pname === 37446 || pname === 7937)) return P.webglRenderer;
+          // 只改写 UNMASKED_VENDOR/UNMASKED_RENDERER（37445/37446）。通用的 VENDOR/RENDERER
+          // （7936/7937）在真实 Chrome 里恒为 "WebKit" / "WebKit WebGL"（2026-12-05 真机实测宿主值），
+          // 把它们也换成显卡串，等于一句 getParameter(gl.VENDOR) 就能看出环境被改写。
+          if (P.webglVendor && pname === 37445) return P.webglVendor;
+          if (P.webglRenderer && pname === 37446) return P.webglRenderer;
           return orig.call(this, pname);
         }, 'getParameter');
         try { Object.defineProperty(proto, 'getParameter', { value: patched, writable: true, configurable: true }); } catch (e) {}
@@ -438,11 +462,30 @@ export function buildInjectScript(o: FpOverrides): string {
         // OffscreenCanvas 不经过 HTMLCanvasElement.prototype；风控常用它绕过 toDataURL 补丁。
         if (typeof OffscreenCanvas !== 'undefined' && OffscreenCanvas.prototype) {
           const OffProto = OffscreenCanvas.prototype;
+          // OffscreenCanvasRenderingContext2D 与 CanvasRenderingContext2D 是**两个不同的
+          // WebIDL 接口**：拿 Canvas2D 的原生 getImageData 去 call 一个 Offscreen 上下文会
+          // 触发 Illegal invocation，旧实现因此整条 Offscreen 噪声路径静默失效（页面读到的
+          // 仍是宿主真实像素）。这里单独保存 Offscreen 的原生方法并单独打补丁。
+          const OffCtxProto = typeof OffscreenCanvasRenderingContext2D !== 'undefined'
+            ? OffscreenCanvasRenderingContext2D.prototype
+            : null;
+          if (OffCtxProto && !state.offscreen) {
+            const origOffGet = OffCtxProto.getImageData;
+            if (typeof origOffGet === 'function') try {
+              state.offscreenGet = origOffGet;
+              Object.defineProperty(OffCtxProto, 'getImageData', { value: mask(function () {
+                const img = origOffGet.apply(this, arguments);
+                try { perturb(img.data) } catch (e) {}
+                return img;
+              }, 'getImageData'), writable: true, configurable: true });
+              state.offscreen = true;
+            } catch (e) {}
+          }
           const makeNoisyOffscreen = (source) => {
             const ctx = source.getContext && source.getContext('2d');
             if (!ctx || !source.width || !source.height) return null;
-            const img = state.canvasGet
-              ? state.canvasGet.call(ctx, 0, 0, source.width, source.height)
+            const img = state.offscreenGet
+              ? state.offscreenGet.call(ctx, 0, 0, source.width, source.height)
               : ctx.getImageData(0, 0, source.width, source.height);
             perturb(img.data);
             const copy = new OffscreenCanvas(source.width, source.height);
@@ -514,112 +557,454 @@ export function buildInjectScript(o: FpOverrides): string {
 }
 
 /**
+ * Worker 内的环境改写（2026-12-05 审查）。
+ *
+ * 真机实测：页面里 `new Worker()` 读到的核数、语言、显卡全是宿主真值——document-start 钩子只管
+ * 文档，管不到 Worker；而风控 SDK 恰好用 Worker 里的 navigator.hardwareConcurrency /
+ * OffscreenCanvas WebGL 与主线程做一致性比对。这里在 Worker 自己的脚本执行前，经
+ * Target.setAutoAttach 拿到的子会话注入同一套值。WorkerNavigator 没有 screen，但**有
+ * userAgentData**（2026-12-05 真机实测 Chromium 152）：只改 UA、不改 UA-CH 的话，一句
+ * `self.navigator.userAgentData.brands` 就能在 Worker 里读到宿主浏览器品牌/版本。
+ * 其余字段与主线程同源；噪声只保留 Worker 里存在的读出路径。
+ */
+export function buildWorkerInjectScript(o: FpOverrides): string {
+  const payload = {
+    userAgent: o.userAgent,
+    language: o.language,
+    languages: o.language ? [o.language, 'en-US'] : null,
+    platform: platformFromUa(o.userAgent),
+    hardwareConcurrency: o.hardwareConcurrency,
+    deviceMemory: o.hardwareConcurrency && o.hardwareConcurrency >= 8 ? 8 : (o.hardwareConcurrency ? 4 : null),
+    webglVendor: o.webglVendor,
+    webglRenderer: o.webglRenderer,
+    clientHints: o.userAgent ? parseUaClientHints(o.userAgent) : null,
+    highEntropy: highEntropyConstants(o.userAgent),
+    noiseSeed: o.noiseSeed ?? null
+  }
+  return `(() => {
+  const P = ${JSON.stringify(payload)};
+  const nativeToString = Function.prototype.toString;
+  const masked = new WeakMap();
+  const mask = (fn, label) => { try { masked.set(fn, 'function ' + (label || fn.name || '') + '() { [native code] }'); } catch (e) {} return fn; };
+  const toStringProxy = new Proxy(nativeToString, {
+    apply: (target, thisArg, args) => {
+      const m = masked.get(thisArg);
+      return m !== undefined ? m : Reflect.apply(target, thisArg, args);
+    }
+  });
+  mask(toStringProxy, 'toString');
+  try { Object.defineProperty(Function.prototype, 'toString', { value: toStringProxy, writable: true, configurable: true }); } catch (e) {}
+  const define = (target, prop, getter, label) => {
+    try { Object.defineProperty(target, prop, { get: mask(getter, label || prop), configurable: true, enumerable: false }); } catch (e) {}
+  };
+  try {
+    const proto = (typeof WorkerNavigator !== 'undefined' && WorkerNavigator.prototype) ? WorkerNavigator.prototype : Object.getPrototypeOf(navigator);
+    if (P.userAgent) define(proto, 'userAgent', () => P.userAgent, 'get userAgent');
+    // 不在 Worker 里定义 webdriver：真机实测 Chromium 152 的 WorkerNavigator 根本没有这个属性，
+    // 额外补一个 false 反而让 "在 Worker 里 'webdriver' in navigator === true" 成为注入特征。
+    if (P.language) {
+      define(proto, 'language', () => P.language, 'get language');
+      define(proto, 'languages', () => P.languages || [P.language], 'get languages');
+    }
+    if (P.hardwareConcurrency) define(proto, 'hardwareConcurrency', () => P.hardwareConcurrency, 'get hardwareConcurrency');
+    if (P.deviceMemory) define(proto, 'deviceMemory', () => P.deviceMemory, 'get deviceMemory');
+    if (P.platform) define(proto, 'platform', () => P.platform, 'get platform');
+    if (P.userAgent && P.clientHints) {
+      // Worker 里的 UA-CH 必须与主线程/请求头同源；同一个对象反复返回（真 Chrome 也是稳定引用）
+      const parsed = P.clientHints;
+      let cached = null;
+      const makeUserAgentData = () => {
+        if (cached) return cached;
+        const uadProto = (typeof NavigatorUAData !== 'undefined' && NavigatorUAData.prototype) ? NavigatorUAData.prototype : Object.prototype;
+        const data = Object.create(uadProto);
+        const brands = Object.freeze(parsed.brands.map(item => ({ ...item })));
+        const all = {
+          architecture: P.highEntropy.architecture,
+          bitness: P.highEntropy.bitness,
+          brands,
+          fullVersionList: Object.freeze(parsed.fullVersionList.map(item => ({ ...item }))),
+          mobile: parsed.mobile,
+          model: '',
+          platform: parsed.platform,
+          platformVersion: P.highEntropy.platformVersion,
+          wow64: false
+        };
+        Object.defineProperties(data, {
+          brands: { value: brands, enumerable: true },
+          mobile: { value: parsed.mobile, enumerable: true },
+          platform: { value: parsed.platform, enumerable: true },
+          getHighEntropyValues: { value: mask(function (hints) {
+            const requested = Array.isArray(hints) ? hints : [];
+            const out = {};
+            for (const key of requested) { if (key in all) out[key] = all[key] }
+            return Promise.resolve(out);
+          }, 'getHighEntropyValues'), enumerable: false },
+          toJSON: { value: mask(function () { return { brands, mobile: parsed.mobile, platform: parsed.platform }; }, 'toJSON'), enumerable: false }
+        });
+        cached = data;
+        return data;
+      };
+      define(proto, 'userAgentData', makeUserAgentData, 'get userAgentData');
+    }
+  } catch (e) {}
+  try {
+    if (P.webglVendor || P.webglRenderer) {
+      const patch = (proto) => {
+        if (!proto) return;
+        const orig = proto.getParameter;
+        const patched = mask(function (pname) {
+          if (P.webglVendor && pname === 37445) return P.webglVendor;
+          if (P.webglRenderer && pname === 37446) return P.webglRenderer;
+          return orig.call(this, pname);
+        }, 'getParameter');
+        try { Object.defineProperty(proto, 'getParameter', { value: patched, writable: true, configurable: true }); } catch (e) {}
+      };
+      if (typeof WebGLRenderingContext !== 'undefined') patch(WebGLRenderingContext.prototype);
+      if (typeof WebGL2RenderingContext !== 'undefined') patch(WebGL2RenderingContext.prototype);
+    }
+  } catch (e) {}
+  if (P.noiseSeed != null) {
+    const mix = (a, b) => {
+      let h = (a ^ b) >>> 0;
+      h = Math.imul(h ^ (h >>> 15), 0x85EBCA6B) >>> 0;
+      h = (h ^ (h >>> 13)) >>> 0;
+      return Math.imul(h, 0xC2B2AE35) >>> 0;
+    };
+    const perturb = (data) => {
+      const pixels = Math.floor(data.length / 4);
+      if (pixels <= 0) return data;
+      for (let k = 0; k < 4; k++) {
+        const idx = (((mix(P.noiseSeed | 0, k + 1) >>> 8) % pixels) * 4);
+        if (idx + 2 >= data.length) continue;
+        const flip = (mix(P.noiseSeed | 0, idx) & 1) === 1 ? 1 : -1;
+        data[idx] = (data[idx] + flip + 256) & 255;
+      }
+      return data;
+    };
+    try {
+      const ctxProto = typeof CanvasRenderingContext2D !== 'undefined' ? CanvasRenderingContext2D.prototype : null;
+      if (ctxProto) {
+        const origGet = ctxProto.getImageData;
+        Object.defineProperty(ctxProto, 'getImageData', { value: mask(function () {
+          const img = origGet.apply(this, arguments);
+          try { perturb(img.data) } catch (e) {}
+          return img;
+        }, 'getImageData'), writable: true, configurable: true });
+      }
+    } catch (e) {}
+    try {
+      const offProto = typeof OffscreenCanvas !== 'undefined' ? OffscreenCanvas.prototype : null;
+      const offToBlob = offProto && offProto.convertToBlob;
+      if (typeof offToBlob === 'function') Object.defineProperty(offProto, 'convertToBlob', { value: mask(function () {
+        try {
+          const ctx = this.getContext && this.getContext('2d');
+          if (!ctx || !this.width || !this.height) return offToBlob.apply(this, arguments);
+          const img = ctx.getImageData(0, 0, this.width, this.height);
+          perturb(img.data);
+          const copy = new OffscreenCanvas(this.width, this.height);
+          copy.getContext('2d').putImageData(img, 0, 0);
+          return offToBlob.apply(copy, arguments);
+        } catch (e) { return offToBlob.apply(this, arguments) }
+      }, 'convertToBlob'), writable: true, configurable: true });
+    } catch (e) {}
+    try {
+      if (typeof AudioBuffer !== 'undefined' && AudioBuffer.prototype) {
+        const origChannel = AudioBuffer.prototype.getChannelData;
+        const seen = new WeakMap();
+        Object.defineProperty(AudioBuffer.prototype, 'getChannelData', { value: mask(function (channel) {
+          const data = origChannel.call(this, channel);
+          try {
+            let channels = seen.get(this);
+            if (!channels) { channels = new Set(); seen.set(this, channels); }
+            if (!channels.has(channel)) {
+              const pixels = data.length;
+              if (pixels > 0) for (let k = 0; k < 8; k++) {
+                const idx = mix(P.noiseSeed | 0, (k + 1) * 7919) % pixels;
+                const sign = (mix(P.noiseSeed | 0, idx) & 1) === 1 ? 1 : -1;
+                data[idx] = data[idx] + sign * 1e-7;
+              }
+              channels.add(channel);
+            }
+          } catch (e) {}
+          return data;
+        }, 'getChannelData'), writable: true, configurable: true });
+      }
+    } catch (e) {}
+  }
+})();`
+}
+
+/**
+ * Worker / 子框架启动拦截（2026-12-05 审查）：Target.setAutoAttach + waitForDebuggerOnStart。
+ *
+ * 页面新建 Worker（或跨进程 iframe）时目标会停在启动处，并带着子会话 id 发来
+ * Target.attachedToTarget：Worker 在这里注入环境脚本后放行；其它类型直接放行
+ * （跨进程 iframe 由页面会话的 document-start 钩子覆盖）。每个目标都有兜底定时器——
+ * 注入抛错、会话失效都不能把页面的 Worker / iframe 永久卡在启动处。
+ */
+function installWorkerCoverage(reg: TabReg, storeId: string): boolean {
+  if (process.env.SHOPILOT_DISABLE_WORKER_FP === '1') return false
+  if (reg.onDebuggerMessage) return true
+  const wc = reg.wc
+  const resumed = new Set<string>()
+  const resume = (sessionId: string): void => {
+    if (!sessionId || resumed.has(sessionId)) return
+    resumed.add(sessionId)
+    try { wc.debugger.sendCommand('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => { /* 目标已离开 */ }) } catch { /* ignore */ }
+  }
+  const onMessage = (_event: unknown, method: string, params: { sessionId?: string; waitingForDebugger?: boolean; targetInfo?: { type?: string } } | undefined, sessionId?: string): void => {
+    if (method !== 'Target.attachedToTarget' || !params?.waitingForDebugger) return
+    const child = String(params.sessionId || sessionId || '')
+    if (!child) return
+    const type = String(params.targetInfo?.type || '')
+    if (!WORKER_TARGET_TYPES.has(type)) { resume(child); return }
+    let latest: FpOverrides | null = reg.overrides
+    if (!latest) {
+      // 退出/换库后数据库可能已关闭：debugger 回调里抛错会变成主进程未捕获异常，
+      // 按"没有档案→放行"处理（2026-12-06 审查 P2-5）。
+      try { latest = readOverrides(storeId) } catch { latest = null }
+    }
+    if (!latest) { resume(child); return }
+    const timer = setTimeout(() => resume(child), WORKER_RESUME_GUARD_MS)
+    if (typeof timer.unref === 'function') timer.unref()
+    const done = (): void => { clearTimeout(timer); resume(child) }
+    try {
+      void wc.debugger.sendCommand('Runtime.evaluate', { expression: buildWorkerInjectScript(latest) }, child).then((result: unknown) => {
+        // sendCommand 对"脚本自身抛错"是 resolve + exceptionDetails，不是 reject；只处理 reject 会静默漏掉
+        const details = (result as { exceptionDetails?: { text?: unknown; exception?: { description?: unknown } } } | null)?.exceptionDetails
+        if (details) {
+          const why = String(details.exception?.description || details.text || 'unknown').slice(0, 160)
+          logMain('warn', `[fingerprint] Worker 环境注入脚本异常（已放行） store=${storeId}：${why}`)
+        }
+        done()
+      }, (error: unknown) => {
+        logMain('warn', `[fingerprint] Worker 环境注入失败（已放行） store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
+        done()
+      })
+    } catch (error) {
+      logMain('warn', `[fingerprint] Worker 环境注入异常（已放行） store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
+      done()
+    }
+  }
+  reg.onDebuggerMessage = undefined
+  try { wc.debugger.on('message', onMessage) } catch (error) {
+    logMain('warn', `[fingerprint] Worker 启动拦截监听安装失败（Worker 内会读到宿主值） store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
+    // 绝不带病开 waitForDebuggerOnStart：没有监听器就没人放行，页面的 Worker 会被永久卡住。
+    return false
+  }
+  reg.onDebuggerMessage = onMessage
+  return true
+}
+
+/**
  * 标签页注册（window-manager 在 createTab 调用）
  */
 export function registerFingerprintTarget(storeId: string, tabId: string, wc: WebContents): void {
   if (!tabs.has(storeId)) tabs.set(storeId, new Map())
-  const reg: TabReg = { wc, attached: false, overrides: readOverrides(storeId), fallbackListenerAttached: false, active: false }
+  const reg: TabReg = { wc, attached: false, overrides: readOverrides(storeId), fallbackListenerAttached: false, active: false, hookMisses: 0 }
   tabs.get(storeId)!.set(tabId, reg)
 
   const o = reg.overrides
   if (!o) return
 
-  // CDP 时区覆盖（attach 失败 → 字段保持未验证，不影响其余能力）
-  const cdpDisabled = process.env.SHOPILOT_DISABLE_CDP_FP === '1'
-  const tryTimezone = () => {
-    if (cdpDisabled || reg.attached || !o.timezone) return
+  /** 主世界注入（让当前文档立即生效）；dom-ready 兜底与调试器不可用时的降级路径都用它。 */
+  const inject = (latest: FpOverrides): void => {
     try {
       if (wc.isDestroyed()) return
-      wc.debugger.attach('1.3')
-      reg.attached = true
-      wc.debugger.sendCommand('Emulation.setTimezoneOverride', { timezoneId: o.timezone }).catch((error: unknown) => {
-        reg.attached = false
-        logMain('warn', `[fingerprint] 时区覆盖失败 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
-      })
-    } catch {
-      // 已有其他调试会话等 → 放弃时区覆盖
-      reg.attached = false
-    }
-  }
-  // 之前这里每次导航都重新 `setTimezoneOverride`，但 `reg.attached` 门闩让它成为死代码；
-  // 同时 attach 失败完全静默。现在：失败写日志、detach 时复位状态（等下一次机会重挂）。
-  wc.debugger.on?.('detach', () => { reg.attached = false; reg.scriptId = null })
-  tryTimezone()
-
-  /**
-   * document-start 注入（2026-10-16 审查 P0）：原来的注入挂在 `dom-ready`，那是**页面脚本早就跑完
-   * 之后**——风控 SDK 在解析期读到的 navigator/screen/WebGL 全是真机值，之后再被改写，等于
-   * "自相矛盾"，比不伪装更可疑；而且注册时那次 executeJavaScript 打在 about:blank 上，会被首次导航丢弃。
-   *
-   * 时区本来就要挂调试器，所以这里零额外成本：用 CDP `Page.addScriptToEvaluateOnNewDocument`
-   * 在**每个新文档、每个框架**（含 iframe）的页面脚本之前注入。attach 不可用（调试器被别的会话占用/
-   * 总开关关闭）时返回 false，由调用方退回 dom-ready 注入。
-   */
-  let injectFallback: (() => void) | null = null
-  const injectAtDocumentStart = (): boolean => {
-    if (cdpDisabled || wc.isDestroyed()) return false
-    try {
-      if (!reg.attached) {
-        wc.debugger.attach('1.3')
-        reg.attached = true
-      }
-      if (!reg.scriptId) {
-        wc.debugger
-          .sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: buildInjectScript(o), runImmediately: true })
-          .then((result: unknown) => {
-            reg.scriptId = String((result as { identifier?: unknown })?.identifier || '') || null
-            // `runImmediately` is not consistently honored for an already-loaded
-            // about:blank guest on Electron 30. The document-start hook protects
-            // future navigations, while this explicit execution makes the current
-            // document observable immediately after registration as well.
-            if (!wc.isDestroyed()) {
-              return wc.executeJavaScript(buildInjectScript(o), true).catch((error: unknown) => {
-                logMain('warn', `[fingerprint] 当前文档注入失败 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
-              })
-            }
-            return undefined
-          })
-          .catch((error: unknown) => {
-            reg.scriptId = null
-            logMain('warn', `[fingerprint] document-start 注入失败 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
-            // Promise 异步拒绝不能被同步 true 吞掉：当前文档立即补注入，后续导航挂 dom-ready 兜底。
-            if (injectFallback && !reg.fallbackListenerAttached) {
-              reg.fallbackListenerAttached = true
-              try { wc.on('dom-ready', injectFallback) } catch { /* 页面关闭时幂等 */ }
-              injectFallback()
-            }
-          })
-      }
-      return true
-    } catch (error) {
-      // 已有其他调试会话等 → 交给 dom-ready 兜底，但必须留痕（此前是静默失败）
-      logMain('warn', `[fingerprint] 调试器不可用，退回 dom-ready 注入 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
-      reg.attached = false
-      return false
-    }
-  }
-
-  // 主世界注入兜底：调试器不可用时，每次导航在 DOM 就绪时应用（覆盖跨文档；iframe 覆盖不到）
-  const inject = () => {
-    try {
-      if (wc.isDestroyed()) return
-      const latest = reg.overrides || readOverrides(storeId)
-      if (!latest) return
       wc.executeJavaScript(buildInjectScript(latest), true).catch((error: unknown) => {
         logMain('warn', `[fingerprint] 注入失败 store=${storeId}: ${String((error as Error)?.message || error).slice(0, 160)}`)
       })
     } catch { /* ignore */ }
   }
-  injectFallback = inject
 
-  if (!injectAtDocumentStart()) {
-    reg.fallbackListenerAttached = true
-    wc.on('dom-ready', inject)
-    inject()
+  /**
+   * dom-ready 兜底（2026-12-05 审查）：每次导航后探测一遍，钩子没覆盖到的文档补注入。
+   *
+   * 真机导航链实测（Chromium 152）：旧实现里 document-start 钩子并没有跟着整页跳转走——
+   * 注册后的第一个文档读宿主真值、靠事后 executeJavaScript 才变回档案值，之后每次整页跳转的
+   * 新文档则始终是宿主真值。这里用档案里的哨兵字段（核数/语言/屏幕）判断钩子是否生效，
+   * 不一致就补注入，并把次数记进 hookMisses + 主进程 warn 日志。注意：verify 看到的是补注入
+   * **之后**的值，不能拿它判断首文档有没有漏注入；漏注入只能看 hookMisses/日志。
+   */
+  const onDomReady = (): void => {
+    const latest = reg.overrides || readOverrides(storeId)
+    if (!latest || wc.isDestroyed()) return
+    let current = ''
+    try { current = wc.getURL() || '' } catch { /* 页面已销毁 */ }
+    // 初始空白页没有页面脚本可泄露，不值得为它包一层。
+    if (current === 'about:blank') return
+    wc.executeJavaScript(buildAppliedProbeScript(latest), true).then((applied: unknown) => {
+      if (applied === true || wc.isDestroyed()) return
+      // CDP 指纹总开关关闭时，dom-ready 事后注入是预期路径；不要把每次导航都记成"漏注入"噪音
+      if (process.env.SHOPILOT_DISABLE_CDP_FP !== '1') {
+        reg.hookMisses += 1
+        logMain('warn', `[fingerprint] 页面脚本先于环境注入执行，已补注入 store=${storeId} tab=${tabId} misses=${reg.hookMisses}`)
+      }
+      inject(latest)
+    }).catch(() => { /* 页面正在跳转，下一次 dom-ready 再探测 */ })
   }
-  // CDP 的 runImmediately 已覆盖当前文档；只有调试器不可用时才由上面的
-  // dom-ready 兜底执行，避免同一文档被重复包裹。
-  wc.on('did-navigate', tryTimezone)
+  reg.onDomReady = onDomReady
+  reg.fallbackListenerAttached = true
+  wc.on('dom-ready', onDomReady)
+
+  // 调试器被别的会话顶掉会 detach：复位状态，下一次导航重装时区与钩子（此前失败完全静默）。
+  wc.debugger.on?.('detach', () => { reg.attached = false; reg.scriptId = null })
+
+  // 任何一步意外抛错都不能让"就绪"变成未处理的拒绝：收敛成"钩子未装上"，交给 dom-ready 兜底。
+  reg.ready = ensureDocumentStart(reg, storeId, o).catch((error: unknown): boolean => {
+    logMain('warn', `[fingerprint] document-start 安装异常，退回 dom-ready 注入 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
+    return false
+  }).then((installed: boolean) => {
+    // 带着真实页面被重新注册的 guest（渲染层重载、保活重挂）没法靠钩子覆盖当前文档：立即探测补一次。
+    if (!installed || !wc.isDestroyed()) onDomReady()
+    return installed
+  })
+  wc.on('did-navigate', () => {
+    // 已登记成功就不重复装；attached 但 scriptId 为空 = 上一次登记失败，导航后重试一次
+    // （当前文档仍靠 dom-ready 兜底，重试保护的是后续文档）。
+    if (reg.attached && reg.scriptId) return
+    reg.ready = ensureDocumentStart(reg, storeId, reg.overrides || o)
+  })
+}
+
+/**
+ * 安装时区覆盖与 document-start 钩子；返回钩子是否登记成功。
+ *
+ * 2026-12-05 真机审查的三个事实（导航链探针，Electron 44 / Chromium 152）：
+ *   1. 只发 `Page.addScriptToEvaluateOnNewDocument` 时，登记完成后紧接着的首次导航仍可能跑在
+ *      钩子前面（Electron 文档也说明 attach 后立即发的命令可能要到导航发生才返回）；
+ *   2. 不先启用 Page 域时，钩子没有跟着后续整页跳转走；
+ *   3. 时区覆盖是新文档提交时才生效的浏览器侧设置，同样要等它下发完再导航。
+ * 所以这里按 Puppeteer 的顺序：启用 Page 域 → 时区 → 登记脚本，全部 await；
+ * 调用方在首次导航前等 `reg.ready`（见 waitForFingerprintReady / waitForStoreFingerprintReady）。
+ * 时区失败不影响脚本钩子，脚本失败则由 dom-ready 兜底。
+ */
+async function installDocumentStart(reg: TabReg, storeId: string, o: FpOverrides): Promise<boolean> {
+  const wc = reg.wc
+  if (process.env.SHOPILOT_DISABLE_CDP_FP === '1' || wc.isDestroyed()) return false
+  try {
+    if (!reg.attached) {
+      wc.debugger.attach('1.3')
+      reg.attached = true
+    }
+  } catch (error) {
+    // 已有其他调试会话等 → 交给 dom-ready 兜底，但必须留痕（此前是静默失败）
+    logMain('warn', `[fingerprint] 调试器不可用，退回 dom-ready 注入 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
+    reg.attached = false
+    return false
+  }
+  if (o.timezone) {
+    try {
+      await wc.debugger.sendCommand('Emulation.setTimezoneOverride', { timezoneId: o.timezone })
+    } catch (error) {
+      logMain('warn', `[fingerprint] 时区覆盖失败 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
+    }
+    if (wc.isDestroyed()) return false
+  }
+  if (!reg.scriptId) {
+    try {
+      await wc.debugger.sendCommand('Page.enable')
+      if (wc.isDestroyed()) return false
+      const result: unknown = await wc.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: buildInjectScript(o), runImmediately: true })
+      reg.scriptId = String((result as { identifier?: unknown })?.identifier || '') || null
+    } catch (error) {
+      reg.scriptId = null
+      logMain('warn', `[fingerprint] document-start 注入失败 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
+    }
+  }
+  if (!reg.scriptId || wc.isDestroyed()) return !!reg.scriptId
+  // Worker 启动拦截：钩子登记之后再开；只对之后新建的目标生效，页面里已在跑的 Worker 不会被暂停。
+  // 监听器没装上时不能开 waitForDebuggerOnStart——没有监听器就没人放行，页面 Worker 会永久卡住。
+  if (installWorkerCoverage(reg, storeId)) {
+    try {
+      await wc.debugger.sendCommand('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })
+    } catch (error) {
+      logMain('warn', `[fingerprint] Worker 启动拦截不可用（Worker 内会读到宿主值） store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
+    }
+  }
+  return true
+}
+
+/**
+ * 去重的安装入口：did-navigate 的失败重试不能和首次安装/刷新并发登记两份脚本。
+ * 安装失败（Page.addScript 一次性失败）不缓存失败结果，下一次导航会重新尝试。
+ */
+function ensureDocumentStart(reg: TabReg, storeId: string, o: FpOverrides): Promise<boolean> {
+  if (reg.installing) return reg.installing
+  const run = installDocumentStart(reg, storeId, o)
+  reg.installing = run
+  const clear = (): void => { if (reg.installing === run) reg.installing = undefined }
+  void run.then(clear, clear)
+  return run
+}
+
+/** 探测当前文档是否已经应用了档案里的哨兵字段（UA/核数/语言/屏幕）。 */
+export function buildAppliedProbeScript(o: FpOverrides): string {
+  const expect = { ua: o.userAgent || null, hc: o.hardwareConcurrency ?? null, lang: o.language || null, w: o.screenWidth ?? null, h: o.screenHeight ?? null }
+  return `(() => { try {
+    const P = ${JSON.stringify(expect)};
+    if (P.ua && navigator.userAgent !== P.ua) return false;
+    if (P.hc && navigator.hardwareConcurrency !== P.hc) return false;
+    if (P.lang && navigator.language !== P.lang) return false;
+    if (P.w && (screen.width !== P.w || screen.height !== P.h)) return false;
+    return true;
+  } catch (e) { return false } })()`
+}
+
+/** 按 WebContents 找指纹目标登记（调用方手里只有 guest 句柄）。 */
+function findFingerprintTarget(wc: Electron.WebContents): TabReg | undefined {
+  for (const byStore of tabs.values()) {
+    for (const reg of byStore.values()) if (reg.wc === wc) return reg
+  }
+  return undefined
+}
+
+/**
+ * 首次导航前等待时区与 document-start 钩子安装完成（有界：超时照常放行，由 dom-ready 兜底）。
+ * Electron 的 webContents.debugger 在 attach 后立刻发的命令可能要到导航发生才返回，
+ * 所以这里不能无限等——超时时间就是"最坏情况下开店多等的时间"。
+ */
+export function waitForFingerprintReady(wc: Electron.WebContents, timeoutMs = 1500): Promise<void> {
+  const reg = findFingerprintTarget(wc)
+  if (!reg || !reg.ready) return Promise.resolve()
+  return new Promise(resolve => {
+    let done = false
+    const finish = (): void => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(finish, timeoutMs)
+    if (typeof timer.unref === 'function') timer.unref()
+    void (reg.ready || Promise.resolve(true)).then(finish, finish)
+  })
+}
+
+/**
+ * 等某家店某个指纹目标的钩子就绪（客服 guest 在 did-attach 里注册、由渲染层直接 loadURL，
+ * 主进程只能在 prepare 里替它等）。目标登记本身是异步的，所以先给一小段时间等它出现。
+ *
+ * `tabIdPrefix` 用于只等**这次导航的那个页面**：同一家店可能同时开着经营标签页/客服监控页，
+ * 随便等一个早已就绪的旧目标并不能保证当前 guest 的钩子装完了。
+ */
+export async function waitForStoreFingerprintReady(storeId: string, timeoutMs = 1500, tabIdPrefix = ''): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  let reg: TabReg | undefined
+  while (Date.now() < deadline) {
+    const candidates = Array.from(tabs.get(storeId)?.entries() || [])
+      .filter(([tabId, item]) => (!tabIdPrefix || tabId.startsWith(tabIdPrefix)) && !item.wc.isDestroyed())
+      .map(([, item]) => item)
+      // 同一前缀可能同时有新旧两个 guest（渲染层重挂时旧的还没销毁）：先等最新的那个，
+      // 不要拿旧 guest 已就绪的 ready 当成本次导航的保证。
+      .sort((a, b) => b.wc.id - a.wc.id)
+    // 优先等已经挂上安装任务的目标；只有目标存在但没有安装任务（档案缺字段）时立即返回，
+    // 不要把 1.5 秒全花在等一个永远不会出现的 ready 上。
+    reg = candidates.find(item => !!item.ready) || candidates[0]
+    if (reg) break
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+  if (reg?.ready) await waitForFingerprintReady(reg.wc, Math.max(0, deadline - Date.now()))
 }
 
 /**
@@ -634,38 +1019,22 @@ export async function refreshFingerprintTargets(
 ): Promise<void> {
   const m = tabs.get(storeId)
   if (!m) return
-  const cdpDisabled = process.env.SHOPILOT_DISABLE_CDP_FP === '1'
   for (const reg of m.values()) {
     reg.overrides = readOverrides(storeId)
     const o = reg.overrides
     const wc = reg.wc
     if (!o || wc.isDestroyed()) continue
     try {
+      // 先等在跑的安装收尾（它可能用的是旧配置），再撤旧脚本、按新配置登记；
+      // 反过来做的话，在跑的安装会在撤掉之后把旧脚本重新登记回来。
+      if (reg.installing) await reg.installing.catch(() => false)
       if (reg.attached && reg.scriptId) {
         await wc.debugger.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier: reg.scriptId }).catch(() => undefined)
         reg.scriptId = null
       }
-      if (!cdpDisabled) {
-        if (!reg.attached) {
-          try { wc.debugger.attach('1.3'); reg.attached = true } catch (error) {
-            reg.attached = false
-            logMain('warn', `[fingerprint] 刷新时调试器不可用 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
-          }
-        }
-        if (reg.attached) {
-          try {
-            const result = await wc.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: buildInjectScript(o), runImmediately: true })
-            reg.scriptId = String((result as { identifier?: unknown })?.identifier || '') || null
-          } catch (error) {
-            reg.scriptId = null
-            logMain('warn', `[fingerprint] 刷新 document-start 注入失败 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
-            try { wc.on('dom-ready', () => { void wc.executeJavaScript(buildInjectScript(o), true).catch(() => {}) }) } catch { /* 页面关闭时幂等 */ }
-          }
-          try { await wc.debugger.sendCommand('Emulation.setTimezoneOverride', { timezoneId: o.timezone }) } catch (error) {
-            logMain('warn', `[fingerprint] 刷新时区覆盖失败 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
-          }
-        }
-      }
+      // 旧脚本已撤、新脚本还没登记：这段时间的导航只能靠 dom-ready 兜底，所以顺序是先登记再刷新。
+      reg.ready = ensureDocumentStart(reg, storeId, o)
+      await reg.ready
       await wc.executeJavaScript(buildInjectScript(o), true).catch((error: unknown) => {
         logMain('warn', `[fingerprint] 刷新当前文档注入失败 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
       })
@@ -684,6 +1053,9 @@ export function unregisterFingerprintTarget(storeId: string, tabId: string): voi
   if (!m) return
   const reg = m.get(tabId)
   if (reg) {
+    // 监听清理各自兜底：任何一步抛错都不能跳过后面的"撤脚本 + detach"，否则脚本会一直跟着这个 WebContents
+    try { if (reg.onDomReady) reg.wc.removeListener('dom-ready', reg.onDomReady) } catch { /* 页面已销毁 */ }
+    try { if (reg.onDebuggerMessage) reg.wc.debugger.removeListener('message', reg.onDebuggerMessage) } catch { /* 已 detach */ }
     try {
       if (reg.attached && !reg.wc.isDestroyed()) {
         // 先撤掉 document-start 脚本再 detach：不然脚本会一直跟着这个 WebContents
@@ -753,7 +1125,25 @@ export async function collectActualValues(storeId: string): Promise<ActualValues
               uaChArch = high && high.architecture ? high.architecture : null;
             }
           } catch (e) { /* UA-CH 不可用就留 null，交给 verify 如实标记 */ }
+          // Worker 内环境单独实测（2026-12-05 审查）：风控会拿 Worker 里的核数/语言/时区/显卡
+          // 与主线程比对，以前完全没验——Worker 泄漏宿主值时界面照样显示全部已验证。
+          let worker = null;
+          try {
+            worker = await new Promise(resolve => {
+              let w = null, settled = false;
+              const finish = v => { if (settled) return; settled = true; if (w) { try { w.terminate() } catch (e) {} } resolve(v) };
+              const src = "self.onmessage=function(){var n=self.navigator,r=null,uad=null,brands=null;try{var c=new OffscreenCanvas(64,64),g=c.getContext('webgl');if(g){var e=g.getExtension('WEBGL_debug_renderer_info');r=e?g.getParameter(e.UNMASKED_RENDERER_WEBGL):null}}catch(x){}try{uad=n.userAgentData||null;brands=uad&&Array.isArray(uad.brands)?uad.brands.map(function(b){return String(b&&b.brand||'')+'/'+String(b&&b.version||'')}).join(','):null}catch(x){}self.postMessage({hardwareConcurrency:n.hardwareConcurrency,language:n.language,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,webglRenderer:r,uaChPlatform:uad?uad.platform:null,uaChBrands:brands})}";
+              try {
+                w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+              } catch (e) { finish({ unavailable: 'blocked' }); return }
+              w.onmessage = ev => finish(ev.data);
+              w.onerror = () => finish({ unavailable: 'blocked' });
+              setTimeout(() => finish({ unavailable: 'timeout' }), 1500);
+              w.postMessage('go');
+            });
+          } catch (e) { worker = null }
           return {
+            worker,
             userAgent: navigator.userAgent,
             language: navigator.language,
             languages: (navigator.languages || []).join(','),
@@ -839,5 +1229,33 @@ export async function verifyStoreFingerprint(storeId: string): Promise<ProfileVe
   if (p.color_depth != null) items.push(item('colorDepth', p.color_depth, actual?.colorDepth))
   if (p.webgl_vendor) items.push(item('webglVendor', p.webgl_vendor, actual?.webglVendor))
   if (p.webgl_renderer) items.push(item('webglRenderer', p.webgl_renderer, actual?.webglRenderer))
+
+  // Worker 内环境（2026-12-05 审查）：必须与主线程同值，否则风控一比对就露馅
+  const worker = actual?.worker && typeof actual.worker === 'object' ? actual.worker as Record<string, unknown> : null
+  if (collected.state === 'ok') {
+    if (!worker || typeof worker.unavailable === 'string') {
+      items.push({
+        field: 'workerEnv', expected: '与页面一致',
+        actual: worker?.unavailable === 'blocked'
+          ? '该页面的安全策略不允许创建 Worker，Worker 内环境无法实测'
+          : 'Worker 内环境未能实测（1.5 秒内未响应）',
+        state: 'unverified'
+      })
+    } else {
+      items.push(
+        item('workerHardwareConcurrency', p.hardware_concurrency, worker.hardwareConcurrency),
+        item('workerLanguage', p.language, worker.language),
+        item('workerTimezone', p.timezone, worker.timezone),
+        item('workerWebglRenderer', p.webgl_renderer, worker.webglRenderer)
+      )
+      // Worker 里的 UA-CH 也必须同源：只改 userAgent 不改 brands，等于把宿主浏览器
+      // （Chromium/Electron 版本）暴露在 self.navigator.userAgentData 里（2026-12-05 真机实测）。
+      const hints = parseUaClientHints(String(p.user_agent || ''))
+      items.push(
+        item('workerUaChPlatform', hints?.platform ?? null, worker.uaChPlatform),
+        item('workerUaChBrands', hints ? hints.brands.map(brand => `${brand.brand}/${brand.version}`).join(',') : null, worker.uaChBrands)
+      )
+    }
+  }
   return items
 }

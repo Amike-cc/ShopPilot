@@ -132,7 +132,9 @@ describe('接线：主进程按前台/后台选节奏', () => {
   it('只有真读到未读数才谈提醒（CHECKING/错误不提醒）', () => {
     const fn = MONITOR.match(/private emit\(item: CustomerMessageCheck\)[\s\S]*?\n {2}\}/)
     expect(fn).toBeTruthy()
-    expect(fn![0]).toContain("if (typeof item.unreadCount === 'number') this.applyUnreadAlert(item)")
+    // 读到数字才走提醒判定；读不到的终态只清红点（见下方 2026-12-05 一组），CHECKING 什么都不做
+    expect(fn![0]).toContain("if (typeof item.unreadCount === 'number') { this.applyUnreadAlert(item); return }")
+    expect(fn![0]).not.toMatch(/CHECKING'?\)?\s*\)?\s*this\.applyUnreadAlert/)
   })
 
   it('提醒走共享判据；桌面通知只在窗口不在前台时弹，点击才切店', () => {
@@ -151,8 +153,58 @@ describe('接线：主进程按前台/后台选节奏', () => {
   it('提醒事件走新通道，且带上"是否已弹桌面通知"供界面决定声音', () => {
     expect(EVENT_CHANNELS.CUSTOMER_SERVICE_NEW_MESSAGE).toBe('customerService:newMessage')
     expect(MONITOR).toContain('EVENT_CHANNELS.CUSTOMER_SERVICE_NEW_MESSAGE')
-    expect(MONITOR).toMatch(/desktopNotified: decision\.notify/)
-    expect(MONITOR).toMatch(/sound: decision\.sound/)
+    expect(MONITOR).toMatch(/desktopNotified: decision\?\.notify \?\? false/)
+    expect(MONITOR).toMatch(/sound: decision\?\.sound \?\? false/)
+  })
+})
+
+describe('2026-12-05 审查：红点数据每次读数都同步，监控停了就清零', () => {
+  const fnOf = (source: string, pattern: RegExp): string => {
+    const match = source.match(pattern)
+    expect(match, String(pattern)).toBeTruthy()
+    return match ? match[0] : ''
+  }
+
+  it('主进程：提醒与否不影响红点同步（同步发生在"要不要提醒"的判断之前）', () => {
+    const apply = fnOf(MONITOR, /private applyUnreadAlert[\s\S]*?\n {2}\}/)
+    const syncAt = apply.indexOf('this.syncUnreadBadge(item.storeId, item.platform, item.unreadCount, decision)')
+    expect(syncAt).toBeGreaterThan(-1)
+    expect(syncAt).toBeLessThan(apply.indexOf('if (!decision.notify && !decision.sound) return'))
+    // 同步事件永远不带声音/桌面通知：响铃只由提醒路径决定
+    const sync = fnOf(MONITOR, /private syncUnreadBadge[\s\S]*?\n {2}\}/)
+    expect(sync).toContain('sound: decision?.sound ?? false')
+    expect(sync).toContain('desktopNotified: decision?.notify ?? false')
+  })
+
+  it('主进程：读不到有效结果清红点；停止监控保留最后读数并广播暂停状态', () => {
+    const emitFn = fnOf(MONITOR, / {2}private emit\(item: CustomerMessageCheck\): void \{[\s\S]*?\n {2}\}/)
+    expect(emitFn).toContain("if (item.status !== 'CHECKING') this.syncUnreadBadge(item.storeId, item.platform, null)")
+    const stop = fnOf(MONITOR, / {2}stop\(\): void \{[\s\S]*?\n {2}\}/)
+    expect(stop).toContain('this.emitMonitorState(false)')
+    expect(stop).not.toContain('clearUnreadBadges')
+    const lock = fnOf(MONITOR, / {2}pauseForAppLock\(\): void \{[\s\S]*?\n {2}\}/)
+    expect(lock).toContain('this.emitMonitorState(false)')
+    expect(fnOf(MONITOR, / {2}start\(\): void \{[\s\S]*?\n {2}\}/)).toContain('this.emitMonitorState(true)')
+    expect(MONITOR).toContain('CUSTOMER_SERVICE_MONITOR_STATE_CHANGED')
+    expect(MONITOR).toContain('customerMessageMonitor.forgetStore(storeId)')
+  })
+
+  it('界面：null 读数清零、监控停止保留最后读数并标注已暂停', () => {
+    const handler = fnOf(WORKSPACE, /on\(EVENT_CHANNELS\.CUSTOMER_SERVICE_NEW_MESSAGE[\s\S]*?\n {6}\}\)/)
+    expect(handler).toContain('const unread = raw === null ? 0 : Number(raw)')
+    // 监控启停是独立事件：false 只改"是否实时"标记，不把已有读数清掉
+    expect(WORKSPACE).toContain('CUSTOMER_SERVICE_MONITOR_STATE_CHANGED')
+    expect(WORKSPACE).toContain('customerMonitorActive = payload?.active === true')
+    expect(DASHBOARD).toContain('ws.customerMonitorActive')
+    expect(DASHBOARD).toContain('客服监控已暂停，显示最后一次读数')
+    expect(SURFACE).toContain('监控已暂停，显示最后读数')
+    const total = fnOf(DASHBOARD, /const customerUnreadTotal = computed\([\s\S]*?\n\)/)
+    expect(total).toContain('ws.stores.reduce((sum, store) => {')
+    expect(total).not.toContain('Object.values(ws.customerUnread')
+  })
+
+  it('店铺菜单红点只在未读 >0 时出现（清零后自然消失）', () => {
+    expect(SURFACE).toMatch(/v-if="\(ws\.customerUnread\[row\.id\] \|\| 0\) > 0"/)
   })
 })
 

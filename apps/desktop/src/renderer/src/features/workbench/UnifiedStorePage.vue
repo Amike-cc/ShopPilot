@@ -960,12 +960,16 @@ async function verifyEditEnvironment(): Promise<void> {
     // 「实测取值」这一项是主进程对“为什么取不到实测值”的说明（没有标签页 / 超时 / 脚本异常）。
     // 只列字段名会让用户看到「0/13」却不知道先去打开店铺页面，必须把原因放进摘要。
     const blocked = pending.find(item => item.field === '实测取值')
-    const pendingFields = pending.filter(item => item.field !== '实测取值').map(item => item.field)
+    // 「workerEnv」是主进程对“为什么测不了 Worker 内环境”的说明（页面安全策略禁止 / 超时），
+    // 同样要把原因放进摘要，而不是只留一个看不懂的字段名。
+    const workerNote = pending.find(item => item.field === 'workerEnv')
+    const pendingFields = pending.filter(item => item.field !== '实测取值' && item.field !== 'workerEnv').map(item => item.field)
     let summary = `已验证 ${verified}/${items.length} 项`
     if (!pending.length) {
       summary += '；当前页面指纹与配置一致'
     } else {
       if (blocked) summary += `；未完成：${String(blocked.actual || '无法读取页面实测值')}`
+      if (workerNote) summary += `；${String(workerNote.actual || 'Worker 内环境未能实测')}`
       if (pendingFields.length) summary += `；未验证：${pendingFields.slice(0, 5).join('、')}`
       if (blocked) summary += '。请打开或刷新该店铺页面后重试'
     }

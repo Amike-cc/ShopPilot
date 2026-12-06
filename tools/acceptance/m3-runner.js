@@ -7,7 +7,7 @@ const { spawn, execSync } = require('child_process')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
-const { resolveApp, appArgs } = require('./app-launch')
+const { resolveApp, appArgs, childEnv } = require('./app-launch')
 
 const root = path.resolve(__dirname, '../..')
 const app = resolveApp(root)
@@ -103,7 +103,7 @@ async function main() {
     extra: ['--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows']
   }), {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1', SHOPILOT_DISABLE_CDP_FP: '1' }
+    env: childEnv({ NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1', SHOPILOT_DISABLE_CDP_FP: '1' })
   })
   let appLog = ''
   appProcess.stdout.on('data', d => { appLog += d.toString() })

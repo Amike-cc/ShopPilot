@@ -32,7 +32,7 @@ const http = require('http')
 const crypto = require('crypto')
 const os = require('os')
 const path = require('path')
-const { resolveApp, appArgs } = require('./app-launch')
+const { resolveApp, appArgs, childEnv } = require('./app-launch')
 
 const root = path.resolve(__dirname, '../..')
 const appConfig = resolveApp(root)
@@ -311,7 +311,7 @@ async function main() {
   try {
     app = spawn(electronExe, appArgs(root, appConfig, { port: CDP_PORT, userData }), {
       cwd: root,
-      env: { ...process.env, NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1', SHOPILOT_DISABLE_CDP_FP: '1' },
+      env: childEnv({ NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1', SHOPILOT_DISABLE_CDP_FP: '1' }),
       stdio: 'ignore'
     })
 

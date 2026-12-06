@@ -43,6 +43,7 @@ import { observeCurrentPage } from './agent-observer'
 import { AGENT_SYSTEM_PROMPT, parseAgentPlanProposal, validateAgentPlan } from './agent-planner'
 import { listStores, listTrashStores, getStore, createStore, updateStore, restoreStore, deleteStorePermanent, purgeStore } from '../stores/store-manager'
 import * as BackupManager from './backup-manager'
+import { runWithSalesMetricsSchedulerHeld } from '../sales-metrics/sales-metrics-scheduler'
 import { buildInvoiceCollectSteps } from '@shared/invoice-steps'
 import { invoiceProfileFor, isPendingSection } from '@shared/constants/invoice'
 import { buildBusinessCollectSteps } from '@shared/business-steps'
@@ -1870,7 +1871,14 @@ export async function executeAgentSoftwarePlan(raw: unknown): Promise<{ plan: Ag
       }
       case 'restoreBackup': {
         try {
-          await BackupManager.restoreBackup(step.action.backupId)
+          // 换库会整体替换数据库：有活动 run 时必须拒绝，否则 run/step 写入会指向不存在的行（ghost run）。
+          // 与设置页 IPC 用同一道门禁（2026-12-06 审查 P2-6）。
+          if (TaskRunner.listLiveRuns().length > 0) {
+            softwareError('BACKUP_RESTORE_BUSY', '有任务正在运行，请先停止该任务或等它结束后再恢复备份')
+          }
+          // 与设置页的恢复同一条规矩：换库期间停采集调度，结束后拉回来（2026-12-05 审查）
+          const backupId = step.action.backupId
+          await runWithSalesMetricsSchedulerHeld(() => BackupManager.restoreBackup(backupId))
           messages.push('已从备份恢复数据，界面数据将在刷新后更新')
         } catch (error: any) {
           softwareError(error?.code || 'AGENT_SOFTWARE_FAILED', error?.message || '恢复备份失败')

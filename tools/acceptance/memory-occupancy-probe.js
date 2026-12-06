@@ -20,6 +20,7 @@ const { spawn, execSync } = require('child_process')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { childEnv } = require('./app-launch')
 
 const ROOT = path.join(__dirname, '..', '..')
 const PORT = Number(process.env.SHOPILOT_MEM_CDP_PORT || 9411)
@@ -130,7 +131,7 @@ function launch() {
       '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows']
   // ⚠ 必须剥掉 ELECTRON_RUN_AS_NODE：宿主环境若带着它，Electron 会退化成纯 Node 进程
   // （表现为 "bad option: --user-data-dir" 或 require('electron').app undefined），窗口根本起不来。
-  const env = { ...process.env, NODE_ENV: 'production' }
+  const env = childEnv({ NODE_ENV: 'production' })
   delete env.ELECTRON_RUN_AS_NODE
   const child = spawn(packaged ? APP_EXE : electronExe, args, {
     cwd: packaged ? path.dirname(APP_EXE) : ROOT,

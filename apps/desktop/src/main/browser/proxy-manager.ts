@@ -12,6 +12,7 @@ import { getDatabase } from '../db/database'
 import { saveProxyCredentials, deleteProxyCredentials, credentialRefs, getProxyCredentials } from '../services/credential-store'
 import { reconfigureProxy } from '../browser/session-manager'
 import { writeAudit } from '../services/audit-logger'
+import { acceptanceHooksEnabled } from '../services/acceptance-gate'
 import { sameProxyEndpoint } from '@shared/proxy-scope'
 
 export type ProxyType = 'http' | 'https' | 'socks5'
@@ -452,7 +453,8 @@ export async function testProxyAsync(
   const credentials = opts.proxyId && sameProxyEndpoint(stored, draft)
     ? getProxyCredentials(opts.proxyId)
     : undefined
-  const echoUrl = new URL(process.env.SHOPILOT_PROXY_ECHO_URL || DEFAULT_PROXY_ECHO_URL)
+  // 出口 IP 探测地址的测试覆盖（把体检指到本地回显服务）只给验收用：生产包里环境变量改不了它
+  const echoUrl = new URL((acceptanceHooksEnabled() ? process.env.SHOPILOT_PROXY_ECHO_URL : '') || DEFAULT_PROXY_ECHO_URL)
   let result: ProxyCheckResult
   try {
     const response = draft.type === 'socks5'

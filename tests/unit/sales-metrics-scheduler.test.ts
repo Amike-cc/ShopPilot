@@ -14,6 +14,7 @@
  * 明确不覆盖：真实定时器的漂移、真实平台的采集结果——那属于连续运行与真实平台验收。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import type Database from 'better-sqlite3'
 import { migrate } from '../../apps/desktop/src/main/db/migrations'
@@ -21,13 +22,16 @@ import { SalesMetricsLedger } from '../../apps/desktop/src/main/sales-metrics/sa
 import { SalesMetricsRepository } from '../../apps/desktop/src/main/sales-metrics/sales-metrics-repository'
 import {
   getPlanView,
+  hasInFlightSalesMetricsRuns,
   healthSnapshot,
+  isSalesMetricsSchedulerStarted,
   listPlanViews,
   listRuns,
   pausePlan,
   requestImmediateRun,
   resetSalesMetricsSchedulerForTests,
   resumePlan,
+  runWithSalesMetricsSchedulerHeld,
   setSalesMetricsSchedulerRuntimeForTests,
   startSalesMetricsScheduler,
   stopSalesMetricsScheduler,
@@ -497,5 +501,83 @@ describe('经营采集调度器 · 节拍', () => {
     expect(planTransition({ status: 'ERROR', previousFailures: 0, now: 0, intervalMs: 600_000 }).backoffUntil).toBe(2 * 60 * 1000)
     expect(planTransition({ status: 'ERROR', previousFailures: 1, now: 0, intervalMs: 600_000 }).backoffUntil).toBe(5 * 60 * 1000)
     expect(planTransition({ status: 'ERROR', previousFailures: 2, now: 0, intervalMs: 600_000 }).backoffUntil).toBe(60 * 60 * 1000)
+  })
+
+  describe('恢复备份前后的调度器（2026-12-05 审查）', () => {
+    realIt('换库期间停调度，结束后把原本在跑的调度器拉回来并照常采集', async () => {
+      const h = use(harness([{ id: 'store_a', platform: '拼多多' }]))
+      startSalesMetricsScheduler()
+      expect(isSalesMetricsSchedulerStarted()).toBe(true)
+
+      const seenDuringSwap: boolean[] = []
+      const outcome = await runWithSalesMetricsSchedulerHeld(async () => {
+        seenDuringSwap.push(isSalesMetricsSchedulerStarted())
+        return 'restored'
+      })
+      expect(outcome).toBe('restored')
+      expect(seenDuringSwap).toEqual([false])
+      // 此前恢复备份的 IPC 一停了之：之后经营数据再也不自动采集，手动刷新只会排队
+      expect(isSalesMetricsSchedulerStarted()).toBe(true)
+
+      dueNow(h)
+      tickSalesMetricsScheduler()
+      await settle()
+      expect(listRuns({ storeId: 'store_a' }).total).toBe(1)
+    })
+
+    realIt('原本没在跑的调度器，换库之后不会被偷偷拉起', async () => {
+      use(harness([{ id: 'store_a', platform: '拼多多' }]))
+      expect(isSalesMetricsSchedulerStarted()).toBe(false)
+      await runWithSalesMetricsSchedulerHeld(async () => undefined)
+      expect(isSalesMetricsSchedulerStarted()).toBe(false)
+    })
+
+    realIt('有采集正在跑时拒绝换库（那次运行的写入会落到被替换的库上）', async () => {
+      const h = use(harness([{ id: 'store_a', platform: '拼多多' }]))
+      let release: (() => void) | null = null
+      h.behavior = () => new Promise(resolve => { release = () => resolve(result('store_a', 'SUCCEEDED')) })
+      startSalesMetricsScheduler()
+      dueNow(h)
+      tickSalesMetricsScheduler()
+      await settle()
+      expect(hasInFlightSalesMetricsRuns()).toBe(true)
+
+      let swapped = false
+      await expect(runWithSalesMetricsSchedulerHeld(async () => { swapped = true })).rejects.toThrow('SALES_METRICS_BUSY')
+      expect(swapped).toBe(false)
+      // 被拒绝时调度器保持原样（不停也不重启）
+      expect(isSalesMetricsSchedulerStarted()).toBe(true)
+
+      const leftovers = await drain(8_000, [() => release?.()], () => (h.db.prepare("SELECT COUNT(*) AS n FROM sales_collection_runs WHERE status='RUNNING'").get() as { n: number }).n)
+      expect(leftovers).toBe(0)
+    })
+
+    realIt('恢复失败但已自动回滚：调度器照常拉起', async () => {
+      use(harness([{ id: 'store_a', platform: '拼多多' }]))
+      startSalesMetricsScheduler()
+      await expect(runWithSalesMetricsSchedulerHeld(async () => { throw new Error('BACKUP_CHECKSUM_FAILED') })).rejects.toThrow('BACKUP_CHECKSUM_FAILED')
+      expect(isSalesMetricsSchedulerStarted()).toBe(true)
+    })
+
+    realIt('恢复失败且回滚未完成：不重新拉起（库处于不确定状态，不再往里写）', async () => {
+      use(harness([{ id: 'store_a', platform: '拼多多' }]))
+      startSalesMetricsScheduler()
+      await expect(runWithSalesMetricsSchedulerHeld(async () => { throw new Error('BACKUP_RESTORE_ROLLBACK_FAILED') })).rejects.toThrow('BACKUP_RESTORE_ROLLBACK_FAILED')
+      expect(isSalesMetricsSchedulerStarted()).toBe(false)
+    })
+
+    it('恢复备份的 IPC 与智能体动作都包在 runWithSalesMetricsSchedulerHeld 里', () => {
+      const ipc = readFileSync('apps/desktop/src/main/ipc/proxy-backup-handlers.ts', 'utf8')
+      expect(ipc).toContain('return ok(await runWithSalesMetricsSchedulerHeld(() => BackupManager.restoreBackup(input.backupId)), requestId)')
+      expect(ipc).not.toMatch(/try \{ stopSalesMetricsScheduler\(\) \} catch/)
+      expect(ipc).toContain("msg.includes('SALES_METRICS_BUSY')")
+      const agent = readFileSync('apps/desktop/src/main/services/agent-service.ts', 'utf8')
+      expect(agent).toContain('const backupId = step.action.backupId')
+      expect(agent).toContain('await runWithSalesMetricsSchedulerHeld(() => BackupManager.restoreBackup(backupId))')
+      expect(agent).not.toMatch(/await BackupManager\.restoreBackup\(/)
+      // 智能体恢复备份也要复用活动任务门禁（与 IPC 路径一致）
+      expect(agent).toContain('if (TaskRunner.listLiveRuns().length > 0) {')
+      expect(agent).toContain('BACKUP_RESTORE_BUSY')
+    })
   })
 })

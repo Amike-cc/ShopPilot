@@ -120,7 +120,7 @@ async function main() {
     '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows']
   if (userData) args.push(`--user-data-dir=${userData}`)
   const child = spawn(electronExe, [ROOT, ...args],
-    { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_ENV: 'production' } })
+    { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, SHOPILOT_ACCEPTANCE: '1', NODE_ENV: 'production' } })
   child.stdout.on('data', () => { /* ignore */ })
   child.stderr.on('data', () => { /* ignore */ })
 

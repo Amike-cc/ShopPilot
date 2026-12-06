@@ -53,4 +53,22 @@ describe('工作台通知中心：只把真实状态映射成通知', () => {
     expect(many[0].title).toContain('99+')
     expect(buildWorkbenchNotifications({ tasks: [], customerUnread: -2, now: NOW })).toEqual([])
   })
+
+  it('监控暂停时保留未读并在详情里标注“最后读数”，不把它当成 0', () => {
+    const live = buildWorkbenchNotifications({
+      tasks: [], customerUnread: 3, customerUnreadByStore: { a: 3 },
+      customerMonitorActive: true,
+      stores: [{ id: 'a', name: '店铺A', platform: '抖店' }], now: NOW
+    })
+    expect(live[0].detail).not.toContain('监控已暂停')
+    const stale = buildWorkbenchNotifications({
+      tasks: [], customerUnread: 3, customerUnreadByStore: { a: 3 },
+      customerMonitorActive: false,
+      stores: [{ id: 'a', name: '店铺A', platform: '抖店' }], now: NOW
+    })
+    expect(stale).toHaveLength(1)
+    expect(stale[0].title).toContain('3')
+    expect(stale[0].detail).toContain('监控已暂停')
+    expect(stale[0].detail).toContain('最后读数')
+  })
 })

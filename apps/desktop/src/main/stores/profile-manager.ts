@@ -53,7 +53,20 @@ function mapProfileRow(row: any): BrowserProfile | null {
     webglRenderer: row.webgl_renderer ?? null,
     profilePartition: row.profile_partition,
     configVersion: row.config_version,
-    configDigest: row.config_digest,
+    // 摘要从真实 9 列现算，不直接回库里的 config_digest：旧版本（0.4.32 前）存的是旧结构摘要，
+    // 升级库没回填——店铺页的隔离状态条按它判重，会把"实际指纹完全相同"的两家店都标成
+    // 「指纹独立」（2026-12-05 审查）。
+    configDigest: profileConfigDigest({
+      userAgent: String(row.user_agent || ''),
+      language: String(row.language || ''),
+      timezone: String(row.timezone || ''),
+      screenWidth: Number(row.screen_width) || 0,
+      screenHeight: Number(row.screen_height) || 0,
+      colorDepth: row.color_depth == null ? null : Number(row.color_depth),
+      hardwareConcurrency: row.hardware_concurrency == null ? null : Number(row.hardware_concurrency),
+      webglVendor: row.webgl_vendor == null ? null : String(row.webgl_vendor),
+      webglRenderer: row.webgl_renderer == null ? null : String(row.webgl_renderer)
+    }),
     profileSchemaVersion: row.profile_schema_version,
     locked: row.locked === 1,
     createdAt: row.created_at,

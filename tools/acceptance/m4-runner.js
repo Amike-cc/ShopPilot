@@ -10,6 +10,7 @@ const { spawn, spawnSync } = require('child_process')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
+const { childEnv } = require('./app-launch')
 
 const root = path.resolve(__dirname, '../..')
 const RELEASE = path.join(root, 'release')
@@ -44,7 +45,7 @@ async function waitForCDP(port, timeoutMs = 40000) {
 function launchApp(exe, userData, port, extraEnv = {}) {
   const child = spawn(exe, ['--no-sandbox', `--remote-debugging-port=${port}`, '--user-data-dir=' + userData], {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, NODE_ENV: 'production', ...extraEnv }
+    env: childEnv({ NODE_ENV: 'production', ...extraEnv })
   })
   let log = ''
   child.stdout.on('data', d => { log += d.toString() })
@@ -167,6 +168,17 @@ async function uninstallExisting() {
   if (!live) return null
   const uninstaller = live.values.uninstallstring.replace(/^"|"$/g, '')
   const loc = (live.values.installlocation || '').replace(/^"|"$/g, '')
+  // 只清理本套件可能产生的测试安装；真实用户安装默认不静默卸载（2026-12-06 审查 P2-9）。
+  const resolvedLoc = loc ? path.resolve(loc) : ''
+  const testRoots = [path.resolve(os.tmpdir()), path.resolve(ROOT, 'release')]
+  const looksLikeTestInstall = !!resolvedLoc && (
+    testRoots.some(root => resolvedLoc === root || resolvedLoc.startsWith(root + path.sep))
+    || /m4|acceptance|shopilot-m4/i.test(resolvedLoc)
+  )
+  if (!looksLikeTestInstall && process.env.SHOPILOT_ACCEPTANCE_UNINSTALL_REAL !== '1') {
+    // 继续安装可能被 NSIS 当成升级、覆盖用户真实安装；宁可让 m4 失败并要求显式确认。
+    throw new Error(`发现疑似真实安装（拒绝静默卸载/覆盖）：${resolvedLoc || '（无安装目录）'}；确需清理请设 SHOPILOT_ACCEPTANCE_UNINSTALL_REAL=1`)
+  }
   console.log('[清理] 发现历史安装，先静默卸载: ' + uninstaller)
   spawn(uninstaller, ['/S'], { detached: true, stdio: 'ignore' }).unref()
   if (loc) await waitForFileMissing(path.join(loc, 'ShopPilot.exe'), 90000)

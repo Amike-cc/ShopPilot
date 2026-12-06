@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { SalesMetrics, SalesMetricsPlanView } from '@shared/contracts/sales-metrics'
 import { EVENT_CHANNELS } from '@shared/contracts/ipc'
 import { useWorkspaceStore } from '../../stores/workspace'
+import { pickCurrentCollectedMetric } from './overview-collected-period'
 
 /**
  * 「经营总览」页的数据层（从 DashboardView.vue 原样外移，行为不变）。
@@ -145,9 +146,12 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
   }
 
   const collectedRows = computed(() => collectedStores.value.filter(row => selectedPlatform.value === 'all' || row.platform === selectedPlatform.value))
-  /** 每店在该口径下的最新一条（列表按 period_end/collected_at 倒序） */
+  /**
+   * 每店在该口径下"当前窗口"的最新一条。不能直接取 series[0]：采集按天原地更新，
+   * 调度停过一天时最新一条属于昨天的窗口，「今日」卡片会把昨天整日的数字当成今天的。
+   */
   const collectedLatest = computed(() => collectedRows.value
-    .map(row => ({ row, metric: row.series[0] as SalesMetrics | undefined }))
+    .map(row => ({ row, metric: pickCurrentCollectedMetric(row.series, PERIOD_TO_TYPE[period.value]) }))
     .filter((item): item is { row: CollectedStore; metric: SalesMetrics } => !!item.metric))
 
   function collectedSum(pick: (metric: SalesMetrics) => number | null, scale = 1): { value: number | null; covered: number; total: number; partial: boolean; freshestAt: number | null } {
@@ -176,7 +180,8 @@ export function useDashboardOverview(options: DashboardOverviewOptions) {
     let hasCurrent = false
     let hasPrevious = false
     for (const row of collectedRows.value) {
-      const newest = row.series[0]
+      // 当前值同样只认"当前窗口"的记录（与 collectedLatest 同一把尺子），否则涨跌会拿旧窗口当今天
+      const newest = pickCurrentCollectedMetric(row.series, PERIOD_TO_TYPE[period.value])
       if (!newest) continue
       const newestDay = dayKeyOf(newest.collectedAt)
       const older = row.series.find(metric => dayKeyOf(metric.collectedAt) !== newestDay)

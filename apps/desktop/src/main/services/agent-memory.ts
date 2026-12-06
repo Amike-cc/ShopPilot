@@ -1,6 +1,6 @@
 import { app, safeStorage } from 'electron'
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'crypto'
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { getDatabase } from '../db/database'
 import { acceptanceHooksEnabled } from './acceptance-gate'
@@ -58,16 +58,24 @@ function legacyMemoryRoot(): string {
 }
 
 /**
+ * 隔离/验收实例（命令行显式指定 `--user-data-dir`）绝不能迁移真实 `%APPDATA%` 下的历史记忆：
+ * 验收结束后会删掉隔离 userData，若迁移时把真实旧目录搬走/删掉就是不可恢复的数据丢失。
+ * 纯函数，便于单测/启动自检复用（2026-12-06 审查 P1-6）。
+ */
+export function shouldMigrateLegacyMemoryRoot(argv: readonly string[] = process.argv): boolean {
+  return !argv.some(arg => arg.startsWith('--user-data-dir='))
+}
+
+/**
  * 把历史遗留的记忆根搬到 userData 之下（一次性）。
  *
- * 只在"用户没手工设过 `agent.memory.root` + 新目录不存在 + 老目录存在"时执行。
- * 顺序刻意设计成"先复制、再改库、最后删老目录"：
- *   · 任何一步失败都仍是**可读**状态——库里的绝对路径要么指老目录（老目录还在），
- *     要么指新目录（文件已复制过去）；
- *   · 先删老目录再复制的话，中途失败就会得到"库指着已经不存在的文件"= 记忆全丢。
+ * 只在"默认 userData + 用户没手工设过 `agent.memory.root` + 新目录不存在 + 老目录存在"时执行。
+ * 刻意只复制、**绝不删除老目录**：旧目录可能仍在被默认实例使用，删除外部真实目录的风险
+ * 远大于留下一个重复目录（目标存在后不会再迁移）。
  */
 export function migrateLegacyMemoryRoot(): { moved: boolean; from?: string; to?: string; reason?: string } {
   try {
+    if (!shouldMigrateLegacyMemoryRoot()) return { moved: false, reason: 'isolated-user-data' }
     const legacy = legacyMemoryRoot()
     if (!legacy) return { moved: false, reason: 'no-legacy-base' }
     const target = defaultMemoryRoot()
@@ -87,10 +95,8 @@ export function migrateLegacyMemoryRoot(): { moved: boolean; from?: string; to?:
       const upd = db.prepare('UPDATE agent_memory_records SET file_path = ? WHERE id = ?')
       for (const row of rows) upd.run(String(row.file_path).replace(legacy, target), row.id)
     })()
-    // 3) 老目录尽力删除：删不掉只是留个垃圾目录，不影响正确性
-    let removed = false
-    try { rmSync(legacy, { recursive: true, force: true }); removed = true } catch { /* 被占用就留着 */ }
-    writeAudit('agent.memory.rebuild', 'success', { requestId: `root-migrate:${rows.length}条${removed ? '' : '/老目录未删'}` })
+    // 3) 老目录保留（只复制不删除）：避免误删仍被默认实例/外部工具使用的真实目录
+    writeAudit('agent.memory.rebuild', 'success', { requestId: `root-migrate:${rows.length}条/老目录保留` })
     return { moved: true, from: legacy, to: target }
   } catch (error: any) {
     return { moved: false, reason: `error:${String(error?.message || error).slice(0, 120)}` }

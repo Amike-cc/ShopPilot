@@ -1,3 +1,39 @@
+# ShopPilot 0.9.79 变更说明（指纹噪声补漏、监控状态对齐与 12-06 审查 P1 收口）
+
+> **构建标签：INTERNAL_BUILD** — 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。
+## 本次更新
+
+- **指纹：OffscreenCanvas 2D 噪声修复**：
+  - 旧实现拿 `CanvasRenderingContext2D.getImageData` 去 call `OffscreenCanvasRenderingContext2D`，WebIDL brand check 抛 `Illegal invocation`，整条 Offscreen 噪声路径静默回落到宿主真实像素（风控可绕过 2D 画布噪声）；
+  - 现按接口分别保存原生方法、分别打补丁，`toDataURL` / `convertToBlob` 走独立原生方法且只扰动一次；
+  - 新增 2 条行为级单测：独立接口、±1 幅度、连续读取稳定。
+- **客服监控状态主动对齐**：
+  - 新增 `customerService:monitorState:get`；渲染层启动/重载后主动拉一次真实状态；
+  - 不再把“后台监控正在跑”显示成“监控已暂停，显示最后读数”。
+- **达人邀约扩展 P1 收口（12-06 审查）**：
+  - 人工补全发送与快手「继续发送邀约」在点击前重查停止态；
+  - 同行流程改为一次性 hop 令牌，并拒绝 reload/back_forward 自动续发；
+  - `parseDailyLimit` 统一口径：0 / 空 / 非法值一律视为已达上限；
+  - 快手发送点击后遇停止，按“结果未知”结算，不再误记失败导致重复邀约。
+- **隔离与数据安全**：
+  - 带 `--user-data-dir` 的隔离实例跳过 agent-memory 迁移，迁移只复制不删除真实老目录；
+  - 恢复备份增加活动任务门禁，并在换库期间暂停经营采集调度、结束后恢复；
+  - `--user-data-dir` 相对路径转绝对、空值拒绝启动、多个同名参数取最后一个，绝不静默回落真实数据目录。
+- **指纹注入完整性**：Worker 启动拦截、document-start 安装失败可重试、`Runtime.evaluate` 的 `exceptionDetails` 留痕、debugger 回调内数据库读取容错。
+- **验收防线**：验收隔离单测改为按“启动调用 + 真实参数”扫描 `tools/**`；m2 阶段 1 固定源码运行器，避免生产包假失败；经营采集临时目录清理加 tmpdir 前缀校验。
+- **经营总览 / 通知 / 客服读数**：总览只认当前窗口的采集记录；客服未读在停止监控后保留最后读数并标注暂停；通知中心按店铺展开未读。
+
+## 验证
+
+- `pnpm typecheck` / `pnpm typecheck:tests`：0 error。
+- `pnpm lint:ci`：0 error / 1014 warnings（预算 1145）。
+- `pnpm test`：**172 文件 / 1795 用例全绿**（新增 2 条 OffscreenCanvas 行为用例）。
+- `git diff --check`：干净。
+- **未做**：代码签名、打包态 CDP 全量验收、四家平台真实账号全链路验收。原定独立验收方 zcode 本轮因模型账户余额不足未能执行，以上为开发侧本地门禁结果。
+
+---
+
+
 # ShopPilot 0.9.78 变更说明（客服接待台重构、按需监控与验收修复）
 
 > **构建标签：INTERNAL_BUILD** —— 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。

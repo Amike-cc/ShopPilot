@@ -88,3 +88,26 @@ describe('店铺严格隔离（2026-11-30）', () => {
     expect(ENV_FIELDS).toContain('严格隔离建议每家店绑定独立代理')
   })
 })
+
+describe('2026-12-05 审查补齐', () => {
+  it('读档案时指纹摘要从真实 9 列现算（旧库的 config_digest 是旧结构，店铺页按它判重会把相同指纹标成「指纹独立」）', () => {
+    const map = PROFILE_MANAGER.match(/function mapProfileRow\(row: any\): BrowserProfile \| null \{[\s\S]*?\n\}/)
+    expect(map).toBeTruthy()
+    expect(map![0]).toContain('configDigest: profileConfigDigest({')
+    expect(map![0]).not.toContain('configDigest: row.config_digest,')
+    expect(map![0]).toContain("userAgent: String(row.user_agent || ''),")
+    expect(map![0]).toContain('webglRenderer: row.webgl_renderer == null ? null : String(row.webgl_renderer)')
+    // 与建店/查重用的同一个摘要函数
+    expect(map![0]).not.toContain('createHash')
+  })
+
+  it('关标签的请求永不落空：店铺浏览器没开着时也把库里的行清掉（否则下次开店这张页又"复活"）', () => {
+    const close = CORE.match(/export function closeTab\(storeId: string, tabId: string\): void \{[\s\S]*?\n\}/)
+    expect(close).toBeTruthy()
+    expect(close![0]).toContain("getDatabase().prepare('DELETE FROM tabs WHERE id = ? AND store_id = ?').run(tabId, storeId)")
+    expect(close![0]).toContain('if (!state) { forgetStoredRow(); return }')
+    expect(close![0]).toContain('if (!tab) { forgetStoredRow(); return }')
+    // 采集专用页仍然不落库：内部页不会经由这条清理被当成用户标签
+    expect(CORE).toMatch(/function saveTabToDatabase\(tab: Tab\): void \{\n {2}\/\/[^\n]*\n {2}if \(tab\.internal === true\) return/)
+  })
+})

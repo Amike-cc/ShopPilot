@@ -5,6 +5,7 @@ import {
   customerConversationsOf,
   customerRailLabel,
   customerUnreadOf,
+  freshnessNowAfterStatusChange,
   nextUnreadStoreId,
   sortStoresByUnread,
   summarizeCustomerUnread
@@ -86,5 +87,23 @@ describe('客服接待总览（只读安全计数）', () => {
     expect(customerCheckedAtLabel(null)).toBe('未检查')
     expect(customerCheckedAtLabel(check({ capturedAt: 0 }))).toBe('未检查')
     expect(customerCheckedAtLabel(check({ capturedAt: new Date(2026, 11, 3, 9, 5).getTime() }))).toMatch(/09:05/)
+  })
+})
+
+describe('状态变化时校准"现在"（2026-12-05 审查）', () => {
+  it('新结果的 capturedAt 晚于界面上一格 now 时，now 跟着校准（否则刚检查完就被判"状态过期"）', () => {
+    const previousNow = NOW
+    const fresh = check({ capturedAt: NOW + 8_000 })
+    // 界面的 now 每 15 秒才走一格：用旧格判断，新结果会被判过期、未读数不显示
+    expect(customerUnreadOf(fresh, previousNow)).toBeNull()
+    const next = freshnessNowAfterStatusChange({ a: fresh }, previousNow, NOW + 1_000)
+    expect(next).toBe(NOW + 8_000)
+    expect(customerUnreadOf(fresh, next)).toBe(3)
+  })
+
+  it('now 不倒退：结果更旧时保持原来的 now，没有结果时取当前时刻', () => {
+    expect(freshnessNowAfterStatusChange({ a: check({ capturedAt: NOW - 60_000 }) }, NOW, NOW - 5_000)).toBe(NOW)
+    expect(freshnessNowAfterStatusChange({}, NOW, NOW + 2_000)).toBe(NOW + 2_000)
+    expect(freshnessNowAfterStatusChange({ a: null, b: undefined }, Number.NaN, NOW + 3_000)).toBe(NOW + 3_000)
   })
 })

@@ -56,7 +56,8 @@ export const useAgentStore = defineStore('agent', {
       } catch { /* 读失败保持原状态，不把已配置误报成未配置 */ }
     },
 
-    async initialize() {      if (!initializePromise) {
+    async initialize() {
+      if (!initializePromise) {
         const loading = (async () => {
           if (!this.uiLoaded) {
             const result = await window.shopilot.agent.uiGet()

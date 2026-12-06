@@ -1,6 +1,7 @@
 /* Packaged directory startup smoke: no store write and no model call. */
 const { spawn, execSync } = require('child_process')
 const path = require('path')
+const { childEnv } = require('./app-launch')
 const fs = require('fs')
 const os = require('os')
 const crypto = require('crypto')
@@ -25,7 +26,7 @@ async function main() {
     if (!fs.existsSync(APP)) throw new Error(`packaged executable missing: ${APP}`)
     fs.mkdirSync(userData, { recursive: true })
     const fixtureAppData = path.join(userData, 'appdata')
-    appProcess = spawn(APP, ['--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userData}`, '--disable-features=CalculateNativeWinOcclusion'], { cwd: path.dirname(APP), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, APPDATA: fixtureAppData, LOCALAPPDATA: fixtureAppData, SHOPPILOT_DISABLE_CDP_FP: '1' } })
+    appProcess = spawn(APP, ['--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userData}`, '--disable-features=CalculateNativeWinOcclusion'], { cwd: path.dirname(APP), stdio: ['ignore', 'pipe', 'pipe'], env: childEnv({ APPDATA: fixtureAppData, LOCALAPPDATA: fixtureAppData, SHOPILOT_DISABLE_CDP_FP: '1' }) })
     const ready = await waitFor(async () => fetch(`http://127.0.0.1:${PORT}/json/version`).then(response => response.ok).catch(() => false))
     check('packaged ShopPilot.exe starts and exposes CDP', ready)
     const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()

@@ -3,7 +3,7 @@ const { spawn, execSync } = require('child_process')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
-const { resolveApp, appArgs } = require('./app-launch')
+const { resolveApp, appArgs, childEnv } = require('./app-launch')
 const PORT = Number(process.env.SHOPILOT_AGENT_CDP_PORT || 9226)
 const ROOT = path.resolve(__dirname, '../..')
 const APP_CONFIG = resolveApp(ROOT)
@@ -44,7 +44,7 @@ async function main() {
     fs.mkdirSync(fixtureAppData, { recursive: true })
     const child = spawn(APP, appArgs(ROOT, APP_CONFIG, { port: PORT, userData, extra: ['--disable-features=CalculateNativeWinOcclusion'] }), {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, APPDATA: fixtureAppData, LOCALAPPDATA: fixtureAppData, NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1', SHOPILOT_DISABLE_CDP_FP: '1' }
+      env: childEnv({ SHOPILOT_ACCEPTANCE: '1', APPDATA: fixtureAppData, LOCALAPPDATA: fixtureAppData, NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1', SHOPILOT_DISABLE_CDP_FP: '1' })
     })
     let logs = ''
     child.stdout.on('data', chunk => { logs += chunk.toString() })

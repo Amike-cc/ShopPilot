@@ -6,7 +6,7 @@ const { spawn, execSync } = require('child_process')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
-const { resolveApp, appArgs } = require('./app-launch')
+const { resolveApp, appArgs, childEnv } = require('./app-launch')
 
 const root = path.resolve(__dirname, '../..')
 const app = resolveApp(root)
@@ -83,7 +83,7 @@ async function main() {
   // Windows 当前沙箱对 source Electron 写入 %TEMP% 的 profile 偶发拒绝访问；
   // 源码验收仍使用独立 profile，但放在仓库 artifacts 下。打包版继续使用系统临时目录。
   const userData = process.env.SHOPILOT_ACCEPTANCE_SOURCE === '1'
-    ? path.join(root, 'sourceprofile-sec-' + Date.now())
+    ? path.join(root, 'artifacts', 'acceptance-tmp', 'shopilot-sec-' + Date.now())
     : path.join(os.tmpdir(), 'shopilot-sec-test-' + Date.now())
   fs.mkdirSync(userData, { recursive: true })
   freeDebugPort(PORT)
@@ -95,14 +95,12 @@ async function main() {
     extra: ['--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows']
   }), {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: {
-      ...process.env, NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1',
+    env: childEnv({
+      NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1',
       SHOPILOT_DISABLE_CDP_FP: '1',
       SHOPILOT_TEST_PASSWORD: 'exp0rt-pw-123',
-      SHOPILOT_TEST_AUTOCONFIRM: '1',
-      // 验收跑打包版（app-launch）：打包态默认关闭测试钩子，需显式声明验收模式
-      SHOPILOT_ACCEPTANCE: '1'
-    }
+      SHOPILOT_TEST_AUTOCONFIRM: '1'
+    })
   })
   let appLog = ''
   let stopping = false

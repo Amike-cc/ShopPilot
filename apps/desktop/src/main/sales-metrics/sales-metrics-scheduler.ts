@@ -428,6 +428,37 @@ export function stopSalesMetricsScheduler(options: { markInterrupted?: boolean }
 /** 兼容旧名（测试与既有调用点）。 */
 export function resetSalesMetricsSchedulerForTests(): void { stopSalesMetricsScheduler({ markInterrupted: false }); setSalesMetricsSchedulerRuntimeForTests(null) }
 
+/** 是否有采集正在进行（换库类操作前要问：换库瞬间不能有运行在写台账）。 */
+export function hasInFlightSalesMetricsRuns(): boolean { return inFlight.size > 0 }
+
+/** 调度器是否处于运行态（诊断与单测用）。 */
+export function isSalesMetricsSchedulerStarted(): boolean { return started }
+
+/**
+ * 「整体换库」的操作（恢复备份）必须包在这里执行（2026-12-05 审查）。
+ *
+ * · 换库前：有采集在跑就拒绝——那次运行的写入会落到被替换掉/刚换上来的库里；
+ * · 换库期间：停调度，避免换库瞬间又开始新一轮采集；
+ * · 换库结束后：把原本在跑的调度器拉回来。此前恢复备份的 IPC 一停了之，恢复之后
+ *   经营数据再也不自动采集、手动「刷新数据」只会排队，直到重启应用才恢复。
+ *
+ * 回滚都没完成的失败（BACKUP_RESTORE_ROLLBACK_FAILED）不重新拉起：库处于不确定状态，
+ * 与既有提示「不要再继续写入数据」保持一致。
+ */
+export async function runWithSalesMetricsSchedulerHeld<T>(swap: () => Promise<T>): Promise<T> {
+  if (inFlight.size > 0) throw new Error('SALES_METRICS_BUSY')
+  let resumeAfter = started
+  stopSalesMetricsScheduler()
+  try {
+    return await swap()
+  } catch (error) {
+    if (String((error as Error)?.message || error).includes('BACKUP_RESTORE_ROLLBACK_FAILED')) resumeAfter = false
+    throw error
+  } finally {
+    if (resumeAfter) startSalesMetricsScheduler()
+  }
+}
+
 /* ------------------------------------------------------------------ *
  * 手动操作（供 IPC 层调用）
  * ------------------------------------------------------------------ */

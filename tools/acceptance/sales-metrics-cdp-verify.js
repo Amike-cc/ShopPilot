@@ -27,10 +27,18 @@ const { execSync } = require('child_process')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { childEnv } = require('./app-launch')
 
 const ROOT = path.join(__dirname, '..', '..')
 const PORT = Number(process.env.SHOPILOT_SM_CDP_PORT || 9301)
 const userData = process.env.SHOPILOT_SM_USER_DATA || path.join(os.tmpdir(), `shopilot-sm-${Date.now()}`)
+// 本脚本会清理/写入 userData；只允许系统临时目录，避免误配把真实目录删掉/写入真实库
+// （2026-12-06 审查 P2-9）。
+const safeUserData = path.resolve(userData)
+const tmpRoot = path.resolve(os.tmpdir())
+if (safeUserData !== tmpRoot && !safeUserData.startsWith(tmpRoot + path.sep)) {
+  throw new Error('SHOPILOT_SM_USER_DATA 必须位于系统临时目录内（拒绝清理/写入非临时目录）')
+}
 // 仓库 pnpm junction 里的 electron.exe 在本机会在 Chromium 初始化阶段直接退出
 // （见 start-shoppilot.cmd 顶部说明），验收必须允许指向独立 runtime 副本。
 const electronExe = process.env.SHOPILOT_ACCEPTANCE_RUNTIME || path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
@@ -129,14 +137,13 @@ function freeDebugPort(port) {
 function launch() {
   // 打包版直接跑 ShopPilot.exe（不需要 app path 参数）；开发版用 electron.exe + 仓库根。
   const args = packaged
-    ? ['--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userData}`,
+    ? ['--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${safeUserData}`,
       '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows']
-    : [ROOT, '--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userData}`,
+    : [ROOT, '--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${safeUserData}`,
       '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows']
   // 必须剥掉 ELECTRON_RUN_AS_NODE（宿主可能导出，Electron 会退化成纯 Node 立刻退出）；
-  // 必须带 SHOPILOT_ACCEPTANCE=1，主进程才会把 app.getPath('userData') 对齐到 --user-data-dir，
-  // 否则打包态验收会读写 %APPDATA%\shopilot 里的真实用户库（2026-11-17 事故）。
-  const env = { ...process.env, NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1', SHOPILOT_ACCEPTANCE: '1' }
+  // childEnv 默认带 SHOPILOT_ACCEPTANCE=1；数据目录由 --user-data-dir 指定，应用侧无条件采用。
+  const env = childEnv({ NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1' })
   delete env.ELECTRON_RUN_AS_NODE
   const child = spawn(packaged ? APP_EXE : electronExe, args, { stdio: ['ignore', 'pipe', 'pipe'], env })
   child.stdout.on('data', () => { /* 收敛输出，避免噪声 */ })
@@ -189,9 +196,9 @@ async function openSession(timeoutMs = 40000) {
 
 async function main() {
   fs.mkdirSync(artifactsDir, { recursive: true })
-  if (fs.existsSync(userData)) fs.rmSync(userData, { recursive: true, force: true })
+  if (fs.existsSync(safeUserData)) fs.rmSync(safeUserData, { recursive: true, force: true })
   // app.setPath('userData') 不会创建目录；打包版不会像开发版那样替我们建，缺目录会启动失败。
-  fs.mkdirSync(userData, { recursive: true })
+  fs.mkdirSync(safeUserData, { recursive: true })
 
   const portBusy = freeDebugPort(PORT)
   console.log(`验收实例：${packaged ? '打包版 ' + APP_EXE : '开发版（已构建产物）'} userData=${userData} port=${PORT}${portBusy ? '（已清理端口遗留实例）' : ''}`)

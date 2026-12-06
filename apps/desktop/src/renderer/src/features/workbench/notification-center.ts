@@ -46,11 +46,13 @@ const SEVERITY: Record<WorkbenchNotificationTone, number> = { error: 0, warning:
  * @param tasks 工作台任务列表（保留参数以兼容既有调用方；当前不产生任务类通知）
  * @param customerUnread 客服未读总数（0/负数视为无未读）
  * @param customerUnreadByStore 按店铺的未读数；有数据时优先逐店展示
+ * @param customerMonitorActive 客服监控是否在实时读数；false 时未读数是最后一次读数
  */
 export function buildWorkbenchNotifications(input: {
   tasks: NotificationTaskLike[]
   customerUnread?: number
   customerUnreadByStore?: Readonly<Record<string, number>>
+  customerMonitorActive?: boolean
   stores?: readonly NotificationStoreLike[]
   now?: number
   failedWindowMs?: number
@@ -61,6 +63,8 @@ export function buildWorkbenchNotifications(input: {
   const items: WorkbenchNotificationItem[] = []
   const unread = Math.max(0, Math.floor(Number(input.customerUnread) || 0))
   const byStore = input.customerUnreadByStore || {}
+  // 停止监控后读数不再更新，但它不是 0：如实标注"最后读数"，不把红点清零
+  const staleSuffix = input.customerMonitorActive === false ? '（监控已暂停，显示最后读数）' : ''
   const storeRows = (input.stores || [])
     .map(store => ({ store, unread: Math.max(0, Math.floor(Number(byStore[store.id]) || 0)) }))
     .filter(row => row.unread > 0)
@@ -71,7 +75,7 @@ export function buildWorkbenchNotifications(input: {
         id: `customer:unread:${store.id}`,
         kind: 'customer_unread',
         title: `${store.name} · 未读 ${count > 99 ? '99+' : count} 条`,
-        detail: `${store.platform} · 打开电商客服接待`,
+        detail: `${store.platform} · 打开电商客服接待${staleSuffix}`,
         tone: 'warning',
         target: 'customer-service',
         storeId: store.id,
@@ -84,7 +88,7 @@ export function buildWorkbenchNotifications(input: {
       id: 'customer:unread',
       kind: 'customer_unread',
       title: `客服有 ${unread > 99 ? '99+' : unread} 条未读消息`,
-      detail: '打开电商客服工作区查看会话',
+      detail: `打开电商客服工作区查看会话${staleSuffix}`,
       tone: 'warning',
       target: 'customer-service',
       at: null

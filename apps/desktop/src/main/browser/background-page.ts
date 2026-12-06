@@ -21,7 +21,7 @@ import { BrowserWindow } from 'electron'
 import { assertNavigableUrl } from '@shared/navigation'
 import { getSession } from './shop-session-manager'
 import { getStorePartition } from './session-manager'
-import { registerFingerprintTarget, unregisterFingerprintTarget } from './fingerprint-injector'
+import { registerFingerprintTarget, unregisterFingerprintTarget, waitForFingerprintReady } from './fingerprint-injector'
 import { applyStoreIsolationPolicies } from './isolation'
 import {
   browserStates,
@@ -200,7 +200,8 @@ function openChildTab(storeId: string, purpose: string, targetUrl: string): stri
   const tabId = generateTabId()
   const win = createHiddenWindow(storeId, { purpose })
   registerTab(storeId, tabId, purpose, win)
-  void win.loadURL(url).then(() => {
+  // 首次导航前等时区覆盖与 document-start 钩子装完（主窗口 guest 同一条规矩）。
+  void waitForFingerprintReady(win.webContents).then(() => win.loadURL(url)).then(() => {
     logMain('info', `[background-page] 后台子页已加载 tab=${tabId} url=${String(win.webContents.getURL()).slice(0, 160)}`)
   }).catch((error: Error) => {
     logMain('warn', `[background-page] 后台子页加载失败 tab=${tabId} target=${url.slice(0, 160)}: ${String(error?.message || error).slice(0, 160)}`)

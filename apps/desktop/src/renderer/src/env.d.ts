@@ -220,6 +220,7 @@ declare global {
         list: (input?: { storeId?: string; limit?: number }) => Promise<IPCResult>
         checkNow: (storeId: string) => Promise<IPCResult>
         setMonitorActive: (active: boolean) => Promise<IPCResult>
+        getMonitorState: () => Promise<IPCResult<{ active: boolean }>>
       }
       /** 窗口装饰 - §17：标题栏 overlay（右上角原生窗口按钮）底色随 UI 状态切换 */
       windowChrome: {

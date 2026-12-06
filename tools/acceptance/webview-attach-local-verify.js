@@ -21,6 +21,7 @@ const { spawn, execSync } = require('child_process')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { childEnv } = require('./app-launch')
 
 const ROOT = path.resolve(__dirname, '../..')
 const APP = process.env.SHOPILOT_PACKAGED_APP
@@ -138,7 +139,7 @@ async function main() {
 
   const userData = path.join(os.tmpdir(), `shopilot-webview-attach-${Date.now()}`)
   fs.mkdirSync(userData, { recursive: true })
-  const env = { ...process.env }
+  const env = childEnv()
   delete env.ELECTRON_RUN_AS_NODE
   const child = spawn(APP, [`--user-data-dir=${userData}`, `--remote-debugging-port=${PORT}`, '--no-sandbox'], { env, stdio: 'ignore' })
   let cdp = null

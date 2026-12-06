@@ -46,10 +46,15 @@ interface FakeWcState {
   injections: number
   /** collectActualValues 探针脚本的执行次数 */
   probes: number
+  /** dom-ready 探测脚本（buildAppliedProbeScript 产物）的执行次数 */
+  appliedProbes: number
   domReadyListeners: number
 }
 
-function createFakeWebContents(id: number, options: { destroyed?: boolean } = {}): { wc: WebContents; state: FakeWcState } {
+function createFakeWebContents(
+  id: number,
+  options: { destroyed?: boolean; applied?: boolean } = {}
+): { wc: WebContents; state: FakeWcState } {
   const state: FakeWcState = {
     destroyed: options.destroyed === true,
     attachCalls: 0,
@@ -57,23 +62,29 @@ function createFakeWebContents(id: number, options: { destroyed?: boolean } = {}
     sentCommands: [],
     injections: 0,
     probes: 0,
+    appliedProbes: 0,
     domReadyListeners: 0
   }
   const wc = {
     id,
     isDestroyed: () => state.destroyed,
     isCrashed: () => false,
+    getURL: () => 'https://example.invalid/page',
     executeJavaScript: vi.fn((script: string) => {
-      // 注入脚本与实测探针都要区分计数：collectActualValues 也会走 executeJavaScript。
-      // （注入脚本是整段静态文本，探针独有 Intl.DateTimeFormat，用它区分。）
+      // 三类脚本分开计数：collectActualValues 的实测探针、dom-ready 的"是否已生效"探测、注入脚本本体。
       if (script.includes('Intl.DateTimeFormat')) state.probes++
-      else state.injections++
+      else if (script.includes('!== P.hc')) {
+        state.appliedProbes++
+        // applied=true 模拟"钩子已覆盖当前文档"；默认 false = 页面还没被注入
+        return Promise.resolve(options.applied === true)
+      } else state.injections++
       // 与 collectActualValues 的探针返回形状对齐：真值即被视为实测成功
       return Promise.resolve({ userAgent: 'UA', language: 'zh-CN', platform: 'Win32' })
     }),
     on: vi.fn((_event: string) => {
       if (_event === 'dom-ready') state.domReadyListeners++
     }),
+    removeListener: vi.fn(),
     debugger: {
       attach: vi.fn(() => { state.attachCalls++ }),
       sendCommand: vi.fn((method: string, params?: unknown) => {
@@ -108,10 +119,15 @@ describe('指纹注入目标生命周期', () => {
     const { wc, state } = createFakeWebContents(101)
 
     registerFingerprintTarget('store-a', 'tab-1', wc)
-    expect(state.injections).toBe(1) // 注册时对当前文档注入一次
+    // 注册时不再同步注入：先探测当前文档（异步），页面还没应用档案才补注入
+    expect(state.injections).toBe(0)
+    await flushAsync()
+    expect(state.appliedProbes).toBe(1)
+    expect(state.injections).toBe(1)
 
     registerFingerprintTarget('store-a', 'tab-1', wc) // 重复注册（window-manager 重建/换页会这样调）
-    // 重复注册本身也会对当前文档再注入一次（新的 reg 对象），注册表里仍是 1 个条目
+    await flushAsync()
+    // 重复注册本身也会对当前文档再探测并注入一次（新的 reg 对象），注册表里仍是 1 个条目
     expect(state.injections).toBe(2)
     const beforeRefresh = state.injections
 
@@ -124,6 +140,17 @@ describe('指纹注入目标生命周期', () => {
     unregisterFingerprintTarget('store-a', 'tab-1')
     const result = await collectActualValues('store-a')
     expect(result.state).toBe('no-tab')
+  })
+
+  it('a+) 页面已经应用了档案时，dom-ready 探测不重复注入（不给 toString 越包越深的机会）', async () => {
+    process.env.SHOPILOT_DISABLE_CDP_FP = '1'
+    mocks.profileRow = { user_agent: 'UA', language: 'zh-CN', timezone: 'Asia/Shanghai', screen_width: 1920, screen_height: 1080 }
+    const { wc, state } = createFakeWebContents(105, { applied: true })
+    registerFingerprintTarget('store-aplus', 'tab-1', wc)
+    await flushAsync()
+    expect(state.appliedProbes).toBe(1)
+    expect(state.injections).toBe(0)
+    unregisterFingerprintTarget('store-aplus', 'tab-1')
   })
 
   it('b) 已销毁的 WebContents 注销不抛错，也不触发非法的 debugger 调用', async () => {

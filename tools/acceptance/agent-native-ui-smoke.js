@@ -4,6 +4,7 @@ const crypto = require('crypto')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { childEnv } = require('./app-launch')
 
 const ROOT = path.resolve(__dirname, '../..')
 const APP = process.env.SHOPILOT_PACKAGED_APP ? path.resolve(process.env.SHOPILOT_PACKAGED_APP) : path.join(ROOT, 'release', 'win-unpacked', 'ShopPilot.exe')
@@ -102,7 +103,7 @@ async function main() {
     const fixtureAppData = path.join(userData, 'appdata')
     child = spawn(APP, ['--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userData}`, '--disable-features=CalculateNativeWinOcclusion'], {
       cwd: path.dirname(APP), stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, APPDATA: fixtureAppData, LOCALAPPDATA: fixtureAppData, SHOPPILOT_DISABLE_CDP_FP: '1' }
+      env: childEnv({ APPDATA: fixtureAppData, LOCALAPPDATA: fixtureAppData, SHOPILOT_DISABLE_CDP_FP: '1' })
     })
     await waitFor(async () => fetch(`http://127.0.0.1:${PORT}/json/version`).then(response => response.ok).catch(() => false))
     const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()

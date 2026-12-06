@@ -11,7 +11,7 @@ const os = require('os')
 const http = require('http')
 
 const ROOT = path.resolve(__dirname, '../..')
-const { resolveApp, appArgs } = require('./app-launch')
+const { resolveApp, appArgs, childEnv } = require('./app-launch')
 const APP_CONFIG = resolveApp(ROOT)
 const APP = APP_CONFIG.executable
 const PORT = Number(process.env.SHOPILOT_SETTINGS_CDP_PORT || 9238)
@@ -121,7 +121,7 @@ async function main() {
     const fixtureBase = `http://127.0.0.1:${fixture.server.address().port}`
     fs.mkdirSync(USER_DATA, { recursive: true })
     app = spawn(APP, appArgs(ROOT, APP_CONFIG, { port: PORT, userData: USER_DATA, extra: ['--disable-features=CalculateNativeWinOcclusion'] }), {
-      stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_ENV: 'production', SHOPILOT_TEST_AUTOCONFIRM: '1', SHOPILOT_ACCEPTANCE: '1' }
+      stdio: ['ignore', 'pipe', 'pipe'], env: childEnv({ NODE_ENV: 'production', SHOPILOT_TEST_AUTOCONFIRM: '1' })
     })
     app.stdout.on('data', chunk => { appLog += chunk.toString() })
     app.stderr.on('data', chunk => { appLog += chunk.toString() })

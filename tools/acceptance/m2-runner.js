@@ -8,11 +8,9 @@ const { spawn, execSync } = require('child_process')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
-const { resolveApp, appArgs } = require('./app-launch')
+const { sourceApp, appArgs, childEnv } = require('./app-launch')
 
 const root = path.resolve(__dirname, '../..')
-const app = resolveApp(root)
-const electronExe = app.executable
 const PORT = '9224'
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)) }
@@ -42,14 +40,17 @@ async function waitForCDP(timeoutMs = 25000) {
 }
 
 async function stage1() {
+  // 阶段1 固定用源码 out/：生产包会把 SHOPILOT_PROXY_ECHO_URL 门禁掉，
+  // 发版后单独跑 stage1 会得到"本地代理连不上 https 回显"的假失败（2026-12-06 审查 P2-7）。
+  const source = sourceApp(root)
   const userData = path.join(os.tmpdir(), 'shopilot-m2-test-' + Date.now())
   fs.mkdirSync(userData, { recursive: true })
   console.log('=== 阶段1：M2 主套件（代理/407/备份） ===')
-  const appProcess = spawn(electronExe, appArgs(root, app, { port: PORT, userData }), {
+  const appProcess = spawn(source.executable, appArgs(root, source, { port: PORT, userData }), {
     stdio: ['ignore', 'pipe', 'pipe'],
     // 体检默认目标改为 HTTP 版本，配合 m2-cdp-verify 的本地确定性代理响应；
     // 不访问公网，仍会真实走 HTTP 代理协议并解析出口 IP。
-    env: { ...process.env, NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1', SHOPILOT_DISABLE_CDP_FP: '1', SHOPILOT_PROXY_ECHO_URL: 'http://api.ipify.org?format=json' }
+    env: childEnv({ NODE_ENV: 'production', ELECTRON_ENABLE_LOGGING: '1', SHOPILOT_DISABLE_CDP_FP: '1', SHOPILOT_PROXY_ECHO_URL: 'http://api.ipify.org?format=json' })
   })
   let appLog = ''
   let stopping = false
@@ -79,12 +80,14 @@ async function stage1() {
 
 async function stage2() {
   console.log('\n=== 阶段2：环境指纹进程内自检（含时区 CDP） ===')
+  // 指纹自检是测试钩子，生产包里被统一验收门禁关闭：本阶段固定用源码运行器，不拿打包产物跑
+  const source = sourceApp(root)
   const userData = path.join(os.tmpdir(), 'shopilot-m2-fp-' + Date.now())
   const resultPath = path.join(os.tmpdir(), `shopilot-fp-result-${Date.now()}.json`)
   fs.mkdirSync(userData, { recursive: true })
-  const appProcess = spawn(electronExe, appArgs(root, app, { userData }), {
+  const appProcess = spawn(source.executable, appArgs(root, source, { userData }), {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, NODE_ENV: 'production', SHOPILOT_FP_AUTOTEST: '1', SHOPILOT_FP_RESULT: resultPath }
+    env: childEnv({ NODE_ENV: 'production', SHOPILOT_FP_AUTOTEST: '1', SHOPILOT_FP_RESULT: resultPath })
   })
   let log = ''
   appProcess.stdout.on('data', d => { log += d.toString() })
@@ -119,13 +122,15 @@ async function stage2() {
 
 async function main() {
   const only = process.argv[2]
-  const s1 = only === 'stage2' ? true : await stage1()
-  const s2 = only === 'stage1' ? true : await stage2()
+  // 跳过的阶段记 null 并显示 SKIP：以前只跑 stage2 也会把阶段1写成 PASS，等于伪造证据
+  const s1 = only === 'stage2' ? null : await stage1()
+  const s2 = only === 'stage1' ? null : await stage2()
+  const label = v => v === null ? 'SKIP' : v ? 'PASS' : 'FAIL'
   console.log('\n===== M2 汇总 =====')
-  console.log('阶段1（代理/407/备份）: ' + (s1 ? 'PASS' : 'FAIL'))
-  console.log('阶段2（指纹实测注入）  : ' + (s2 ? 'PASS' : 'FAIL'))
-  if (s1 && s2) console.log('ALL_M2_ACCEPTANCE_PASSED')
-  else process.exitCode = 1
+  console.log('阶段1（代理/407/备份）: ' + label(s1))
+  console.log('阶段2（指纹实测注入）  : ' + label(s2))
+  if (s1 === false || s2 === false) process.exitCode = 1
+  else if (s1 === true && s2 === true) console.log('ALL_M2_ACCEPTANCE_PASSED')
 }
 
 main().catch(err => { console.error('RUNNER_ERROR', err); process.exit(1) })

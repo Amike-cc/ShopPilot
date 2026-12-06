@@ -15,7 +15,7 @@ const path = require('path')
 const { DatabaseSync } = require('node:sqlite')
 
 const root = path.resolve(__dirname, '../..')
-const { resolveApp, appArgs } = require('./app-launch')
+const { resolveApp, appArgs, childEnv } = require('./app-launch')
 const appConfig = resolveApp(root)
 const electronExe = appConfig.executable
 const CDP_PORT = process.env.SHOPILOT_INVOICE_LICENSE_CDP_PORT || '9263'
@@ -196,7 +196,7 @@ async function main() {
     }), {
       cwd: root,
       stdio: 'ignore',
-      env: { ...process.env, NODE_ENV: 'production', SHOPILOT_DISABLE_CDP_FP: '1' }
+      env: childEnv({ NODE_ENV: 'production', SHOPILOT_DISABLE_CDP_FP: '1' })
     })
 
     await waitForCDP()

@@ -7,6 +7,15 @@
       :active="customerServiceOpen"
       @back-commerce="customerServiceOpen = false"
     />
+    <!-- 吐司宿主放在应用壳：它原先在经营工作台里，客服工作区打开时整块被 opacity:0 压掉，
+         客服里的「监控启动/停止失败」等提示一条都看不见（2026-12-05 审查）。 -->
+    <div class="ui-toast-host" aria-live="polite" aria-atomic="false">
+      <div
+        v-for="toast in ws.toasts"
+        :key="toast.id"
+        :class="['ui-toast', 'toast', toast.kind === 'error' ? 'ui-toast--error' : toast.kind === 'success' ? 'ui-toast--success' : '']"
+      >{{ toast.text }}</div>
+    </div>
     <!-- 应用锁 overlay（§6.5/§189）：WebContentsView 已由主进程摘除，此层覆盖全屏 -->
     <div v-if="ws.appLocked" class="lock-overlay" role="dialog" aria-modal="true" aria-label="应用已锁定">
       <div class="lock-card">

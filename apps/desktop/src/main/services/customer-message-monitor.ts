@@ -2,13 +2,19 @@ import { createHash, randomUUID } from 'node:crypto'
 import { BrowserWindow } from 'electron'
 import type { WebContents } from 'electron'
 import { onCustomerServiceSessionClosed, registerCustomerServiceWebContents, waitForCustomerServiceSessionReady } from '../browser/session-manager'
-import { registerFingerprintTarget, unregisterFingerprintTarget } from '../browser/fingerprint-injector'
+import { registerFingerprintTarget, unregisterFingerprintTarget, waitForFingerprintReady } from '../browser/fingerprint-injector'
 import { applyStoreIsolationPolicies } from '../browser/isolation'
 import { getStore, listStores } from '../stores/store-manager'
 import { getDatabase } from '../db/database'
 import { displayStore as displayStoreInMain, emitToRenderer, getDisplayedStoreId, isHostWindowFocused } from '../browser/window-manager'
 import { EVENT_CHANNELS } from '@shared/contracts/ipc'
-import { createCustomerAlertState, decideCustomerAlert, pickCustomerCheckDelayMs, type CustomerAlertState } from '@shared/customer-message-alert'
+import {
+  createCustomerAlertState,
+  decideCustomerAlert,
+  pickCustomerCheckDelayMs,
+  type CustomerAlertDecision,
+  type CustomerAlertState
+} from '@shared/customer-message-alert'
 import { Notification } from 'electron'
 import {
   CUSTOMER_SERVICE_PLATFORMS,
@@ -338,7 +344,12 @@ function closeCustomerServiceMonitorWindow(storeId: string): void {
 }
 
 // Session 生命周期由 Main 统一协调；避免店铺管理器直接依赖本服务，减少循环依赖。
-onCustomerServiceSessionClosed(closeCustomerServiceMonitorWindow)
+onCustomerServiceSessionClosed((storeId) => {
+  closeCustomerServiceMonitorWindow(storeId)
+  // 店铺移入回收站/彻底删除后，它的未读红点与提醒状态一起清掉：
+  // 别让工作台给一家已经不在的店一直留着未读数（2026-12-05 审查）。
+  try { customerMessageMonitor.forgetStore(storeId) } catch { /* 清理失败不影响关窗 */ }
+})
 
 function defaultRuntime(): MonitorRuntime {
   return {
@@ -448,6 +459,9 @@ export class CustomerMessageMonitor {
         this.attachUnreadWatcher(storeId, store.platform, wc)
         if (customerServiceMonitorNeedsReload.has(storeId) || !isAllowedCustomerServiceUrl(store.platform, currentUrl)) {
           try {
+            // 首次导航前等时区覆盖与 document-start 钩子装完（与主窗口 guest 同一条规矩）。
+            await waitForFingerprintReady(wc)
+            if (this.isPaused(lifecycleVersion)) return this.lifecycleResult(storeId, store.platform, lifecycleVersion)
             await this.withTimeout(wc.loadURL(config.url), 25_000)
             customerServiceMonitorNeedsReload.delete(storeId)
           } catch (error) {
@@ -482,10 +496,16 @@ export class CustomerMessageMonitor {
     else this.stop()
   }
 
+  /** 当前是否真的在后台跑（应用锁/暂停态返回 false）。 */
+  getActive(): boolean {
+    return this.started && !this.isPaused()
+  }
+
   start(): void {
     if (this.started || this.isLocked()) return
     this.pausedForLock = false
     this.started = true
+    this.emitMonitorState(true)
     this.scheduleNextCheck(15_000)
   }
 
@@ -496,6 +516,9 @@ export class CustomerMessageMonitor {
     this.pausedForLock = false
     this.lifecycleVersion += 1
     try { this.runtime.closeAll?.() } catch { /* 监控停止不应阻塞应用退出 */ }
+    // 停止后读数不再更新，但它是"最后一眼"而不是 0：保留红点并广播暂停状态，
+    // 让工作台显示"监控已暂停，最后读数"；读不到/删店的逐店清零仍走 syncUnreadBadge(null)。
+    this.emitMonitorState(false)
   }
 
   /** 应用锁钩子：停止调度并销毁隐藏页面，防止锁定态继续读取远程内容。 */
@@ -507,6 +530,7 @@ export class CustomerMessageMonitor {
     this.timer = null
     this.started = false
     try { this.runtime.closeAll?.() } catch { /* 锁定清理必须幂等 */ }
+    this.emitMonitorState(false)
   }
 
   /** 解锁钩子：只恢复锁定前已经运行的监控实例。 */
@@ -518,6 +542,7 @@ export class CustomerMessageMonitor {
 
   async checkAll(): Promise<void> {
     if (this.isPaused()) return
+    const lifecycleVersion = this.lifecycleVersion
     let ids: string[]
     try { ids = listStores().map(store => store.id) } catch (error) {
       logMain('warn', `[customer-service] 读取店铺列表失败: ${String((error as Error)?.message || error).slice(0, 160)}`)
@@ -550,7 +575,9 @@ export class CustomerMessageMonitor {
     }
     if (skipped) logMain('info', `[customer-service] 本轮跳过 ${skipped} 家（上次结果仍在冷却期），已释放隐藏页`)
     for (let index = 0; index < due.length; index += 2) {
-      if (this.isPaused()) return
+      // stop() 会递增 lifecycleVersion：用户离开客服工作区时这一轮 sweep 可能才跑到一半，
+      // 不认它的话，剩下的店会各自新建隐藏页、加载平台页并常驻（2026-12-05 审查）。
+      if (lifecycleVersion !== this.lifecycleVersion || this.isPaused()) return
       await Promise.all(due.slice(index, index + 2).map(id => this.check(id).catch(error => {
         logMain('warn', `[customer-service] 检查失败 store=${id}: ${String((error as Error)?.message || error).slice(0, 160)}`)
       })))
@@ -674,7 +701,9 @@ export class CustomerMessageMonitor {
      * 当前显示店铺保留（用户可能正要在里面登录/排查）。
      */
     const displayedStoreId = this.runtime.displayedStoreId?.() || null
-    if (item.status !== 'AVAILABLE' && displayedStoreId !== storeId) {
+    // 监控没在运行（用户已离开工作区 / 只点了单店刷新）时，AVAILABLE 的页也没有下一轮可用：
+    // 同样立即释放，否则每手动刷新一次就多常驻一个 150–300MB 的隐藏页。
+    if ((item.status !== 'AVAILABLE' || !this.started) && displayedStoreId !== storeId) {
       closeCustomerServiceMonitorWindow(storeId)
       logMain('info', `[customer-service] ${item.status}，已释放隐藏页 store=${storeId}`)
     }
@@ -699,6 +728,8 @@ export class CustomerMessageMonitor {
   }
 
   private readonly alertStates = new Map<string, CustomerAlertState>()
+  /** 工作台红点当前显示着未读的店铺：监控停止/锁定时按这份名单把红点清干净。 */
+  private readonly badgeUnreadStores = new Set<string>()
   /** 已经挂过观察器的 guest：同一个 WebContents 只挂一次（重复挂会 N 倍回调） */
   private readonly watchedWebContents = new Set<number>()
 
@@ -737,7 +768,10 @@ export class CustomerMessageMonitor {
   private emit(item: CustomerMessageCheck): void {
     try { this.runtime.emit(EVENT_CHANNELS.CUSTOMER_SERVICE_STATUS_CHANGED, item) } catch { /* 窗口尚未创建或已关闭 */ }
     // 只有真读到未读数才谈提醒：CHECKING/错误这些 transient 结果 unreadCount 是 null
-    if (typeof item.unreadCount === 'number') this.applyUnreadAlert(item)
+    if (typeof item.unreadCount === 'number') { this.applyUnreadAlert(item); return }
+    // 读不到有效结果的终态（登录失效/页面改版/无计数证据/出错）要把工作台红点清掉——
+    // 口径是"读不到的店按 0 算、绝不虚报"。CHECKING 是过程态，不动红点，否则每轮检查都闪一下。
+    if (item.status !== 'CHECKING') this.syncUnreadBadge(item.storeId, item.platform, null)
   }
 
   /**
@@ -754,16 +788,18 @@ export class CustomerMessageMonitor {
       windowFocused: this.runtime.isWindowFocused?.() === true
     })
     this.alertStates.set(item.storeId, decision.nextState)
+    // 红点数据每次读数都要同步，与是否提醒无关：此前只有"提醒"时才发事件，用户把消息读掉后
+    // （read-reset / no-increase / throttled 都不提醒）工作台红点一直停在旧数字，直到下一次
+    // 未读增长才被动刷新（2026-12-05 审查）。
+    this.syncUnreadBadge(item.storeId, item.platform, item.unreadCount, decision)
     if (!decision.notify && !decision.sound) return
 
-    let storeName = item.storeId
-    try { storeName = listStores().find(store => store.id === item.storeId)?.name || item.storeId } catch { /* 取名字失败不影响提醒 */ }
     if (decision.notify) {
       // 窗口不在前台才弹系统通知；点一下切到那家店（用户明确要求"不做自动切店"，所以只在点击时切）
       try {
         const notification = new Notification({
           title: `客服有新消息 · ${item.platform}`,
-          body: `${storeName}：未读 ${item.unreadCount} 条`
+          body: `${this.storeDisplayName(item.storeId)}：未读 ${item.unreadCount} 条`
         })
         notification.on('click', () => { try { this.runtime.displayStore?.(item.storeId) } catch { /* 窗口可能已关 */ } })
         notification.show()
@@ -771,18 +807,44 @@ export class CustomerMessageMonitor {
         logMain('warn', `[customer-service] 系统通知失败 store=${item.storeId}: ${String((error as Error)?.message || error).slice(0, 120)}`)
       }
     }
+    logMain('info', `[customer-service] 新消息提醒 store=${item.storeId} unread=${item.unreadCount} reason=${decision.reason} desktop=${decision.notify}`)
+  }
+
+  private storeDisplayName(storeId: string): string {
+    try { return listStores().find(store => store.id === storeId)?.name || storeId } catch { return storeId /* 取名字失败不影响提醒 */ }
+  }
+
+  /**
+   * 把某家店这次的未读读数（null = 没读到）同步给工作台红点。载荷形状与"新消息提醒"事件一致：
+   * 界面按 unreadCount 更新红点，只有 sound=true 才响铃——不带 decision 的同步永远不响。
+   */
+  private syncUnreadBadge(storeId: string, platform: string, unreadCount: number | null, decision?: CustomerAlertDecision): void {
+    if (typeof unreadCount === 'number' && unreadCount > 0) this.badgeUnreadStores.add(storeId)
+    else this.badgeUnreadStores.delete(storeId)
     try {
       this.runtime.emit(EVENT_CHANNELS.CUSTOMER_SERVICE_NEW_MESSAGE, {
-        storeId: item.storeId,
-        platform: item.platform,
-        storeName,
-        unreadCount: item.unreadCount,
-        desktopNotified: decision.notify,
-        sound: decision.sound,
-        reason: decision.reason
+        storeId,
+        platform,
+        storeName: this.storeDisplayName(storeId),
+        unreadCount,
+        desktopNotified: decision?.notify ?? false,
+        sound: decision?.sound ?? false,
+        reason: decision?.reason ?? 'no-data'
       })
     } catch { /* 窗口尚未创建或已关闭 */ }
-    logMain('info', `[customer-service] 新消息提醒 store=${item.storeId} unread=${item.unreadCount} reason=${decision.reason} desktop=${decision.notify}`)
+  }
+
+  /** 广播监控启停：界面据此把未读红点标成"暂停/最后读数"，不再把数字清零。 */
+  private emitMonitorState(active: boolean): void {
+    try {
+      this.runtime.emit(EVENT_CHANNELS.CUSTOMER_SERVICE_MONITOR_STATE_CHANGED, { active })
+    } catch { /* 窗口尚未创建或已关闭 */ }
+  }
+
+  /** 店铺被删除：丢掉它的提醒状态与工作台红点。 */
+  forgetStore(storeId: string): void {
+    this.alertStates.delete(storeId)
+    if (this.badgeUnreadStores.has(storeId)) this.syncUnreadBadge(storeId, '', null)
   }
 }
 

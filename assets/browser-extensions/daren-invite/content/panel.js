@@ -113,7 +113,7 @@ window.DY = window.DY || {};
         </div>
       </details>
     </div>
-    <div class="dy-foot" title="ShopPilot 兼容模式：不使用 debugger；按钮无反应时请手动确认一次">数据仅存本地浏览器 · 遇验证码请人工处理 · 兼容模式 v1.7.2.6</div>
+    <div class="dy-foot" title="ShopPilot 兼容模式：不使用 debugger；按钮无反应时请手动确认一次">数据仅存本地浏览器 · 遇验证码请人工处理 · 兼容模式 v1.7.2.8</div>
   `;
   document.documentElement.appendChild(root);
 
@@ -175,7 +175,12 @@ window.DY = window.DY || {};
   }
   async function refreshToday() {
     const c = await DY.store.todayCount();
-    const limit = (DY.engine.settings && DY.engine.settings.dailyLimit) || CFG.defaults.dailyLimit;
+    // 与引擎 parseDailyLimit 同口径：0/空/非法显示 0（已达上限），只有从未配置时才显示默认值
+    const rawLimit = DY.engine.settings && DY.engine.settings.dailyLimit;
+    const parsedLimit = Number(rawLimit);
+    const limit = rawLimit == null
+      ? CFG.defaults.dailyLimit
+      : (Number.isFinite(parsedLimit) ? Math.max(0, Math.floor(parsedLimit)) : 0);
     const badge = root.querySelector('#dyTodayBadge');
     if (badge) {
       badge.textContent = `今日 ${c}/${limit}`;
@@ -220,7 +225,7 @@ window.DY = window.DY || {};
   function refreshApiLog() {
     const box = root.querySelector('#dyApiLog');
     const items = DY.data.apiLog.slice(0, 8);
-    box.innerHTML = items.map(a => `<div class="dy-api">${esc((a.url || '').replace(/^https?:\/\/[^/]+/, '').slice(0, 70))} <b>${a.status || ''}</b></div>`).join('') || '<div class="dy-empty">暂无</div>';
+    box.innerHTML = items.map(a => `<div class="dy-api">${esc((a.url || '').replace(/^https?:\/\/[^/]+/, '').slice(0, 70))} <b>${esc(a.status || '')}</b></div>`).join('') || '<div class="dy-empty">暂无</div>';
   }
   const logs = [];
   function renderLogs() {

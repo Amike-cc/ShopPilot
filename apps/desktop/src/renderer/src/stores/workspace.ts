@@ -107,6 +107,8 @@ export const useWorkspaceStore = defineStore('workspace', {
     filterPlatform: '',
     /** 客服未读数（storeId → 未读条数）：来自「实时检测店铺消息」的提醒事件，用于侧栏红点 */
     customerUnread: {} as Record<string, number>,
+    /** 客服监控是否在实时读数；false 时 customerUnread 只是最后一次读数（界面标注"监控已暂停"） */
+    customerMonitorActive: false,
     selectedStoreId: null as string | null,
     /** 当前内嵌显示的店铺（null = 欢迎页） */
     displayedStoreId: null as string | null,
@@ -222,13 +224,22 @@ export const useWorkspaceStore = defineStore('workspace', {
         window.shopilot.on(channel, handler)
       }
       on(EVENT_CHANNELS.CUSTOMER_SERVICE_NEW_MESSAGE, (payload: any) => {
-        // 客服有新消息（2026-10-16「实时检测店铺消息」）：主进程已经把"要不要提醒"判好了
+        // 客服未读读数到达（2026-10-16「实时检测店铺消息」）：主进程已经把"要不要提醒"判好了
         // （未读从少变多 + 60s 节流 + 读掉即解禁），这里只做两件界面事：更新红点、响提示音。
+        // 2026-12-05 审查：每次读数都会到达（不只是提醒时），读不到时为 null——红点清掉，
+        // 否则用户把消息读完、或登录失效后，工作台红点会一直停在旧数字。
         if (!payload || !payload.storeId) return
-        const unread = Number(payload.unreadCount)
-        if (!Number.isFinite(unread) || unread < 0) return
+        const raw = payload.unreadCount
+        if (raw !== null && (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0)) return
+        const unread = raw === null ? 0 : Number(raw)
         this.customerUnread = { ...this.customerUnread, [payload.storeId]: unread }
-        if (payload.sound === true) playCustomerMessageBeep()      })
+        if (payload.sound === true) playCustomerMessageBeep()
+      })
+      on(EVENT_CHANNELS.CUSTOMER_SERVICE_MONITOR_STATE_CHANGED, (payload: any) => {
+        // 监控停了不把未读清零（清零会让人以为已经读完）：保留最后读数，
+        // 只把"是否实时"标出来，工作台据此显示"监控已暂停，最后读数"。
+        this.customerMonitorActive = payload?.active === true
+      })
       on(EVENT_CHANNELS.BROWSER_TAB_UPDATED, (payload: any) => {
         if (!payload || !payload.storeId) return
         this.tabsByStore[payload.storeId] = payload.tabs || []
@@ -384,11 +395,26 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.confirmations = next
     },
 
+    /**
+     * 对齐后台客服监控的真实状态。
+     * 状态变化事件只在"变"的时候发；渲染层重载/应用重启后收不到历史事件，
+     * 不同步的话工作台会把正在跑的监控画成"已暂停，显示最后读数"。
+     */
+    async syncCustomerMonitorState() {
+      try {
+        const res = await window.shopilot.customerService.getMonitorState()
+        if (res.ok) this.customerMonitorActive = (res.data as { active?: unknown } | null)?.active === true
+      } catch {
+        // 读取失败不阻塞工作区；红点维持事件驱动的默认状态
+      }
+    },
+
     async init() {
       this.subscribeEvents()
       try {
         await this.refreshSecurity()
         await this.refreshStores()
+        await this.syncCustomerMonitorState()
         // 新消息提示音开关：启动就按设置应用（默认开），否则"关掉后重启又响了"
         void initCustomerMessageSound()
         // 回收站徽标（左栏底栏 / 收起后的窄轨角标）依赖 trashStores，必须启动就加载，
@@ -801,7 +827,8 @@ export const useWorkspaceStore = defineStore('workspace', {
       return { ok, failed }
     },
 
-    async archiveStores(storeIds: string[]): Promise<{ ok: number; failed: number }> {      let ok = 0
+    async archiveStores(storeIds: string[]): Promise<{ ok: number; failed: number }> {
+      let ok = 0
       let failed = 0
       const open = new Set(this.openStoreIds)
       for (const storeId of storeIds) {

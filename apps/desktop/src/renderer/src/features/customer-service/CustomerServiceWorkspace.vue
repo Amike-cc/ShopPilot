@@ -160,6 +160,7 @@ import {
   customerConversationsOf,
   customerRailLabel,
   customerUnreadOf,
+  freshnessNowAfterStatusChange,
   nextUnreadStoreId,
   sortStoresByUnread,
   summarizeCustomerUnread
@@ -169,10 +170,25 @@ const props = withDefaults(defineProps<{ active?: boolean }>(), { active: false 
 /** 新消息提示音开关（持久在 notify.customerSound；默认开，关掉后一次都不响） */
 const soundEnabled = ref(isCustomerMessageSoundEnabled())
 async function onToggleSound(event: Event): Promise<void> {
-  const next = (event.target as HTMLInputElement | null)?.checked === true
+  const input = event.target as HTMLInputElement | null
+  const next = input?.checked === true
+  const previous = soundEnabled.value
+  // IPC 回 {ok:false} 同样是失败：不报的话开关看着已保存，重启后又变回去（2026-12-05 审查）。
+  // 失败时把开关恢复原值，别让"看着已保存"和真实持久化状态分叉（2026-12-07 审查）。
+  try {
+    const result = await window.shopilot.settings.set('notify.customerSound', next)
+    if (!result?.ok) {
+      if (input) input.checked = previous
+      ws.toast(`提示音设置未能保存：${result?.error?.message || '未知原因'}`, 'error')
+      return
+    }
+  } catch {
+    if (input) input.checked = previous
+    ws.toast('提示音设置未能保存', 'error')
+    return
+  }
   setCustomerMessageSoundEnabled(next)
   soundEnabled.value = next
-  try { await window.shopilot.settings.set('notify.customerSound', next) } catch { /* 存不上也不影响本次开关 */ }
 }
 /**
  * 后台监控（默认关）：开启后关闭客服工作区也继续检查未读；
@@ -181,9 +197,23 @@ async function onToggleSound(event: Event): Promise<void> {
 const BACKGROUND_MONITOR_SETTING = 'customerService.backgroundMonitor'
 const backgroundMonitorEnabled = ref(false)
 async function onToggleBackgroundMonitor(event: Event): Promise<void> {
-  const next = (event.target as HTMLInputElement | null)?.checked === true
+  const input = event.target as HTMLInputElement | null
+  const next = input?.checked === true
+  const previous = backgroundMonitorEnabled.value
+  // 同上：设置没存上要恢复开关并如实提示，否则"后台监控"看着开着，重启后其实已关。
+  try {
+    const result = await window.shopilot.settings.set(BACKGROUND_MONITOR_SETTING, next)
+    if (!result?.ok) {
+      if (input) input.checked = previous
+      ws.toast(`后台监控设置未能保存：${result?.error?.message || '未知原因'}`, 'error')
+      return
+    }
+  } catch {
+    if (input) input.checked = previous
+    ws.toast('后台监控设置未能保存', 'error')
+    return
+  }
   backgroundMonitorEnabled.value = next
-  try { await window.shopilot.settings.set(BACKGROUND_MONITOR_SETTING, next) } catch { /* 存不上不影响当前会话 */ }
   if (next) void applyMonitorActive(true)
   else if (!props.active) void applyMonitorActive(false)
 }
@@ -205,6 +235,9 @@ async function applyMonitorActive(active: boolean): Promise<void> {
   try {
     const result = await bridge.customerService.setMonitorActive(active)
     if (!result?.ok) ws.toast(`客服监控${active ? '启动' : '停止'}失败：${result?.error?.message || '未知原因'}`, 'error')
+    // 进程内事件可能早于本次订阅（渲染层重载）或因为"已经启动"而不再广播：
+    // 以 IPC 的实际结果为准同步一次，避免界面把正在跑的监控标成已暂停。
+    else ws.customerMonitorActive = active
   } catch {
     ws.toast(`客服监控${active ? '启动' : '停止'}失败`, 'error')
   }
@@ -350,6 +383,13 @@ function selectStore(storeId: string): void {
   try { localStorage.setItem(CUSTOMER_SERVICE_STORE_KEY, storeId) } catch { /* 当前会话仍可继续 */ }
   if (workspaceMounted && state.attached && !state.navigationStarted && serviceEntry(store)) kickPreparation(storeId)
 }
+/** 通知中心点选的店铺：工作区没激活时切不了，先记下，激活后由 syncSelectedStore 消费。 */
+let pendingFocusStoreId = ''
+function consumePendingFocusStoreId(ids: readonly string[]): string {
+  const target = pendingFocusStoreId
+  pendingFocusStoreId = ''
+  return target && ids.includes(target) ? target : ''
+}
 function syncSelectedStore(): void {
   mobileStoreRailOpen.value = false
   const ids = ws.stores.map(store => store.id)
@@ -362,8 +402,9 @@ function syncSelectedStore(): void {
     selectedStoreId.value = ''
     return
   }
+  // 通知中心指定的店铺优先于"上一次选中的店"（2026-12-05 审查：此前点通知后打开的还是旧店）
   if (ids.includes(selectedStoreId.value)) {
-    if (props.active) selectStore(selectedStoreId.value)
+    if (props.active) selectStore(consumePendingFocusStoreId(ids) || selectedStoreId.value)
     return
   }
   if (!props.active) {
@@ -371,7 +412,7 @@ function syncSelectedStore(): void {
     return
   }
   const remembered = readStoredStoreId()
-  selectStore(ids.includes(remembered) ? remembered : ids[0])
+  selectStore(consumePendingFocusStoreId(ids) || (ids.includes(remembered) ? remembered : ids[0]))
 }
 function customerWebviewRefCallback(storeId: string): (element: unknown) => void {
   const existing = webviewRefCallbacks.get(storeId)
@@ -458,7 +499,11 @@ function handleWebviewStop(storeId: string): void { const state = browserStates[
 function handleWebviewFinish(storeId: string): void { const state = browserStates[storeId]; if (state) { state.loading = false; state.failed = ''; try { const url = String(webviewEls.get(storeId)?.getURL?.() || ''); if (url && !/^data:/i.test(url)) state.platformLoaded = true } catch { /* 页面刚建立时可能读不到 URL */ } } syncWebviewState(storeId) }
 function handleWebviewNavigate(storeId: string, event: any): void { const state = browserStates[storeId]; const url = String(event?.url || ''); if (state && url && !/^data:/i.test(url)) { state.url = url; state.platformLoaded = true }; syncWebviewState(storeId) }
 function handleWebviewTitle(storeId: string, event: any): void { const state = browserStates[storeId]; if (state && event?.title) state.title = String(event.title) }
-function handleWebviewFailure(storeId: string, event: any): void { if (Number(event?.errorCode) === -3) return; const state = browserStates[storeId]; if (!state) return; state.loading = false; state.failed = `加载失败（${event?.errorDescription || event?.errorCode || '未知原因'}）` }
+function handleWebviewFailure(storeId: string, event: any): void {
+  // 子框架加载失败（被拦的广告/统计 iframe、离线资源）不代表平台页打不开：
+  // 照旧标成"加载失败"会把其实正常的页面盖住（2026-12-05 审查）。
+  if (Number(event?.errorCode) === -3 || event?.isMainFrame === false) return
+  const state = browserStates[storeId]; if (!state) return; state.loading = false; state.failed = `加载失败（${event?.errorDescription || event?.errorCode || '未知原因'}）` }
 function handleWebviewDestroyed(storeId: string): void { bumpWebviewGeneration(storeId); const state = browserStates[storeId]; if (state) { state.attached = false; state.prepared = false; state.navigationStarted = false } webviewEls.delete(storeId) }
 function withActiveWebview(callback: (element: any) => void): void { const element = webviewEls.get(selectedStoreId.value); if (element) callback(element) }
 function goBack(): void { withActiveWebview(element => { try { if (element.canGoBack()) element.goBack() } catch { /* 页面尚未就绪 */ } }) }
@@ -509,7 +554,10 @@ function onCustomerServiceKeydown(event: KeyboardEvent): void {
 function onCustomerServiceFocus(event: Event): void {
   const storeId = (event as CustomEvent<{ storeId?: string }>).detail?.storeId
   if (!storeId) return
+  // 工作区没激活时 selectStore 不会被采纳，而随后 emit('open-customer-service') 触发的
+  // syncSelectedStore 会沿用它记住的 selectedStoreId——通知点的那家店被丢掉（2026-12-05 审查）。
   if (props.active) selectStore(storeId)
+  else pendingFocusStoreId = storeId
 }
 /** 接待快捷键：Ctrl+K 搜索、Alt+↑/↓ 切店、Ctrl+Shift+U 下一家未读。 */
 function onCustomerServiceShortcut(event: KeyboardEvent): void {
@@ -538,6 +586,9 @@ function onCustomerServiceShortcut(event: KeyboardEvent): void {
   }
 }
 watch(() => ws.stores.map(store => `${store.id}:${store.platform}:${serviceEntry(store)}`).join('|'), syncSelectedStore, { immediate: true })
+// 新结果一到就校准"现在"：freshnessNow 每 15 秒才走一格，不校准的话刚检查完的结果
+// 会被判成"状态过期"、未读数不显示，恰好是用户盯着看的那一刻（2026-12-05 审查）。
+watch(statuses, next => { freshnessNow.value = freshnessNowAfterStatusChange(next, freshnessNow.value) })
 watch(() => props.active, active => { mobileStoreRailOpen.value = false; if (active) syncSelectedStore() })
 watch(() => props.active, active => {
   if (!active) return
@@ -554,10 +605,16 @@ watch([selectedStoreId, () => activeState.value?.loading, () => activeState.valu
 }, { immediate: true })
 watch(() => [props.active, ws.ready, ws.stores.length, ws.appLocked] as const, ([active, ready, count, locked]) => {
   // 后台监控随客服工作区启停：没进客服不启动隐藏页，离开客服立即停并释放。
-  if (!active || !ready || !count || locked) {
+  if (!active || !ready || !count) {
     stopStatusTimers()
     // 用户开启「后台监控」时，离开客服工作区也不停；默认仍按需停止并释放隐藏页。
     if (!backgroundMonitorEnabled.value) void applyMonitorActive(false)
+    return
+  }
+  if (locked) {
+    // 锁定时主进程已 pauseForAppLock 并释放隐藏页；此时 IPC 会被可信校验拒绝，
+    // 再发一次停止请求只会换来一条假的"监控停止失败"提示（2026-12-05 审查）。
+    stopStatusTimers()
     return
   }
   void applyMonitorActive(true)
