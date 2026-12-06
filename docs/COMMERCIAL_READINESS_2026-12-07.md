@@ -48,7 +48,7 @@
 | `pnpm run typecheck` | 0 error |
 | `pnpm run typecheck:tests` | 0 error |
 | `pnpm run lint:ci` | 0 error / 1014 warnings（预算 1145） |
-| `pnpm test` | 177 文件 / 1817 用例全绿（本轮新增 OffscreenCanvas / WebGL readPixels / UA-CH / 代理校验等行为用例） |
+| `pnpm test` | 177 文件 / 1818 用例全绿（本轮新增 OffscreenCanvas / WebGL readPixels / UA-CH / 代理校验等行为用例） |
 | `git diff --check` | 干净 |
 | `pnpm build` | 通过（electron-vite build，2026-12-07） |
 | 验收构建 + CDP | Chrome 外壳 **23/23**、店铺严格隔离 **9/9**、店铺环境配置 **8/8**、客服切换 **ALL_PASSED**（2026-12-07，`release/win-unpacked` 验收构建） |
