@@ -15,6 +15,8 @@
 
 import type { WebContents } from 'electron'
 import { acquireBackgroundPage, releaseBackgroundPages } from '../browser/background-page'
+import { waitForStoreSessionReady } from '../browser/session-manager'
+import { waitForFingerprintReady } from '../browser/fingerprint-injector'
 import { normalizeStorageOrigin, sanitizeStorageEntries, type SessionStorageEntry } from '@shared/session-storage'
 import { logMain } from './logger'
 
@@ -119,7 +121,11 @@ export async function collectStoreLocalStorage(storeId: string, origins: string[
 
   let handle: ReturnType<typeof acquireBackgroundPage>
   try {
+    // 首次导航前必须先完成代理/Session 配置与指纹钩子安装：否则平台 origins 会在
+    // 宿主 IP / 宿主指纹下被打开一次（2026-12-07 审查 P1）。
+    await waitForStoreSessionReady(storeId)
     handle = acquireBackgroundPage(storeId, { purpose: PURPOSE })
+    await waitForFingerprintReady(handle.webContents)
   } catch (error) {
     logMain('warn', `[session-storage] 后台页创建失败 store=${storeId}: ${String((error as Error)?.message || error).slice(0, 160)}`)
     return { entries: [], items: 0, skippedItems: 0, skippedOrigins: 0, failedOrigins: candidates, reason: 'PAGE_NOT_READY' }
@@ -178,7 +184,11 @@ export async function restoreStoreLocalStorage(storeId: string, entries: Session
 
   let handle: ReturnType<typeof acquireBackgroundPage>
   try {
+    // 恢复 localStorage 同样不能先于代理/指纹就绪，否则写入动作本身就已经在宿主环境下
+    // 触碰了平台 origin（2026-12-07 审查 P1）。
+    await waitForStoreSessionReady(storeId)
     handle = acquireBackgroundPage(storeId, { purpose: PURPOSE })
+    await waitForFingerprintReady(handle.webContents)
   } catch (error) {
     logMain('warn', `[session-storage] 恢复用后台页创建失败 store=${storeId}: ${String((error as Error)?.message || error).slice(0, 160)}`)
     return { origins: 0, items: 0, failedOrigins: clean.entries.map(entry => entry.origin), reason: 'PAGE_NOT_READY' }

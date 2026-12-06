@@ -22,6 +22,9 @@ import {
   cancelStoreSessionRestore, clearLegacyCustomerServiceCookies
 } from '../services/session-persistence'
 import { parseUaClientHints, refreshFingerprintTargets } from './fingerprint-injector'
+import { formatProxyHost } from './proxy-host'
+import { isProxyAuthChallenge } from './proxy-challenge'
+import { acceptLanguageHeader } from '@shared/browser-language'
 import { getStore, listStores } from '../stores/store-manager'
 import { partitionDirName, sumDirectorySize } from './partition-usage'
 import { buildFallbackUserAgent } from './ua-fallback'
@@ -34,6 +37,71 @@ import { applyToSession as applyExtensionsToSession, forgetSession as forgetExte
 /** UA-CH 配置按 Session 保存；更新 Profile 时只更新配置，不重复叠加 webRequest 监听器。 */
 const uaChSessionConfigs = new WeakMap<Session, ReturnType<typeof parseUaClientHints> | null>()
 const uaChHookedSessions = new WeakSet<Session>()
+/** 每个 Session 收到的 Accept-CH（按 origin）：真 Chrome 只在该源明确索取后才发高熵提示。 */
+const acceptChBySession = new WeakMap<Session, Map<string, Set<string>>>()
+const acceptChHookedSessions = new WeakSet<Session>()
+
+const HIGH_ENTROPY_HINTS = [
+  'sec-ch-ua-arch',
+  'sec-ch-ua-bitness',
+  'sec-ch-ua-full-version',
+  'sec-ch-ua-full-version-list',
+  'sec-ch-ua-model',
+  'sec-ch-ua-platform-version',
+  'sec-ch-ua-wow64'
+] as const
+
+function hintsForSession(sess: Session): Map<string, Set<string>> {
+  let map = acceptChBySession.get(sess)
+  if (!map) { map = new Map(); acceptChBySession.set(sess, map) }
+  return map
+}
+
+/**
+ * 记录源站通过 `Accept-CH` 明确索取的高熵提示。
+ * 真实 Chrome 默认只发低熵三项；高熵（架构/位数/完整版本/平台版本/wow64）只在
+ * 源站索取且连接安全时发送。旧实现把全部高熵头无条件加到每个请求上，
+ * 服务器一眼就能看出"这个客户端不是真 Chrome"（2026-12-07 审查 P1）。
+ */
+function hookAcceptCh(sess: Session): void {
+  if (acceptChHookedSessions.has(sess)) return
+  acceptChHookedSessions.add(sess)
+  try {
+    sess.webRequest.onHeadersReceived({ urls: ['https://*/*'], types: ['mainFrame', 'subFrame'] }, (details, callback) => {
+      try {
+        const map = hintsForSession(sess)
+        let origin = ''
+        try { origin = new URL(details.url).origin } catch { /* 非 http(s) 请求 */ }
+        if (origin) {
+          for (const [name, values] of Object.entries(details.responseHeaders || {})) {
+            if (name.toLowerCase() !== 'accept-ch') continue
+            const requested = (Array.isArray(values) ? values : [String(values)])
+              .join(',')
+              .split(',')
+              .map(item => item.trim().toLowerCase())
+              .filter(Boolean)
+            if (!requested.length) continue
+            // 源站可能改口：以最近一次明确声明的 Accept-CH 为准，避免永远多发旧的高熵头。
+            map.set(origin, new Set(requested))
+            if (map.size > 500) {
+              // 防止长期使用无限增长：只保留最近 500 个源站
+              const first = map.keys().next().value
+              if (first) map.delete(first)
+            }
+          }
+        }
+      } catch { /* 响应头解析失败不影响请求本身 */ }
+      const response: { responseHeaders: Record<string, string[]>; statusLine?: string } = {
+        responseHeaders: details.responseHeaders || {}
+      }
+      const statusLine = (details as { statusLine?: unknown }).statusLine
+      if (typeof statusLine === 'string') response.statusLine = statusLine
+      callback(response)
+    })
+  } catch (error) {
+    logMain('warn', `[fingerprint] Accept-CH 监听安装失败：${String((error as Error)?.message || error).slice(0, 120)}`)
+  }
+}
 
 function applyUserAgentClientHints(sess: Session, userAgent: string): void {
   const ch = parseUaClientHints(userAgent)
@@ -45,6 +113,7 @@ function applyUserAgentClientHints(sess: Session, userAgent: string): void {
   }
   // 每个 Session 只注册一次；回调每次读取 WeakMap，Profile 修改后立即生效。
   uaChSessionConfigs.set(sess, ch)
+  hookAcceptCh(sess)
   if (uaChHookedSessions.has(sess)) return
   uaChHookedSessions.add(sess)
   sess.webRequest.onBeforeSendHeaders((details, callback) => {
@@ -59,16 +128,33 @@ function applyUserAgentClientHints(sess: Session, userAgent: string): void {
       for (const k of Object.keys(h)) if (k.toLowerCase() === name) delete h[k]
       h[name] = value
     }
+    // 低熵：真实 Chrome 对每个请求都会发（含 HTTP）。
     set('sec-ch-ua', brandsHeader)
     set('sec-ch-ua-mobile', current.mobile ? '?1' : '?0')
     set('sec-ch-ua-platform', `"${current.platform}"`)
-    set('sec-ch-ua-arch', `"${high.architecture}"`)
-    set('sec-ch-ua-bitness', `"${high.bitness}"`)
-    set('sec-ch-ua-full-version', `"${current.fullVersionList.find(item => item.brand === 'Google Chrome')?.version || current.fullVersionList[0]?.version || ''}"`)
-    set('sec-ch-ua-full-version-list', fullVersionList)
-    set('sec-ch-ua-model', '""')
-    set('sec-ch-ua-platform-version', `"${high.platformVersion}"`)
-    set('sec-ch-ua-wow64', high.wow64 ? '?1' : '?0')
+
+    // 高熵：先清掉 Chromium 可能自带的残留，再只按"该源站 Accept-CH 索取 + HTTPS"补上。
+    for (const hint of HIGH_ENTROPY_HINTS) {
+      for (const k of Object.keys(h)) if (k.toLowerCase() === hint) delete h[k]
+    }
+    let origin = ''
+    let secure = false
+    try {
+      const parsed = new URL(details.url)
+      origin = parsed.origin
+      secure = parsed.protocol === 'https:'
+    } catch { /* data:/blob: 等不发 UA-CH */ }
+    const requested = origin ? hintsForSession(sess).get(origin) : undefined
+    if (secure && requested) {
+      const wants = (hint: string): boolean => requested.has(hint)
+      if (wants('sec-ch-ua-arch')) set('sec-ch-ua-arch', `"${high.architecture}"`)
+      if (wants('sec-ch-ua-bitness')) set('sec-ch-ua-bitness', `"${high.bitness}"`)
+      if (wants('sec-ch-ua-full-version')) set('sec-ch-ua-full-version', `"${current.fullVersionList.find(item => item.brand === 'Google Chrome')?.version || current.fullVersionList[0]?.version || ''}"`)
+      if (wants('sec-ch-ua-full-version-list')) set('sec-ch-ua-full-version-list', fullVersionList)
+      if (wants('sec-ch-ua-model')) set('sec-ch-ua-model', '""')
+      if (wants('sec-ch-ua-platform-version')) set('sec-ch-ua-platform-version', `"${high.platformVersion}"`)
+      if (wants('sec-ch-ua-wow64')) set('sec-ch-ua-wow64', high.wow64 ? '?1' : '?0')
+    }
     callback({ requestHeaders: h })
   })
 }
@@ -406,7 +492,7 @@ export async function refreshProfileRuntime(storeId: string, options: { reload?:
   `).get(storeId) as { user_agent?: string; language?: string } | undefined
   if (!profile) return
   const userAgent = profile.user_agent || buildFallbackUserAgent(process.versions.chrome || '')
-  const langs = profile.language ? `${profile.language},en-US` : undefined
+  const langs = acceptLanguageHeader(profile.language)
   const sessions = new Set<Session>()
   const active = activeSessions.get(storeId)
   const customer = customerServiceSessions.get(storeId)
@@ -449,7 +535,24 @@ export async function waitForStoreSessionReady(storeId: string): Promise<void> {
   // ShopSessionManager 可能已经先取得了同一店铺的 Session；复用现有配置 Promise，
   // 避免 DOM <webview> 挂载/首次导航时重复注册 webRequest / download 监听器。
   if (!activeSessions.has(storeId) || !sessionReady.has(storeId)) getStoreSession(storeId)
-  await sessionReady.get(storeId)
+  const ready = sessionReady.get(storeId) as Promise<void>
+  try {
+    await ready
+  } catch (error) {
+    /**
+     * 首次配置失败（典型：代理暂时不可用）绝不能把 rejection 永久缓存：
+     * 旧实现下一次打开会重新 await 同一个已 reject 的 Promise，店铺永远停在
+     * “启动中”，只有换绑代理才能恢复（2026-12-07 审查 P2）。
+     * 这里给一次重试机会（只重配代理；UA/权限/下载监听已经装好）。
+     */
+    const sess = activeSessions.get(storeId)
+    if (!sess) throw error
+    logMain('warn', `[session] 首次配置失败，重试代理 store=${storeId}: ${String((error as Error)?.message || error).slice(0, 160)}`)
+    const retry = configureProxy(sess, storeId)
+    sessionReady.set(storeId, retry)
+    await retry
+    try { await applyExtensionsToSession(storeId, sess) } catch { /* 已在上面的配置路径尝试过 */ }
+  }
   await restoreStoreSession(storeId)
 }
 
@@ -468,7 +571,7 @@ async function configureSession(sess: Session, storeId: string): Promise<void> {
   // UA 兜底（2026-10-16 浏览器审查 N-1）：没有档案（存量店/档案被删）也绝不暴露
   // `ShopPilot/x Electron/44` 痕迹——用与本机 Chromium 同版本的干净 Windows UA。
   const userAgent = profile?.user_agent || buildFallbackUserAgent(process.versions.chrome || '')
-  const langs = profile?.language ? `${profile.language},en-US` : undefined
+  const langs = acceptLanguageHeader(profile?.language)
   sess.setUserAgent(userAgent, langs)
   applyUserAgentClientHints(sess, userAgent)
   
@@ -568,13 +671,20 @@ async function configureSession(sess: Session, storeId: string): Promise<void> {
           return testDir
         }
         try {
-          const parent = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0]
+          const parent = BrowserWindow.getFocusedWindow()
+          const fallback = join(app.getPath('userData'), 'stores', storeId, 'downloads')
+          // 后台页/任务批量触发时不弹模态框：没有可见焦点窗口时直接落默认下载目录，
+          // 否则 showOpenDialogSync 会把整个主进程卡住直到有人来关窗口（2026-12-07 审查 P2）。
+          if (!parent || parent.isDestroyed() || !parent.isVisible()) {
+            mkdirSync(fallback, { recursive: true })
+            return fallback
+          }
           const options = {
             title: '选择图片保存文件夹（本批图片都会存到这里）',
-            defaultPath: imageFolder.dir || join(app.getPath('userData'), 'stores', storeId, 'downloads'),
+            defaultPath: imageFolder.dir || fallback,
             properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>
           }
-          const picked = parent ? dialog.showOpenDialogSync(parent, options) : dialog.showOpenDialogSync(options)
+          const picked = dialog.showOpenDialogSync(parent, options)
           return picked && picked[0] ? picked[0] : ''
         } catch (error) {
           logMain('warn', `[download] 图片保存文件夹选择失败 store=${storeId}: ${String((error as Error)?.message || error).slice(0, 160)}`)
@@ -615,13 +725,18 @@ async function configureSession(sess: Session, storeId: string): Promise<void> {
           return testDir
         }
         try {
-          const parent = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0]
+          const parent = BrowserWindow.getFocusedWindow()
+          const fallback = join(app.getPath('userData'), 'stores', storeId, 'downloads')
+          if (!parent || parent.isDestroyed() || !parent.isVisible()) {
+            mkdirSync(fallback, { recursive: true })
+            return fallback
+          }
           const options = {
             title: '选择视频保存文件夹（本批视频都会存到这里）',
-            defaultPath: blobVideoFolder.dir || join(app.getPath('userData'), 'stores', storeId, 'downloads'),
+            defaultPath: blobVideoFolder.dir || fallback,
             properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>
           }
-          const picked = parent ? dialog.showOpenDialogSync(parent, options) : dialog.showOpenDialogSync(options)
+          const picked = dialog.showOpenDialogSync(parent, options)
           return picked && picked[0] ? picked[0] : ''
         } catch (error) {
           logMain('warn', `[download] 视频保存文件夹选择失败 store=${storeId}: ${String((error as Error)?.message || error).slice(0, 160)}`)
@@ -803,10 +918,23 @@ async function configureSession(sess: Session, storeId: string): Promise<void> {
         videoFolderAsking = true
         void (async () => {
           try {
-            const parent = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0]
+            const parent = BrowserWindow.getFocusedWindow()
+            const fallback = join(app.getPath('userData'), 'stores', storeId, 'downloads')
+            if (!parent || parent.isDestroyed() || !parent.isVisible()) {
+              // 后台批量视频下载：不弹模态框，直接落默认下载目录（与图片同一策略）。
+              mkdirSync(fallback, { recursive: true })
+              videoFolder.dir = fallback
+              videoFolder.expiresAt = Date.now() + VIDEO_FOLDER_SESSION_MS
+              const entries = [...videoPendingNames.entries()]
+              videoPendingNames.clear()
+              videoFolderAsking = false
+              for (const [u, name] of entries) videoReissueNames.set(u, name)
+              for (const [u] of entries) sess.downloadURL(u)
+              return
+            }
             const result = await dialog.showOpenDialog(parent, {
               title: '选择视频保存文件夹（本批视频都会存到这里）',
-              defaultPath: videoFolder.dir || join(app.getPath('userData'), 'stores', storeId, 'downloads'),
+              defaultPath: videoFolder.dir || fallback,
               properties: ['openDirectory', 'createDirectory']
             })
             if (result.canceled || !result.filePaths?.length) {
@@ -894,13 +1022,14 @@ async function configureSession(sess: Session, storeId: string): Promise<void> {
   }
 
   // 浏览器扩展（本地解包，实验性）：必须在首次导航前加载；失败只标记扩展，不阻断店铺打开。
-  await proxyReady
+  // 不能放在 `await proxyReady` 之后：首次代理配置失败时 configureSession 会 reject，
+  // 扩展就永远没机会加载，之后修好代理复用同一 Session 也不会补（2026-12-07 审查 P2）。
   try {
     await applyExtensionsToSession(storeId, sess)
   } catch (error) {
     logMain('warn', `[extensions] 应用扩展失败 store=${storeId}: ${String((error as Error)?.message || error).slice(0, 160)}`)
   }
-
+  await proxyReady
 }
 
 /**
@@ -932,11 +1061,8 @@ function isDuplicateChallenge(storeId: string, sessionKey: string, webContentsId
   return false
 }
 
-/** 代理挑战判定：显式 isProxy，或响应头含 proxy-authenticate（Electron 30 无 isProxy 字段） */
 function looksLikeProxyChallenge(details: LoginDetails): boolean {
-  if (details.isProxy) return true
-  const rh = details.responseHeaders || {}
-  return Object.keys(rh).some(k => k.toLowerCase() === 'proxy-authenticate')
+  return isProxyAuthChallenge(details)
 }
 
 /** 为一个店铺处理认证挑战：代理挑战 → 注入绑定代理凭据；否则取消 */
@@ -1005,7 +1131,14 @@ function ensureGlobalLoginHandler(): void {
   ) => {
     event.preventDefault()
     const storeId = resolveStoreIdFromWebContents(webContents)
-    const loginDetails: LoginDetails = { ...details, isProxy: authInfo?.isProxy === true || details?.isProxy === true }
+    const loginDetails: LoginDetails = {
+      ...details,
+      // 保留三态：undefined（旧 Electron/拿不到）才允许回退响应头启发式；
+      // 明确 false 时绝不能再被 `=== true || ...` 抹掉（2026-12-07 审查 P1）。
+      isProxy: typeof authInfo?.isProxy === 'boolean'
+        ? authInfo.isProxy
+        : (typeof details?.isProxy === 'boolean' ? details.isProxy : undefined)
+    }
     logMain('info', `[login] app-level challenge resolved store=${String(storeId || '')} proxy=${looksLikeProxyChallenge(loginDetails)} url=${details.url}`)
     if (!storeId) { callback(); return }
     const sessionKey = String(webContents?.session?.partition || '<unknown-session>')
@@ -1038,7 +1171,7 @@ async function configureProxy(sess: Session, storeId: string): Promise<void> {
     }
 
     // 构建代理规则 - §4.3 不内嵌凭据（407 由 login 事件注入）
-    const proxyRules = `${binding.type}://${binding.host}:${binding.port}`
+    const proxyRules = `${binding.type}://${formatProxyHost(binding.host)}:${binding.port}`
     await sess.setProxy({ mode: 'fixed_servers', proxyRules })
   } catch (err) {
     logMain('error', `[proxy] setProxy 失败 store=${storeId}: ${String(err)}`)

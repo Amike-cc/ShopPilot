@@ -14,6 +14,7 @@ import { reconfigureProxy } from '../browser/session-manager'
 import { writeAudit } from '../services/audit-logger'
 import { acceptanceHooksEnabled } from '../services/acceptance-gate'
 import { sameProxyEndpoint } from '@shared/proxy-scope'
+import { isValidProxyHost, normalizeProxyHost } from './proxy-host'
 
 export type ProxyType = 'http' | 'https' | 'socks5'
 
@@ -65,7 +66,7 @@ function assertValidDraft(draft: ProxyDraft): void {
   if (!draft || !draft.host) throw new Error('PROXY_INVALID')
   if (!['http', 'https', 'socks5'].includes(draft.type)) throw new Error('PROXY_INVALID')
   if (!Number.isInteger(draft.port) || draft.port < 1 || draft.port > 65535) throw new Error('PROXY_INVALID')
-  if (Buffer.byteLength(String(draft.host), 'utf8') > 255) throw new Error('PROXY_INVALID')
+  if (!isValidProxyHost(draft.host)) throw new Error('PROXY_INVALID')
 }
 
 function assertCredentialField(value: string | null | undefined): void {
@@ -96,7 +97,7 @@ export function createProxy(draft: ProxyDraft, username?: string, password?: str
   db.transaction(() => {
     if (hasUser || hasPass) saveProxyCredentials(id, username ?? null, password ?? null)
     insert.run(
-      id, draft.type, draft.host, draft.port,
+      id, draft.type, normalizeProxyHost(draft.host), draft.port,
       (hasUser || hasPass) ? refs.usernameRef : null,
       (hasUser || hasPass) ? refs.passwordRef : null,
       draft.label ?? null, JSON.stringify(draft.tags || []),
@@ -125,7 +126,7 @@ export function createProxiesBatch(items: Array<{ draft: ProxyDraft; username?: 
       if (hasCredentials) saveProxyCredentials(id, item.username ?? null, item.password ?? null)
       db.prepare(`INSERT INTO proxies (id, type, host, port, username_ref, password_ref, label, tags_json, expires_at, status, last_ip, last_latency_ms, last_checked_at, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', NULL, NULL, NULL, ?, ?)`)
-        .run(id, item.draft.type, item.draft.host, item.draft.port, hasCredentials ? refs.usernameRef : null, hasCredentials ? refs.passwordRef : null,
+        .run(id, item.draft.type, normalizeProxyHost(item.draft.host), item.draft.port, hasCredentials ? refs.usernameRef : null, hasCredentials ? refs.passwordRef : null,
           item.draft.label ?? null, JSON.stringify(item.draft.tags || []), item.draft.expiresAt ?? null, now, now)
       createdIds.push(id)
     }
@@ -155,7 +156,7 @@ export async function updateProxy(
 
   const merged: ProxyDraft = {
     type: (patch.type ?? existing.type) as ProxyType,
-    host: patch.host ?? existing.host,
+    host: normalizeProxyHost(patch.host ?? existing.host),
     port: patch.port ?? existing.port,
     label: patch.label !== undefined ? patch.label : existing.label ?? undefined,
     tags: patch.tags ?? existing.tags,
@@ -337,7 +338,7 @@ function connectHttpProxy(draft: ProxyDraft, target: URL, timeoutMs: number, cre
     const proxyAuth = proxyAuthHeader(credentials)
     if (draft.type === 'http' && target.protocol === 'http:') {
       const req = httpRequest({
-        method: 'GET', host: draft.host, port: draft.port,
+        method: 'GET', host: normalizeProxyHost(draft.host), port: draft.port,
         path: target.toString(), headers: { Host: target.host, Connection: 'close', Accept: 'application/json', ...(proxyAuth ? { 'Proxy-Authorization': proxyAuth } : {}) },
         agent: false
       }, res => {
@@ -351,8 +352,8 @@ function connectHttpProxy(draft: ProxyDraft, target: URL, timeoutMs: number, cre
       return
     }
     const raw = draft.type === 'https'
-      ? tlsConnect({ host: draft.host, port: draft.port, servername: draft.host, rejectUnauthorized: true })
-      : connect({ host: draft.host, port: draft.port })
+      ? tlsConnect({ host: normalizeProxyHost(draft.host), port: draft.port, servername: normalizeProxyHost(draft.host), rejectUnauthorized: true })
+      : connect({ host: normalizeProxyHost(draft.host), port: draft.port })
     raw.setTimeout(timeoutMs, () => raw.destroy(new Error('PROXY_TIMEOUT')))
     raw.once('error', reject)
     let tunnelStarted = false
@@ -386,7 +387,7 @@ function connectHttpProxy(draft: ProxyDraft, target: URL, timeoutMs: number, cre
 function connectSocks5Proxy(draft: ProxyDraft, target: URL, timeoutMs: number, credentials?: { username?: string; password?: string }): Promise<{ status: number; body: string }> {
   assertSocks5Fields(credentials, target.hostname)
   return new Promise((resolve, reject) => {
-    const raw = connect({ host: draft.host, port: draft.port })
+    const raw = connect({ host: normalizeProxyHost(draft.host), port: draft.port })
     raw.setTimeout(timeoutMs, () => raw.destroy(new Error('PROXY_TIMEOUT')))
     raw.once('error', reject)
     let stage: 'greeting' | 'auth' | 'connect' = 'greeting'

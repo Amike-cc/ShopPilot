@@ -1,4 +1,4 @@
-# ShopPilot 0.9.79 变更说明（指纹噪声补漏、监控状态对齐与 12-06 审查 P1 收口）
+﻿# ShopPilot 0.9.79 变更说明（指纹噪声补漏、监控状态对齐与 12-06 审查 P1 收口）
 
 > **构建标签：INTERNAL_BUILD** — 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。
 ## 本次更新
@@ -22,12 +22,23 @@
 - **指纹注入完整性**：Worker 启动拦截、document-start 安装失败可重试、`Runtime.evaluate` 的 `exceptionDetails` 留痕、debugger 回调内数据库读取容错；同一标签重复注册时先摘掉旧的 `dom-ready` / `did-navigate` / `detach` 监听，避免每次导航被多个闭包重复探测与注入。
 - **验收防线**：验收隔离单测改为按“启动调用 + 真实参数”扫描 `tools/**`；m2 阶段 1 固定源码运行器，避免生产包假失败；经营采集临时目录清理加 tmpdir 前缀校验。
 - **经营总览 / 通知 / 客服读数**：总览只认当前窗口的采集记录；客服未读在停止监控后保留最后读数并标注暂停；通知中心按店铺展开未读。
+- **代理凭据不再被站点 401 骗取（安全）**：认证挑战以 Electron 的 `authInfo.isProxy` 三态为准；站点自己返回 `Proxy-Authenticate` 且 `isProxy=false` 时绝不注入代理账号密码（此前会作为 Origin 凭据发给该站点）。
+- **UA-CH 请求头贴近真 Chrome**：低熵三项照常；架构/位数/完整版本/平台版本/wow64 等高熵头只在该源站 `Accept-CH` 明确索取且 HTTPS 时发送，不再每个请求全量伪造。
+- **会话导出/导入前先等代理与指纹就绪**：后台页首次导航前先完成 Session/代理配置与 document-start 钩子安装，避免平台 origin 在宿主 IP/宿主指纹下被打开一次。
+- **窗口大于档案屏幕时不再出现不可能几何**：`screen.width/height` 以当前窗口外框为下限实时抬高；环境校验用同一口径并在抬高时明确提示（建议缩小窗口或换更大的屏幕档案）。
+- **WebGL `readPixels` 也加店铺噪声**：仅对常见的 RGBA/UNSIGNED_BYTE、≤1M 像素读取加 ±1 确定性噪声，补上“绕过 2D canvas 直接读 WebGL 像素”的跨店关联路径。
+- **IPv6 代理可用**：创建/批量导入时校验主机名，IPv6 进 `proxyRules` 自动加方括号，避免体检通过但开店 `setProxy` 才失败。
+- **代理首次失败可恢复**：失败的 Session 配置不再永久缓存 rejection；再次打开会重配代理。扩展加载不再被代理失败连坐，开店失败时店铺状态从“启动中”收口为代理错误/离线。
+- **语言列表不再重复**：档案语言是 `en-US` 时，`navigator.languages` 与 `Accept-Language` 不再出现 `en-US,en-US`。
+- **主进程环境字段校验**：语言、分辨率、色深、核数、WebGL 字符串在 IPC 入口统一校验（表单可被绕过）；UA 只接受桌面 Chrome/Chromium，拒绝 Edge/Opera/iOS Chrome（UA-CH brands 会对不上）。
+- **改指纹不再打断后台任务**：刷新运行时指纹只 reload 用户当前活动标签，后台采集页/客服监控页/独立窗口不跟着刷新。
+- **后台批量下载不再卡住主进程**：没有可见焦点窗口时不弹同步目录选择框，直接落店铺默认下载目录。
 
 ## 验证
 
 - `pnpm typecheck` / `pnpm typecheck:tests`：0 error。
 - `pnpm lint:ci`：0 error / 1014 warnings（预算 1145）。
-- `pnpm test`：**172 文件 / 1795 用例全绿**（新增 2 条 OffscreenCanvas 行为用例）。
+- `pnpm test`：**177 文件 / 1817 用例全绿**（新增 OffscreenCanvas/WebGL readPixels/UA-CH 等行为用例）。
 - `git diff --check`：干净。
 - **未做**：代码签名、打包态 CDP 全量验收、四家平台真实账号全链路验收。原定独立验收方 zcode 本轮因模型账户余额不足未能执行，以上为开发侧本地门禁结果。
 

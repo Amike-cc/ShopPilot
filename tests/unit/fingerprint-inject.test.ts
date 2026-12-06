@@ -22,7 +22,7 @@ vi.mock('../../apps/desktop/src/main/db/database', () => ({
 }))
 vi.mock('../../apps/desktop/src/main/services/logger', () => ({ logMain: vi.fn() }))
 
-import { buildAppliedProbeScript, buildInjectScript, buildWorkerInjectScript, platformFromUa, registerFingerprintTarget, unregisterFingerprintTarget, waitForFingerprintReady } from '../../apps/desktop/src/main/browser/fingerprint-injector'
+import { buildAppliedProbeScript, buildInjectScript, buildWorkerInjectScript, parseUaClientHints, platformFromUa, registerFingerprintTarget, unregisterFingerprintTarget, waitForFingerprintReady } from '../../apps/desktop/src/main/browser/fingerprint-injector'
 
 /**
  * 指纹注入脚本的回归网（2026-10-16 审查）。
@@ -118,6 +118,14 @@ function offscreenStub(pixels: number[]) {
 }
 
 describe('注入脚本真跑：值改对了，而且不像被改过', () => {
+  it('Edge/Opera/iOS Chrome 不伪造 Google Chrome 品牌（宁可如实报告未生效）', () => {
+    expect(parseUaClientHints(PROFILE.userAgent)?.brands.map(b => b.brand)).toContain('Google Chrome')
+    for (const token of ['Edg', 'OPR', 'CriOS']) {
+      const ua = PROFILE.userAgent.replace('Chrome/152.0.0.0', `${token}/152.0.0.0`)
+      expect(parseUaClientHints(ua)).toBeNull()
+    }
+  })
+
   it('覆盖 navigator 关键字段，并与 UA 自洽', () => {
     const { navigator } = runScript(PROFILE)
     expect(navigator.userAgent).toBe(PROFILE.userAgent)
@@ -296,6 +304,45 @@ describe('canvas 噪声：同店稳定、跨店不同（审查 P0 的去匿名�
     for (const d of diffs) expect(Math.abs(d)).toBe(1)
   })
 
+  it('档案屏幕小于当前窗口时按窗口外框抬高（不能出现窗口比屏幕大）', () => {
+    const windowStub = { outerWidth: 1920, outerHeight: 1040, innerWidth: 1400, innerHeight: 900 }
+    const screenStub = {} as Record<string, unknown>
+    const navigatorStub = {} as Record<string, unknown>
+    const script = buildInjectScript({ ...PROFILE, screenWidth: 1366, screenHeight: 768 } as never)
+    delete (globalThis as unknown as Record<string, unknown>).__fpReady
+    new Function('navigator', 'screen', 'window', script)(navigatorStub, screenStub, windowStub)
+    expect(screenStub.width).toBe(1920)
+    expect(screenStub.height).toBe(1040)
+    expect(screenStub.availWidth).toBe(1920)
+    expect(Number(screenStub.availHeight)).toBeLessThanOrEqual(1040)
+    expect(Number(screenStub.availHeight)).toBeGreaterThanOrEqual(900)
+  })
+
+  it('WebGL readPixels 也按店铺噪声（RGBA/UNSIGNED_BYTE，幅度 ±1、连续读取稳定）', () => {
+    const PIXELS = Array.from({ length: 256 }, (_, i) => (i * 7) % 256)
+    const base = Uint8ClampedArray.from(PIXELS)
+    const read = (seed: number): number[] => {
+      class FakeGL {
+        readPixels(_x: number, _y: number, _w: number, _h: number, format: number, type: number, pixels: Uint8Array) {
+          if (format === 6408 && type === 5121) pixels.set(base)
+        }
+      }
+      runScript({ ...PROFILE, noiseSeed: seed }, { WebGLRenderingContext: FakeGL } as never)
+      const gl = new FakeGL()
+      const out = new Uint8Array(256)
+      gl.readPixels(0, 0, 16, 4, 6408, 5121, out)
+      return Array.from(out)
+    }
+    const first = read(424242)
+    const second = read(424242)
+    expect(second).toEqual(first)
+    const diffs = first.map((v, i) => v - base[i]).filter(d => d !== 0)
+    expect(diffs.length).toBeGreaterThan(0)
+    expect(diffs.length).toBeLessThanOrEqual(4)
+    for (const d of diffs) expect(Math.abs(d)).toBe(1)
+    expect(read(999999)).not.toEqual(first)
+  })
+
   it('音频同样接上了噪声（getChannelData / getFloatFrequencyData）', () => {
     const script = buildInjectScript({ ...PROFILE, noiseSeed: 7 } as never)
     expect(script).toContain('getChannelData')
@@ -462,6 +509,14 @@ describe('Worker 内环境注入（2026-12-05 审查：风控会拿 Worker 里�
     expect((navigator as { hardwareConcurrency?: unknown }).hardwareConcurrency).toBeUndefined()
     expect((navigator as { deviceMemory?: unknown }).deviceMemory).toBeUndefined()
   })
+
+  it('语言列表与 Accept-Language 同口径：en-US 不再重复（主线程/Worker 一致）', () => {
+    const en = { ...PROFILE, language: 'en-US' }
+    const main = runScript(en)
+    expect(main.navigator.languages).toEqual(['en-US'])
+    const { navigator } = runWorkerScript(en)
+    expect(navigator.languages).toEqual(['en-US'])
+  })
 })
 
 describe('接线：失败要留痕、硬编码要消失', () => {
@@ -472,7 +527,7 @@ describe('接线：失败要留痕、硬编码要消失', () => {
 
   it('availHeight 不再硬编码 - 40', () => {
     expect(INJECTOR).not.toContain('P.screenHeight - 40')
-    expect(INJECTOR).toContain('Math.max(1, P.screenHeight - taskbar)')
+    expect(INJECTOR).toContain('Math.max(1, screenHeight() - taskbar)')
   })
 })
 
@@ -550,8 +605,8 @@ describe('注入时机：走 CDP document-start，而不是等 dom-ready', () =>
 
     // 探测脚本必须真的按档案里的哨兵字段判断（核数/语言/屏幕），而不是恒真
     const probe = buildAppliedProbeScript({ ...PROFILE, hardwareConcurrency: 4, language: 'ja-JP', screenWidth: 1440, screenHeight: 900 } as never)
-    const applied = new Function('navigator', 'screen', `return ${probe}`)({ userAgent: PROFILE.userAgent, hardwareConcurrency: 4, language: 'ja-JP' }, { width: 1440, height: 900 })
-    const notApplied = new Function('navigator', 'screen', `return ${probe}`)({ userAgent: 'HostUA/1.0', hardwareConcurrency: 8, language: 'zh-CN' }, { width: 1920, height: 1080 })
+    const applied = new Function('navigator', 'screen', 'window', `return ${probe}`)({ userAgent: PROFILE.userAgent, hardwareConcurrency: 4, language: 'ja-JP' }, { width: 1440, height: 900 }, { outerWidth: 0, outerHeight: 0 })
+    const notApplied = new Function('navigator', 'screen', 'window', `return ${probe}`)({ userAgent: 'HostUA/1.0', hardwareConcurrency: 8, language: 'zh-CN' }, { width: 1920, height: 1080 }, { outerWidth: 0, outerHeight: 0 })
     expect(applied).toBe(true)
     expect(notApplied).toBe(false)
 

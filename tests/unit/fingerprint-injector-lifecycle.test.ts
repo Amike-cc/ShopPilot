@@ -49,6 +49,7 @@ interface FakeWcState {
   /** dom-ready 探测脚本（buildAppliedProbeScript 产物）的执行次数 */
   appliedProbes: number
   domReadyListeners: number
+  reloadCalls: number
 }
 
 function createFakeWebContents(
@@ -63,13 +64,16 @@ function createFakeWebContents(
     injections: 0,
     probes: 0,
     appliedProbes: 0,
-    domReadyListeners: 0
+    domReadyListeners: 0,
+    reloadCalls: 0
   }
   const listeners = new Map<string, Set<unknown>>()
   const wc = {
     id,
     isDestroyed: () => state.destroyed,
     isCrashed: () => false,
+    isLoading: () => false,
+    reload: vi.fn(() => { state.reloadCalls++ }),
     getURL: () => 'https://example.invalid/page',
     executeJavaScript: vi.fn((script: string) => {
       // 三类脚本分开计数：collectActualValues 的实测探针、dom-ready 的"是否已生效"探测、注入脚本本体。
@@ -199,6 +203,25 @@ describe('指纹注入目标生命周期', () => {
     const removeCalls = state.sentCommands.filter(cmd => cmd.method === 'Page.removeScriptToEvaluateOnNewDocument')
     expect(removeCalls).toHaveLength(1)
     expect((removeCalls[0].params as { identifier?: string }).identifier).toBe('script-203')
+  })
+
+  it('d) 改环境只刷新活动标签，后台/监控页不跟着 reload（不打断任务）', async () => {
+    process.env.SHOPILOT_DISABLE_CDP_FP = '1'
+    mocks.profileRow = { user_agent: 'UA', language: 'zh-CN', timezone: 'Asia/Shanghai', screen_width: 1920, screen_height: 1080 }
+    const visible = createFakeWebContents(401)
+    const background = createFakeWebContents(402)
+    registerFingerprintTarget('store-d', 'tab-visible', visible.wc)
+    registerFingerprintTarget('store-d', 'bg-collect', background.wc)
+    setFingerprintTargetActive('store-d', 'tab-visible', true)
+    setFingerprintTargetActive('store-d', 'bg-collect', false)
+    await flushAsync()
+
+    await refreshFingerprintTargets('store-d', { reload: true })
+    await flushAsync()
+    expect(visible.state.reloadCalls).toBe(1)
+    expect(background.state.reloadCalls).toBe(0)
+    unregisterFingerprintTarget('store-d', 'tab-visible')
+    unregisterFingerprintTarget('store-d', 'bg-collect')
   })
 
   it('c) 多注册方（标签页 + 客服 webview + 后台页）共存互不干扰', async () => {

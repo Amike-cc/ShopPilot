@@ -1,4 +1,4 @@
-# ShopPilot 电商浏览器
+﻿# ShopPilot 电商浏览器
 
 > **Agent 当前形态（2026-10-17）**：Agent 是普通文字聊天助手，不具备店铺、网页、浏览器、工作台任务、Job、文件或系统设置操作能力。聊天模型只接收脱敏后的对话内容，不提供工具调用；旧 Agent 操作 IPC 在 Main 中拒绝。模型统一在「AI 配置」管理，Agent 不提供独立模型/操作设置。工作台原有的手动任务和浏览器功能保持独立可用。
 
@@ -7,7 +7,7 @@
 ## 项目状态
 
 **版本**: v0.9.79 · **构建标签**: `INTERNAL_BUILD`（未做代码签名，§21.5）
-**本地门禁**（2026-12-07 工作区实测）：`pnpm typecheck` / `pnpm typecheck:tests` 0 error；`pnpm lint:ci` 0 error / 1014 warnings（预算 1145）；`pnpm test` **172 文件 / 1795 用例全绿**；`git diff --check` 干净。
+**本地门禁**（2026-12-07 工作区实测）：`pnpm typecheck` / `pnpm typecheck:tests` 0 error；`pnpm lint:ci` 0 error / 1014 warnings（预算 1145）；`pnpm test` **177 文件 / 1817 用例全绿**；`git diff --check` 干净。
 **商用边界**：Windows 桌面，国内四家平台（拼多多 / 微信小店 / 快手小店 / 抖店）+「其他」自定义平台。生产构建关闭验收钩子；未签名产物不得对外分发。时区/语言尚未与代理出口国家联动，WebRTC 只做了 `disable_non_proxied_udp` 策略、没有页面内泄漏体检。
 **最近审查**：[COMMERCIAL_READINESS_2026-12-07.md](./docs/COMMERCIAL_READINESS_2026-12-07.md)（商用差距与下一步）、[CODE_REVIEW_2026-12-06.md](./docs/CODE_REVIEW_2026-12-06.md)（P1 已修）、[CODE_REVIEW_2026-11-29.md](./docs/CODE_REVIEW_2026-11-29.md)、[STATUS_REPORT.md](./docs/STATUS_REPORT.md)（历史明细）。
 

@@ -809,7 +809,19 @@ export async function registerWebview(
     }
   }
 
-  await waitForSessionReady(storeId)
+  try {
+    await waitForSessionReady(storeId)
+  } catch (error) {
+    // 代理不可用等首次配置失败时，openStoreBrowser 已把店铺标成 LAUNCHING；
+    // 不在这里收口，界面会永远停在“启动中”（2026-12-07 审查 P2）。
+    try {
+      if (getStore(storeId)?.status === StoreStatus.LAUNCHING) {
+        const message = String((error as Error)?.message || error)
+        updateStoreStatus(storeId, /proxy|PROXY/.test(message) ? StoreStatus.PROXY_ERROR : StoreStatus.OFFLINE)
+      }
+    } catch { /* 店铺已删除 */ }
+    throw error
+  }
   attachGuestWebContents(tab, guest)
   const currentUrl = guest.getURL() || 'about:blank'
   // 只有"新建的空 guest 即将首次导航"才需要等钩子；重挂一个已经加载过真实页面的 guest

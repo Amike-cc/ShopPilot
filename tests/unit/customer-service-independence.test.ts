@@ -57,7 +57,8 @@ describe('2026-12-05 审查：通知直达、快捷键不穿透、提示可见�
   })
 
   it('监控启停以 IPC 实际结果同步界面（渲染层重载或“已启动不再广播”时不会误标暂停）', () => {
-    expect(SERVICE).toContain('else ws.customerMonitorActive = active')
+    expect(SERVICE).toContain('const actual = (result.data as { active?: unknown } | null)?.active')
+    expect(SERVICE).toContain("typeof actual === 'boolean' ? actual : active")
   })
 
   it('客服工作区打开时经营浏览器的键盘快捷键不穿透（Ctrl+W/R/L、Ctrl+1-9、Esc 都会作用到背后的标签）', () => {

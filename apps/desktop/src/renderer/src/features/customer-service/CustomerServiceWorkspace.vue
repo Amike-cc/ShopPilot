@@ -235,9 +235,12 @@ async function applyMonitorActive(active: boolean): Promise<void> {
   try {
     const result = await bridge.customerService.setMonitorActive(active)
     if (!result?.ok) ws.toast(`客服监控${active ? '启动' : '停止'}失败：${result?.error?.message || '未知原因'}`, 'error')
-    // 进程内事件可能早于本次订阅（渲染层重载）或因为"已经启动"而不再广播：
-    // 以 IPC 的实际结果为准同步一次，避免界面把正在跑的监控标成已暂停。
-    else ws.customerMonitorActive = active
+    // 进程内事件可能早于本次订阅（渲染层重载）或因为"已经启动/锁定"而不再广播：
+    // 以 IPC 返回的**实际** getActive() 为准，而不是请求值（2026-12-07 逐帧审查）。
+    else {
+      const actual = (result.data as { active?: unknown } | null)?.active
+      ws.customerMonitorActive = typeof actual === 'boolean' ? actual : active
+    }
   } catch {
     ws.toast(`客服监控${active ? '启动' : '停止'}失败`, 'error')
   }

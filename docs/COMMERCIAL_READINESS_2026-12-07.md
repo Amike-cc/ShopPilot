@@ -1,4 +1,4 @@
-# ShopPilot 商用化评估与下一步（2026-12-07）
+﻿# ShopPilot 商用化评估与下一步（2026-12-07）
 
 > **范围**：本文件只回答一个问题——按“电商指纹浏览器 + 多平台聚合”的商用标准，当前还差什么。
 > 不是功能宣传页，也不替代真机验收。代码事实以当前工作区（v0.9.79）为准。
@@ -22,6 +22,22 @@
 | `--user-data-dir` 边界 | `index.ts` | 相对路径转绝对、空值 fail-closed、多个同名参数取最后一个；不再静默回落真实数据目录。 |
 | 指纹注入 Worker/iframe 覆盖 | `fingerprint-injector.ts` | Worker 启动拦截、document-start 失败可重试、`exceptionDetails` 留痕、debugger 回调数据库读取容错。 |
 | 重复注册监听泄漏 | `fingerprint-injector.ts` | 同一 `(storeId, tabId)` 重复注册时先彻底注销旧目标，摘掉 `dom-ready` / `did-navigate` / `detach` 监听，避免每次导航被多个闭包重复探测与注入；单测断言监听数量不增长。 |
+
+### 2. 12-07 深审补充修复（独立子审查发现，均已代码修复 + 单测）
+
+| 项 | 位置 | 说明 |
+|---|---|---|
+| 代理凭据被站点 401 骗取 | `session-manager.ts`、`proxy-challenge.ts` | 以 `authInfo.isProxy` 三态为准；站点伪造 `Proxy-Authenticate` 时不再注入代理账号密码。 |
+| UA-CH 高熵头全量伪造 | `session-manager.ts` | 高熵提示只在源站 `Accept-CH` 索取且 HTTPS 时发送；低熵三项保持每请求发送。 |
+| 导出/导入先于代理与指纹就绪 | `session-storage.ts` | 后台页首次导航前等待 Session/代理与 document-start 钩子完成，避免平台 origin 在宿主环境下被打开。 |
+| 窗口大于档案屏幕 | `fingerprint-injector.ts` | 屏幕值以窗口外框为下限实时抬高；环境校验同口径并提示“档案屏幕小于窗口”。 |
+| WebGL 像素可绕过噪声 | `fingerprint-injector.ts` | 主线程与 Worker 的 `readPixels` 增加 RGBA/UNSIGNED_BYTE、≤1M 像素的 ±1 确定性噪声。 |
+| IPv6 代理体检通过但开店失败 | `proxy-manager.ts`、`proxy-host.ts` | 校验主机名并统一归一化；IPv6 进 `proxyRules` 自动加方括号。 |
+| 代理一次失败永久卡住 Session | `session-manager.ts`、`window-browser-core.ts` | 失败配置可重试；扩展加载不被代理失败连坐；开店失败状态收口为代理错误/离线。 |
+| 语言列表重复 `en-US` | `browser-language.ts` | `navigator.languages` 与 `Accept-Language` 共用同一口径，英文主语言不再重复。 |
+| 主进程环境字段缺少校验 | `profile-validation.ts` | 语言/分辨率/色深/核数/WebGL 字符串在 IPC 入口校验；UA 只接受桌面 Chrome/Chromium。 |
+| 改指纹打断后台任务 | `fingerprint-injector.ts` | 只 reload 活动标签；后台采集/监控/独立窗口下次导航生效。 |
+| 后台批量下载阻塞主进程 | `session-manager.ts` | 无可见焦点窗口时不弹同步目录框，落默认下载目录。 |
 | 验收隔离防线 | `tests/unit/acceptance-isolation.test.ts` | 改为按“启动调用 + 真实参数”扫描 `tools/**`，不再因文件里没写 userData 字样而静默放过裸启动脚本。 |
 
 ### 2. 本地门禁（2026-12-07）
@@ -31,9 +47,9 @@
 | `pnpm run typecheck` | 0 error |
 | `pnpm run typecheck:tests` | 0 error |
 | `pnpm run lint:ci` | 0 error / 1014 warnings（预算 1145） |
-| `pnpm test` | 172 文件 / 1795 用例（本轮新增 2 条 Offscreen 行为测试） |
+| `pnpm test` | 177 文件 / 1817 用例全绿（本轮新增 OffscreenCanvas / WebGL readPixels / UA-CH / 代理校验等行为用例） |
 | `git diff --check` | 干净 |
-| `pnpm build` | 见本轮交付日志 |
+| `pnpm build` | 通过（electron-vite build，2026-12-07） |
 
 以上只能证明**本地逻辑与构建**，不能证明真实平台风控、代理链路、打包安装与真实账号流程。
 
@@ -106,6 +122,8 @@
 - 没有改平台采集锚点、没有新增平台、没有动代理计费/账号体系。
 - 没有做代码签名、没有发版上传；`package.json` 只升到 `0.9.79` 作为本轮工作区版本。
 - 没有替老板做“要不要收费/怎么收费/采集哪些数据”的商业决定。
+- **仍未修（已知）**：`Intl.DateTimeFormat().resolvedOptions().locale` 仍跟随宿主而非档案语言（需要更完整的 locale 注入，风险高于本轮范围）；`window.open` 一律转标签页、没有 opener，OAuth/SSO 弹窗仍可能不兼容；OOPIF 与 Service Worker 的指纹覆盖需要真机复验；浏览器内核版本仍单一。
+
 
 ---
 

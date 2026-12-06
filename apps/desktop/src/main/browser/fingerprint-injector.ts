@@ -15,6 +15,7 @@ import { getDatabase } from '../db/database'
 import { logMain } from '../services/logger'
 import { hashSeed } from '../stores/profile-seed'
 import type { ProfileVerifyItem } from '../stores/profile-manager'
+import { acceptLanguages } from '@shared/browser-language'
 
 interface FpOverrides {
   userAgent: string | null
@@ -49,6 +50,8 @@ interface TabReg {
   onNavigated?: () => void
   /** 调试器 detach 监听（注销时必须摘掉） */
   onDebuggerDetach?: () => void
+  /** 已注销：在途安装/回调看到后必须停止，不能再往这个 WebContents 登记脚本 */
+  disposed?: boolean
   /** Worker / 子框架启动拦截的调试器消息监听（注销时要摘掉） */
   onDebuggerMessage?: (event: unknown, method: string, params: any, sessionId?: string) => void
 }
@@ -70,6 +73,10 @@ export function parseUaClientHints(ua: string): {
   mobile: boolean
   platform: string
 } | null {
+  // Edge/Opera/iOS Chrome 的 UA 里也带 Chrome/<版本>，但它们的 UA-CH brands 不是
+  // Google Chrome；引擎又是 Chromium/Electron，无法真实模拟这些品牌。
+  // 返回 null 让上层如实记录“UA-CH 未生效”，而不是伪造一份 Chrome 品牌清单。
+  if (/(?:Edg|EdgA|EdgiOS|OPR|OPT|CriOS|FxiOS|Brave)\//i.test(ua)) return null
   const chromeMatch = ua.match(/Chrome\/(\d+)\.(\d+)\.(\d+)\.(\d+)/)
   if (!chromeMatch) return null
   const major = chromeMatch[1]
@@ -157,16 +164,16 @@ export function buildInjectScript(o: FpOverrides): string {
     // 平台名与高熵常量都从 UA 推，保证 navigator.platform / userAgentData / sec-ch-ua-platform 三者同源
     platform: platformFromUa(o.userAgent),
     highEntropy: highEntropyConstants(o.userAgent),
-    // 与 Session 层 Accept-Language 用**同一个列表**（session-manager 发的是 `${language},en-US`）：
+    // 与 Session 层 Accept-Language 用**同一个列表**（见 @shared/browser-language）：
     // 界面里 navigator.languages 只有一个元素时，一句比对就能发现环境被改写（2026-10-16 审查 P2）
-    languages: o.language ? [o.language, 'en-US'] : null,
+    languages: acceptLanguages(o.language),
     // deviceMemory 没有档案字段：按核心数给一个自洽值（Chromium 只暴露 0.25/0.5/1/2/4/8）
     deviceMemory: o.hardwareConcurrency && o.hardwareConcurrency >= 8 ? 8 : (o.hardwareConcurrency ? 4 : null)
   }
   return `(() => {
   // 状态只存在本次脚本闭包里，不在 Navigator 上挂 Symbol/自有属性。
   // 真实页面使用 document-start 单次注入；兜底路径由主进程保证监听器幂等。
-  const state = { masked: new WeakMap(), canvas: false, canvasGet: null, offscreen: false, offscreenGet: null, audio: false, audioSeen: new WeakMap(), analyser: false, webgl: new WeakSet() };
+  const state = { masked: new WeakMap(), canvas: false, canvasGet: null, offscreen: false, offscreenGet: null, webglReadPixels: new WeakSet(), audio: false, audioSeen: new WeakMap(), analyser: false, webgl: new WeakSet() };
   const P = ${JSON.stringify(payload)};
   // Chromium 只暴露 0.25/0.5/1/2/4/8 这几档，越界的值本身就是特征
   const clampDeviceMemory = (v) => [0.25, 0.5, 1, 2, 4, 8].includes(v) ? v : 8;
@@ -204,15 +211,21 @@ export function buildInjectScript(o: FpOverrides): string {
     if (P.deviceMemory) define(navigatorTarget, 'deviceMemory', () => clampDeviceMemory(P.deviceMemory), 'get deviceMemory');
     if (P.platform) define(navigatorTarget, 'platform', () => P.platform, 'get platform');
     if (P.screenWidth) {
-      define(screenTarget, 'width', () => P.screenWidth, 'get width');
-      define(screenTarget, 'availWidth', () => P.screenWidth, 'get availWidth');
+      // 物理约束：窗口不可能比屏幕还大。档案屏幕可能小于本机当前窗口（例如档案选了
+      // 1366×768、窗口是 1400×900），直接报档案值会让页面看到 innerWidth > screen.width
+      // 这种不可能几何（2026-12-07 审查 P1）。这里以窗口外框为下限实时抬高，
+      // 既能通过"屏幕不小于窗口"的常规检查，也随窗口缩放保持一致。
+      const screenWidth = () => Math.max(P.screenWidth, Number(window.outerWidth) || 0);
+      define(screenTarget, 'width', screenWidth, 'get width');
+      define(screenTarget, 'availWidth', screenWidth, 'get availWidth');
     }
     if (P.screenHeight) {
-      define(screenTarget, 'height', () => P.screenHeight, 'get height');
+      const screenHeight = () => Math.max(P.screenHeight, Number(window.outerHeight) || 0);
+      define(screenTarget, 'height', screenHeight, 'get height');
       // 任务栏高度不再硬编码 40：按屏幕高度给一档自洽值并 clamp（<40 的屏幕曾算出负数，
       // 一行断言就能检出 —— 2026-10-16 审查 P2），同时补齐 availTop/availLeft
       const taskbar = P.screenHeight >= 900 ? 48 : 40;
-      define(screenTarget, 'availHeight', () => Math.max(1, P.screenHeight - taskbar), 'get availHeight');
+      define(screenTarget, 'availHeight', () => Math.max(1, screenHeight() - taskbar), 'get availHeight');
       define(screenTarget, 'availTop', () => 0, 'get availTop');
       define(screenTarget, 'availLeft', () => 0, 'get availLeft');
     }
@@ -511,6 +524,28 @@ export function buildInjectScript(o: FpOverrides): string {
             }, 'convertToBlob'), writable: true, configurable: true });
           } catch (e) {}
         }
+        // WebGL 像素读取：风控可以跳过 2D canvas，直接渲染 shader 后 readPixels 取哈希。
+        // 只对 RGBA/UNSIGNED_BYTE 且不超过 1M 像素的常见指纹读取加 ±1 噪声，
+        // 避免影响正常的图像处理/截图功能（2026-12-07 审查 P1）。
+        const patchReadPixels = (proto) => {
+          if (!proto || state.webglReadPixels.has(proto)) return;
+          const origRead = proto.readPixels;
+          if (typeof origRead !== 'function') return;
+          try {
+            Object.defineProperty(proto, 'readPixels', { value: mask(function () {
+              const out = origRead.apply(this, arguments);
+              try {
+                const format = arguments[4], type = arguments[5], pixels = arguments[6];
+                if (pixels && pixels.length > 0 && pixels.length <= 4 * 1024 * 1024 &&
+                  format === 6408 && type === 5121) perturb(pixels);
+              } catch (e) {}
+              return out;
+            }, 'readPixels'), writable: true, configurable: true });
+            state.webglReadPixels.add(proto);
+          } catch (e) {}
+        };
+        if (typeof WebGLRenderingContext !== 'undefined') patchReadPixels(WebGLRenderingContext.prototype);
+        if (typeof WebGL2RenderingContext !== 'undefined') patchReadPixels(WebGL2RenderingContext.prototype);
         if (typeof AudioBuffer !== 'undefined' && AudioBuffer.prototype && !state.audio) {
           const origChannel = AudioBuffer.prototype.getChannelData;
           try {
@@ -575,7 +610,7 @@ export function buildWorkerInjectScript(o: FpOverrides): string {
   const payload = {
     userAgent: o.userAgent,
     language: o.language,
-    languages: o.language ? [o.language, 'en-US'] : null,
+    languages: acceptLanguages(o.language),
     platform: platformFromUa(o.userAgent),
     hardwareConcurrency: o.hardwareConcurrency,
     deviceMemory: o.hardwareConcurrency && o.hardwareConcurrency >= 8 ? 8 : (o.hardwareConcurrency ? 4 : null),
@@ -685,6 +720,28 @@ export function buildWorkerInjectScript(o: FpOverrides): string {
       }
       return data;
     };
+    // Worker 里同样要覆盖 WebGL readPixels：主线程加了噪声、Worker 不加，
+    // 风控在 Worker 里跑一次 shader 哈希就能拿到跨店相同的真值。
+    try {
+      const patched = new WeakSet();
+      const patchRead = (proto) => {
+        if (!proto || patched.has(proto)) return;
+        const origRead = proto.readPixels;
+        if (typeof origRead !== 'function') return;
+        Object.defineProperty(proto, 'readPixels', { value: mask(function () {
+          const out = origRead.apply(this, arguments);
+          try {
+            const format = arguments[4], type = arguments[5], pixels = arguments[6];
+            if (pixels && pixels.length > 0 && pixels.length <= 4 * 1024 * 1024 &&
+              format === 6408 && type === 5121) perturb(pixels);
+          } catch (e) {}
+          return out;
+        }, 'readPixels'), writable: true, configurable: true });
+        patched.add(proto);
+      };
+      if (typeof WebGLRenderingContext !== 'undefined') patchRead(WebGLRenderingContext.prototype);
+      if (typeof WebGL2RenderingContext !== 'undefined') patchRead(WebGL2RenderingContext.prototype);
+    } catch (e) {}
     try {
       const ctxProto = typeof CanvasRenderingContext2D !== 'undefined' ? CanvasRenderingContext2D.prototype : null;
       if (ctxProto) {
@@ -761,6 +818,7 @@ function installWorkerCoverage(reg: TabReg, storeId: string): boolean {
     const child = String(params.sessionId || sessionId || '')
     if (!child) return
     const type = String(params.targetInfo?.type || '')
+    if (reg.disposed) { resume(child); return }
     if (!WORKER_TARGET_TYPES.has(type)) { resume(child); return }
     let latest: FpOverrides | null = reg.overrides
     if (!latest) {
@@ -835,6 +893,7 @@ export function registerFingerprintTarget(storeId: string, tabId: string, wc: We
    * **之后**的值，不能拿它判断首文档有没有漏注入；漏注入只能看 hookMisses/日志。
    */
   const onDomReady = (): void => {
+    if (reg.disposed) return
     const latest = reg.overrides || readOverrides(storeId)
     if (!latest || wc.isDestroyed()) return
     let current = ''
@@ -893,7 +952,7 @@ export function registerFingerprintTarget(storeId: string, tabId: string, wc: We
  */
 async function installDocumentStart(reg: TabReg, storeId: string, o: FpOverrides): Promise<boolean> {
   const wc = reg.wc
-  if (process.env.SHOPILOT_DISABLE_CDP_FP === '1' || wc.isDestroyed()) return false
+  if (reg.disposed || process.env.SHOPILOT_DISABLE_CDP_FP === '1' || wc.isDestroyed()) return false
   try {
     if (!reg.attached) {
       wc.debugger.attach('1.3')
@@ -911,18 +970,26 @@ async function installDocumentStart(reg: TabReg, storeId: string, o: FpOverrides
     } catch (error) {
       logMain('warn', `[fingerprint] 时区覆盖失败 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
     }
-    if (wc.isDestroyed()) return false
+    if (reg.disposed || wc.isDestroyed()) return false
   }
   if (!reg.scriptId) {
     try {
       await wc.debugger.sendCommand('Page.enable')
-      if (wc.isDestroyed()) return false
+      if (reg.disposed || wc.isDestroyed()) return false
       const result: unknown = await wc.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: buildInjectScript(o), runImmediately: true })
       reg.scriptId = String((result as { identifier?: unknown })?.identifier || '') || null
     } catch (error) {
       reg.scriptId = null
       logMain('warn', `[fingerprint] document-start 注入失败 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
     }
+  }
+  // 注销发生在安装 await 期间：刚登记的脚本必须撤掉，否则会跟着已被替换的 WebContents 一直注入
+  if (reg.disposed) {
+    if (reg.scriptId && !wc.isDestroyed()) {
+      try { await wc.debugger.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier: reg.scriptId }) } catch { /* 已 detach */ }
+      reg.scriptId = null
+    }
+    return false
   }
   if (!reg.scriptId || wc.isDestroyed()) return !!reg.scriptId
   // Worker 启动拦截：钩子登记之后再开；只对之后新建的目标生效，页面里已在跑的 Worker 不会被暂停。
@@ -942,6 +1009,7 @@ async function installDocumentStart(reg: TabReg, storeId: string, o: FpOverrides
  * 安装失败（Page.addScript 一次性失败）不缓存失败结果，下一次导航会重新尝试。
  */
 function ensureDocumentStart(reg: TabReg, storeId: string, o: FpOverrides): Promise<boolean> {
+  if (reg.disposed) return Promise.resolve(false)
   if (reg.installing) return reg.installing
   const run = installDocumentStart(reg, storeId, o)
   reg.installing = run
@@ -958,7 +1026,14 @@ export function buildAppliedProbeScript(o: FpOverrides): string {
     if (P.ua && navigator.userAgent !== P.ua) return false;
     if (P.hc && navigator.hardwareConcurrency !== P.hc) return false;
     if (P.lang && navigator.language !== P.lang) return false;
-    if (P.w && (screen.width !== P.w || screen.height !== P.h)) return false;
+    // 屏幕取值与注入脚本同一口径：以窗口外框为下限（窗口不可能大于屏幕）
+    if (P.w) {
+      const ow = (typeof window !== 'undefined' && Number(window.outerWidth)) || 0;
+      const oh = (typeof window !== 'undefined' && Number(window.outerHeight)) || 0;
+      const w = Math.max(P.w, ow);
+      const h = Math.max(P.h || 0, oh);
+      if (screen.width !== w || screen.height !== h) return false;
+    }
     return true;
   } catch (e) { return false } })()`
 }
@@ -1050,7 +1125,11 @@ export async function refreshFingerprintTargets(
       await wc.executeJavaScript(buildInjectScript(o), true).catch((error: unknown) => {
         logMain('warn', `[fingerprint] 刷新当前文档注入失败 store=${storeId}：${String((error as Error)?.message || error).slice(0, 160)}`)
       })
-      if (options.reload !== false && typeof (wc as any).reload === 'function' &&
+      // 只刷新用户当前可见的活动标签：后台采集页、客服监控页、独立窗口都在同一个
+      // storeId 下注册，跟着 storeId 一起 reload 会打断正在跑的任务（上传/表单/采集），
+      // 2026-12-07 审查 P2。非活动标签的 document-start 钩子已经换成新配置，
+      // 下一次导航自然生效。
+      if (options.reload !== false && reg.active === true && typeof (wc as any).reload === 'function' &&
         (typeof (wc as any).isLoading !== 'function' || !(wc as any).isLoading())) {
         try { wc.reload() } catch (error) { logMain('warn', `[fingerprint] 刷新页面失败 store=${storeId}：${String((error as Error)?.message || error).slice(0, 120)}`) }
       }
@@ -1065,6 +1144,7 @@ export function unregisterFingerprintTarget(storeId: string, tabId: string): voi
   if (!m) return
   const reg = m.get(tabId)
   if (reg) {
+    reg.disposed = true
     // 监听清理各自兜底：任何一步抛错都不能跳过后面的"撤脚本 + detach"，否则脚本会一直跟着这个 WebContents
     try { if (reg.onDomReady) reg.wc.removeListener('dom-ready', reg.onDomReady) } catch { /* 页面已销毁 */ }
     try { if (reg.onNavigated) reg.wc.removeListener('did-navigate', reg.onNavigated) } catch { /* 页面已销毁 */ }
@@ -1166,6 +1246,10 @@ export async function collectActualValues(storeId: string): Promise<ActualValues
             uaChPlatform, uaChArch,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             screen: screen.width + 'x' + screen.height,
+            outerWidth: window.outerWidth,
+            outerHeight: window.outerHeight,
+            innerWidth: window.innerWidth,
+            innerHeight: window.innerHeight,
             colorDepth: screen.colorDepth,
             hardwareConcurrency: navigator.hardwareConcurrency,
             webglVendor: wv, webglRenderer: wr
@@ -1226,20 +1310,33 @@ export async function verifyStoreFingerprint(storeId: string): Promise<ProfileVe
     })
   }
 
+  // 屏幕实际值会以当前窗口外框为下限（窗口不可能大于屏幕），期望值必须用同一口径，
+  // 否则档案屏幕小于窗口时 verify 会永远显示未验证（2026-12-07 审查 P1）。
+  const screenFloorWidth = Math.max(Number(p.screen_width) || 0, Number(actual?.outerWidth) || 0)
+  const screenFloorHeight = Math.max(Number(p.screen_height) || 0, Number(actual?.outerHeight) || 0)
+
   items.push(
     item('userAgent', p.user_agent, actual?.userAgent),
     item('language', p.language, actual?.language),
     item('timezone', p.timezone, actual?.timezone),
-    item('screen', `${p.screen_width}x${p.screen_height}`, actual?.screen),
+    item('screen', `${screenFloorWidth}x${screenFloorHeight}`, actual?.screen),
     item('hardwareConcurrency', p.hardware_concurrency, actual?.hardwareConcurrency),
     // 2026-10-16 审查 P1：以下四项此前**完全没验**，而它们恰好是最容易互相矛盾的地方
     item('platform', platformFromUa(p.user_agent), actual?.platform),
-    item('languages', p.language ? `${p.language},en-US` : null, actual?.languages),
+    item('languages', acceptLanguages(p.language)?.join(',') ?? null, actual?.languages),
     item('deviceMemory', p.hardware_concurrency ? (p.hardware_concurrency >= 8 ? 8 : 4) : null, actual?.deviceMemory),
     // 期望值必须与注入脚本同源：`navigator.userAgentData.platform` 是 'Windows'，
     // 而 `navigator.platform` 是 'Win32' —— 真机验收抓到这两者被我错配在一起（恒 unverified）
     item('uaClientHints', parseUaClientHints(p.user_agent)?.platform ?? null, actual?.uaChPlatform)
   )
+  if (actual?.screen && (screenFloorWidth !== Number(p.screen_width) || screenFloorHeight !== Number(p.screen_height))) {
+    items.push({
+      field: 'screenClamped',
+      expected: '档案屏幕不小于当前窗口',
+      actual: `档案 ${p.screen_width}x${p.screen_height}，窗口 ${actual.outerWidth}x${actual.outerHeight}；页面按 ${screenFloorWidth}x${screenFloorHeight} 上报，建议缩小窗口或改用更大的屏幕档案`,
+      state: 'unverified'
+    })
+  }
   if (p.color_depth != null) items.push(item('colorDepth', p.color_depth, actual?.colorDepth))
   if (p.webgl_vendor) items.push(item('webglVendor', p.webgl_vendor, actual?.webglVendor))
   if (p.webgl_renderer) items.push(item('webglRenderer', p.webgl_renderer, actual?.webglRenderer))
