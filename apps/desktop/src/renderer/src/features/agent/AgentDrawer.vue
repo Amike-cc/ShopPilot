@@ -21,9 +21,36 @@
     </header>
 
     <div class="agent-mode-note" data-test="agent-chat-only">
-      <span>纯文字建议 · {{ currentMode.label }}</span>
+      <span>可只读体检 · {{ currentMode.label }}</span>
       <span v-if="selectedStore"> · 参考 {{ selectedStore.name }}</span>
-      <span> · 不读取店铺数据、不执行操作</span>
+      <span> · 不读平台页面、不执行写操作</span>
+      <div class="agent-health-actions">
+        <button
+          type="button"
+          class="agent-health-run"
+          data-test="agent-health-latest"
+          :disabled="agent.busy"
+          title="查看本机留档的上次体检报告（不重新执行）"
+          @click="agent.showLatestHealthReport()"
+        >上次报告</button>
+        <button
+          type="button"
+          class="agent-health-run primary"
+          data-test="agent-health-run"
+          :disabled="agent.busy"
+          title="只读本机数据库，生成带证据的全店体检报告"
+          @click="agent.runHealthCheck()"
+        >全店体检</button>
+        <button
+          v-if="selectedStore?.platform === '快手小店'"
+          type="button"
+          class="agent-health-run collect"
+          data-test="agent-collect-kuaishou"
+          :disabled="agent.busy"
+          title="只读采集快手经营数据并写入本机快照（不写平台、不写店铺配置）"
+          @click="runCollectKuaishou"
+        >采集经营数据</button>
+      </div>
     </div>
 
     <div ref="scrollArea" class="agent-scroll-area" @scroll.passive="onScroll">
@@ -72,16 +99,24 @@ const emit = defineEmits<{ close: [] }>()
 const agent = useAgentStore()
 const ws = useWorkspaceStore()
 const MODE_KEY = 'shopilot.assistant.mode.v1'
+/**
+ * 参考店铺要跨挂载保留：采集过程会把视图切到店铺浏览器，回到助手页时组件是重新挂载的，
+ * 组件内 ref 一旦丢失，「采集经营数据」按钮（只在选中快手店铺时出现）就跟着消失，用户每次都得重选。
+ * 只存店铺 id；店铺被删/归档后 compute 找不到它，自然会回到"不附带"。
+ */
+const STORE_KEY = 'shopilot.assistant.store.v1'
 const scrollArea = ref<HTMLElement | null>(null)
 const stickToBottom = ref(true)
 const hasNewWhileAway = ref(false)
 const mode = ref<AgentChatMode>('general')
-const storeId = ref<string | null>(null)
+const storeId = ref<string | null>((() => {
+  try { return window.localStorage.getItem(STORE_KEY) || null } catch { return null }
+})())
 const currentMode = computed(() => assistantModeOption(mode.value))
 const starters = computed(() => assistantModeStarterPrompts(mode.value))
 const contextStores = computed(() => ws.stores.map(item => ({ id: item.id, name: item.name, platform: item.platform || '' })))
 const selectedStore = computed(() => storeId.value ? contextStores.value.find(item => item.id === storeId.value) || null : null)
-const presenceLabel = computed(() => agent.busy ? '正在回复' : agent.status === 'failed' ? '暂时失败' : agent.aiConfigured === false ? '待配置 AI' : '在线')
+const presenceLabel = computed(() => agent.busy ? '正在回复' : agent.status === 'failed' ? '暂时失败' : agent.aiConfigured === false ? '待配置 AI（体检可用）' : '在线')
 const showJumpLatest = computed(() => !stickToBottom.value && hasNewWhileAway.value)
 const scrollSignature = computed(() => {
   const last = agent.messages[agent.messages.length - 1]
@@ -95,6 +130,16 @@ function setMode(next: AgentChatMode) {
 
 function setStoreId(next: string | null) {
   storeId.value = next
+  try {
+    if (next) window.localStorage.setItem(STORE_KEY, next)
+    else window.localStorage.removeItem(STORE_KEY)
+  } catch { /* 隐私模式/配额满：只影响下次是否预选，不影响本次采集 */ }
+}
+
+function runCollectKuaishou() {
+  const store = selectedStore.value
+  if (!store) return
+  void agent.collectKuaishou({ id: store.id, name: store.name })
 }
 
 function chatOptions(): AgentChatOptions {
@@ -183,7 +228,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEscape))
 .agent-header-actions { display:flex;align-items:center;gap:6px;margin-left:auto; }
 .agent-clear { border:1px solid rgba(130,119,201,.28);border-radius:6px;padding:3px 8px;background:#fff;color:#5b6472;font-size:10px;cursor:pointer; }.agent-clear:hover:not(:disabled) { border-color:rgba(130,119,201,.6);color:#3f3a8f; }.agent-clear:disabled { opacity:.5;cursor:default; }
 .agent-close { display:grid;place-items:center;width:26px;height:26px;border:0;border-radius:7px;background:transparent;color:var(--color-text-secondary);cursor:pointer; }.agent-close img { width:16px;height:16px;object-fit:contain; }
-.agent-mode-note { flex:0 0 auto;padding:8px 12px;border-bottom:1px solid var(--color-border);color:var(--color-text-muted);font-size:11px;line-height:1.5; }
+.agent-mode-note { display:flex;align-items:center;gap:5px;flex-wrap:wrap;flex:0 0 auto;padding:8px 12px;border-bottom:1px solid var(--color-border);color:var(--color-text-muted);font-size:11px;line-height:1.5; }
+.agent-health-actions { margin-left:auto;display:flex;align-items:center;gap:4px;flex:0 0 auto; }
+.agent-health-run { flex:0 0 auto;border:1px solid rgba(109,91,208,.35);border-radius:99px;padding:3px 9px;background:#fff;color:#5b54a8;font-size:10px;cursor:pointer; }
+.agent-health-run.primary { border-color:rgba(109,91,208,.55);background:rgba(109,91,208,.12);color:#4c3fb5;font-weight:700; }
+.agent-health-run.collect { border-color:rgba(255,106,0,.45);background:rgba(255,106,0,.08);color:#a34a00; }
+.agent-health-run:hover:not(:disabled) { border-color:#6d5bd0;background:rgba(109,91,208,.18); }
+.agent-health-run:disabled { opacity:.55;cursor:default; }
 .agent-scroll-area { flex:1 1 auto;min-height:80px;overflow:auto;padding-bottom:8px;scroll-behavior:smooth; }
 .agent-error { display:flex;flex-direction:column;gap:3px;margin:4px 14px 12px;padding:8px 10px;border:1px solid rgba(224,116,116,.42);border-radius:8px;background:rgba(164,65,65,.08);color:var(--color-text-primary);font-size:10px; }.agent-error strong { color:#b42318; }.agent-error span { line-height:1.45; }.agent-error em { color:#7a4b16;font-style:normal;line-height:1.45; }.agent-error-actions { display:flex;gap:6px;margin-top:3px; }.agent-error-actions button { border:1px solid rgba(224,116,116,.5);border-radius:6px;padding:3px 8px;background:#fff;color:#a33;font-size:10px;cursor:pointer; }
 .agent-jump-latest { position:absolute;left:50%;bottom:105px;z-index:6;transform:translateX(-50%);border:1px solid rgba(126,110,226,.65);border-radius:99px;padding:5px 12px;background:rgba(58,48,120,.92);color:#efeaff;font-size:10px;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.2); }

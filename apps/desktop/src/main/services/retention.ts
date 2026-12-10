@@ -33,16 +33,22 @@ export interface RetentionPolicy {
   artifactKeepRunsPerTask: number
   /** 每个店铺每个指标保留多少条快照（0 = 不按此清理）；手动录入的快照永不删 */
   snapshotKeepPerStoreMetric: number
+  /**
+   * 只读采集（`sales.kuaishou.*`）每店每指标保留多少条（0 = 不按此清理）。
+   *
+   * 为什么与 snapshotKeepPerStoreMetric 分开：通用快照清理只删 `source_run_id IS NOT NULL` 的行
+   * （保护用户手动录入的 NULL 行），而只读采集每次运行写 5 行/指标，scope §4 定的口径是
+   * 单店最多 30 次运行——比通用的 400 条紧得多，必须单独一条规则。
+   */
+  readonlySnapshotKeepPerStoreMetric: number
+  /** 只读采集快照保留天数（0 = 不按时间清理）；默认 90 天，见 scope §4 */
+  readonlySnapshotKeepDays: number
   /** 运行历史（task_runs，级联 task_step_results）保留天数（0 = 不按此清理） */
   historyKeepDays: number
   /** 审计日志保留天数（0 = 不按此清理）；合规数据，默认给到 2 年 */
   auditKeepDays: number
   /** 模型用量流水保留天数（0 = 不按此清理） */
   usageKeepDays: number
-  /** 经营采集运行记录保留天数（0 = 不按此清理）；每店每 10 分钟一条，是新增的只增不减写入源 */
-  salesRunKeepDays: number
-  /** 经营采集脱敏证据保留天数（0 = 不按此清理）；排障材料，比运行记录留得更短 */
-  salesRawKeepDays: number
   /** 单次清理最多删除的行数（防一次事务把主线程卡住） */
   batchLimit: number
 }
@@ -51,11 +57,11 @@ export const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
   enabled: true,
   artifactKeepRunsPerTask: 60,
   snapshotKeepPerStoreMetric: 400,
+  readonlySnapshotKeepPerStoreMetric: 30,
+  readonlySnapshotKeepDays: 90,
   historyKeepDays: 365,
   auditKeepDays: 730,
   usageKeepDays: 365,
-  salesRunKeepDays: 90,
-  salesRawKeepDays: 30,
   batchLimit: 5000
 }
 
@@ -63,14 +69,13 @@ export interface RetentionResult {
   skipped?: string
   artifactFiles: number
   snapshots: number
+  readonlySnapshots: number
   runs: number
   jobEvents: number
   memoryEvents: number
   auditLogs: number
   usage: number
   orphanPartitions: number
-  salesRuns: number
-  salesRawEvidence: number
 }
 
 /** 读取策略：`app_settings['retention.policy']` 与默认值合并（缺项/解析失败都退回默认） */
@@ -157,6 +162,38 @@ function pruneSnapshots(policy: RetentionPolicy): number {
   return Number(info.changes) || 0
 }
 
+/**
+ * 只读采集快照清理（P2.2）：scope §4 的「90 天 / 单店每指标 30 条」。
+ *
+ * 判定只用**指标命名空间**（`sales.kuaishou.`），不用 source_run_id：
+ *  · 通用 pruneSnapshots 只删"有运行 id"的行，是为了保护用户手动录入（NULL）；只读采集的行
+ *    虽然也带运行 id，但它是"每次运行 5 行/指标"的密集写入，通用阈值 400 条太宽；
+ *  · 反过来，若按 `source_run_id IS NULL` 判定，会把采集行误认成手动录入而永不清理。
+ * 所以用本次采集独占的指标前缀判定「这是我们写的东西」，删除才安全。
+ * 排序用 rowid DESC（与 pruneSnapshots 一致）：同一毫秒写入的多行也有稳定先后。
+ */
+function pruneReadonlyCollectSnapshots(policy: RetentionPolicy): number {
+  const keep = Math.max(0, policy.readonlySnapshotKeepPerStoreMetric)
+  const days = Math.max(0, policy.readonlySnapshotKeepDays)
+  if (keep <= 0 && days <= 0) return 0
+  const cutoff = days > 0 ? Date.now() - days * 86400000 : 0
+  const conditions: string[] = []
+  const params: number[] = []
+  if (keep > 0) { conditions.push('rn > ?'); params.push(keep) }
+  if (cutoff > 0) { conditions.push('captured_at < ?'); params.push(cutoff) }
+  const info = getDatabase().prepare(`
+    DELETE FROM store_snapshots WHERE rowid IN (
+      SELECT rowid FROM (
+        SELECT rowid, captured_at, ROW_NUMBER() OVER (PARTITION BY store_id, metric ORDER BY rowid DESC) AS rn
+        FROM store_snapshots
+        WHERE metric LIKE 'sales.kuaishou.%'
+      ) WHERE ${conditions.join(' OR ')}
+      LIMIT ?
+    )
+  `).run(...params, policy.batchLimit)
+  return Number(info.changes) || 0
+}
+
 /** 按时间窗清理一张表（时间列名与上限都由调用方给，避免拼错列静默失效） */
 function pruneByAge(table: string, timeColumn: string, days: number, batchLimit: number): number {
   if (days <= 0) return 0
@@ -203,25 +240,6 @@ export function pruneOrphanStorePartitions(): number {
   }
 }
 
-/**
- * 经营采集运行记录清理：只删已结束的行，保留最近 N 天。
- *
- * 不删 RUNNING：那是"应用被强杀"的现场，下次启动的收敛要把它们标成 INTERRUPTED，
- * 提前删掉等于把这次事故的证据抹掉。删除时 `sales_metrics_raw` 会随 run_id 外键级联消失。
- */
-function pruneSalesRuns(policy: RetentionPolicy): number {
-  if (policy.salesRunKeepDays <= 0) return 0
-  const cutoff = Date.now() - policy.salesRunKeepDays * 86400000
-  const info = getDatabase().prepare(`
-    DELETE FROM sales_collection_runs WHERE rowid IN (
-      SELECT rowid FROM sales_collection_runs
-      WHERE created_at < ? AND status != 'RUNNING'
-      LIMIT ?
-    )
-  `).run(cutoff, policy.batchLimit)
-  return Number(info.changes) || 0
-}
-
 let running = false
 
 /**
@@ -230,8 +248,8 @@ let running = false
  */
 export function runRetention(): RetentionResult {
   const empty: RetentionResult = {
-    artifactFiles: 0, snapshots: 0, runs: 0, jobEvents: 0, memoryEvents: 0,
-    auditLogs: 0, usage: 0, orphanPartitions: 0, salesRuns: 0, salesRawEvidence: 0
+    artifactFiles: 0, snapshots: 0, readonlySnapshots: 0, runs: 0, jobEvents: 0, memoryEvents: 0,
+    auditLogs: 0, usage: 0, orphanPartitions: 0
   }
   if (running) return { ...empty, skipped: 'running' }
   const policy = loadRetentionPolicy()
@@ -253,6 +271,7 @@ export function runRetention(): RetentionResult {
     result.orphanPartitions = step('孤儿分区', () => pruneOrphanStorePartitions(), 0)
     result.artifactFiles = step('截图工件', () => pruneArtifacts(policy), 0)
     result.snapshots = step('快照', () => pruneSnapshots(policy), 0)
+    result.readonlySnapshots = step('只读采集快照', () => pruneReadonlyCollectSnapshots(policy), 0)
     // task_runs 没有 created_at（只有 started_at）。列名写错时 SQL 抛错，外层 catch 会把
     // **后面所有表**的清理一起跳过——2026-11-29 审查实测：审计日志/用量/销售证据从未被清理。
     result.runs = step('任务运行记录', () => pruneByAge('task_runs', 'started_at', policy.historyKeepDays, policy.batchLimit), 0)
@@ -260,15 +279,9 @@ export function runRetention(): RetentionResult {
     result.memoryEvents = step('Agent 记忆事件', () => pruneByAge('agent_memory_events', 'created_at', policy.historyKeepDays, policy.batchLimit), 0)
     result.usage = step('模型用量', () => pruneByAge('agent_usage', 'created_at', policy.usageKeepDays, policy.batchLimit), 0)
     result.auditLogs = step('审计日志', () => pruneByAge('audit_logs', 'created_at', policy.auditKeepDays, policy.batchLimit), 0)
-    // 经营采集台账：每店每 10 分钟一条，是**新出现的只增不减**写入源（一天 144 条/店）。
-    // 运行记录保留期短于任务历史（它是排障材料，不是业务数据），脱敏证据更短。
-    // 只删「已结束」的运行：留在 RUNNING 的行由启动收敛处理，删掉会丢诊断线索。
-    result.salesRuns = step('经营采集运行记录', () => pruneSalesRuns(policy), 0)
-    result.salesRawEvidence = step('经营采集证据', () => pruneByAge('sales_metrics_raw', 'captured_at', policy.salesRawKeepDays, policy.batchLimit), 0)
 
-    const total = result.artifactFiles + result.snapshots + result.runs + result.jobEvents +
-      result.memoryEvents + result.auditLogs + result.usage + result.orphanPartitions +
-      result.salesRuns + result.salesRawEvidence
+    const total = result.artifactFiles + result.snapshots + result.readonlySnapshots + result.runs + result.jobEvents +
+      result.memoryEvents + result.auditLogs + result.usage + result.orphanPartitions
     if (total > 0) {
       writeAudit('retention.prune', 'success', { requestId: JSON.stringify(result) })
     }

@@ -20,21 +20,19 @@ import { registerBrowserHandlers } from './ipc/browser-handlers'
 import { registerBookmarkAndDownloadHandlers } from './ipc/bookmark-download-handlers'
 import { registerProfileAndMiscHandlers } from './ipc/profile-misc-handlers'
 import { registerProxyAndBackupHandlers } from './ipc/proxy-backup-handlers'
+import { dismissPermissionPrompts } from './browser/permission-broker'
 import { registerPlatformHandlers } from './ipc/platform-handlers'
-import { registerSalesMetricsHandlers } from './ipc/sales-metrics-handlers'
-import { stopSalesMetricsScheduler } from './sales-metrics/sales-metrics-scheduler'
 import { registerTaskHandlers } from './ipc/task-handlers'
 import { registerSessionAndSecurityHandlers } from './ipc/session-security-handlers'
 import { registerMaintenanceHandlers } from './ipc/maintenance-handlers'
 import { registerExtensionHandlers } from './ipc/extension-handlers'
 import { registerUpdateHandlers } from './ipc/update-handlers'
 import { registerAiHandlers } from './ipc/ai-handlers'
-import { registerAssetLibraryHandlers } from './ipc/asset-library-handlers'
-import { reconcileAssetLibrary } from './services/asset-library'
 import { buildShellContextMenu, runShellMenuAction, toShellMenuInput, toShellMenuTemplate } from './browser/shell-context-menu'
 import { registerAgentHandlers } from './ipc/agent-handlers'
 import { registerAgentDomainHandlers } from './ipc/agent-domain-handlers'
 import { registerCustomerServiceHandlers } from './ipc/customer-service-handlers'
+import { registerStoreCollectHandlers } from './ipc/store-collect-handlers'
 import { scheduleStartupCheck } from './services/update-manager'
 import { acceptanceHooksEnabled } from './services/acceptance-gate'
 import { installLockGate, startBackgroundServices } from './services/bg-services'
@@ -620,7 +618,6 @@ async function initialize(): Promise<void> {
     registerProfileAndMiscHandlers()
     registerProxyAndBackupHandlers()
     registerPlatformHandlers()
-    registerSalesMetricsHandlers()
     registerTaskHandlers()
     registerSessionAndSecurityHandlers()
   // 缓存清理与软件自检（设置中心「数据与维护」）
@@ -628,10 +625,10 @@ async function initialize(): Promise<void> {
   registerExtensionHandlers()
     registerUpdateHandlers()
     registerAiHandlers()
-    registerAssetLibraryHandlers()
     registerAgentHandlers()
     registerAgentDomainHandlers()
     registerCustomerServiceHandlers()
+    registerStoreCollectHandlers()
     console.log('IPC handlers registered')
 
     // 锁定动作的统一善后（手动锁定与空闲自动锁定同路径）- §189
@@ -650,18 +647,12 @@ async function initialize(): Promise<void> {
       try { customerMessageMonitor.start() } catch { /* 初始化失败不阻塞启动 */ }
     }
 
-    // 素材库对账（2026-11-15 审查）：清掉「文件写了、行没写进去」的崩溃残留，
-    // 并统计库内缺文件的条目。放到启动后 5 秒，不和首屏抢磁盘。
-    setTimeout(() => {
-      try {
-        const result = reconcileAssetLibrary()
-        if (result.removed || result.missing) {
-          logMain('info', `素材库对账：清理孤儿 ${result.removed}，缺文件 ${result.missing}（共 ${result.scanned} 条）`)
-        }
-      } catch (e: any) {
-        logMain('warn', '素材库对账失败（不影响使用）: ' + String(e?.message || e))
-      }
-    }, 5000)
+    // 「素材库」已下线（2026-12-09）：删除本地原图目录（幂等；目录不会再被创建）。
+    try {
+      rmSync(join(app.getPath('userData'), 'asset-library'), { recursive: true, force: true })
+    } catch (e: any) {
+      logMain('warn', '素材库目录清理失败: ' + String(e?.message || e))
+    }
 
     // 历史遗留的 Agent 记忆目录（%APPDATA%\ShopPilot\agent-memory）搬到 userData 之下：
     // 否则它会落在备份/诊断包/卸载清理的边界之外（2026-09-28 审查实测两个目录同时存在）。
@@ -912,12 +903,7 @@ app.on('before-quit', () => {
   }
   try { TaskRunner.stopEngine() } catch { /* 退出路径幂等 */ }
   try { stopSessionPersistence() } catch { /* 退出路径幂等 */ }
-  // 经营采集是长驻定时器 + 可能的在跑采集：先停调度并把它标记为 INTERRUPTED，
-  // 否则库里会留下永不结束的 RUNNING，"是否还在采集"永远为真（§7.11）。
-  // 放在关库之前（will-quit 才关库），这样这次状态写入能成功。
-  try { stopSalesMetricsScheduler() } catch (e: any) {
-    try { logMain('warn', '退出前停止经营采集调度失败: ' + String(e?.message || e)) } catch { /* ignore */ }
-  }
+  try { dismissPermissionPrompts() } catch { /* 退出路径幂等 */ }
   try { customerMessageMonitor.stop() } catch { /* ignore */ }
   try {
     const active = TaskRunner.listLiveRuns()

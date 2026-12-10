@@ -15,7 +15,7 @@
     <div class="composer-mode">
       <span class="context-pulse"></span>
       <span>{{ currentMode.hint }}</span>
-      <span>仅文字建议 · 不执行操作</span>
+      <span>可只读体检 · 不执行写操作</span>
     </div>
     <textarea
       ref="textareaRef"

@@ -9,6 +9,8 @@ import { IPC_CHANNELS, EVENT_CHANNELS, createIpcInvoker } from '@shared/contract
 import type { IPCResult, IpcRequest } from '@shared/contracts/ipc'
 import { PLATFORM_CATALOG } from '@shared/constants/platforms'
 import type { AgentUiState } from '@shared/schemas/agent'
+import type { StoreHealthReport, StoreHealthRunResult } from '@shared/schemas/store-health'
+import type { KuaishouCollectResult } from '@shared/kuaishou-collect'
 
 /**
  * 暴露给渲染进程的安全 API
@@ -70,13 +72,22 @@ const api = {
       reopen: (storeId: string) => invoke(IPC_CHANNELS.BROWSER_TAB_REOPEN, { storeId }),
       reorder: (storeId: string, orderedTabIds: string[]) => invoke(IPC_CHANNELS.BROWSER_TAB_REORDER, { storeId, orderedTabIds }),
       setPinned: (storeId: string, tabId: string, pinned: boolean) => invoke(IPC_CHANNELS.BROWSER_TAB_SET_PINNED, { storeId, tabId, pinned }),
+      /** 标签页静音（Chrome 的标签音频静音）：只作用于该标签页的页面 */
+      setMuted: (storeId: string, tabId: string, muted: boolean) => invoke(IPC_CHANNELS.BROWSER_TAB_SET_MUTED, { storeId, tabId, muted }),
       list: (storeId: string) => invoke(IPC_CHANNELS.BROWSER_TAB_LIST, { storeId }),
       control: (storeId: string, tabId: string, action: 'back' | 'forward' | 'reload' | 'stop' | 'hard-reload') => invoke(IPC_CHANNELS.BROWSER_TAB_CONTROL, { storeId, tabId, action })
     },
     
     navigate: (storeId: string, tabId: string, url: string) => invoke(IPC_CHANNELS.BROWSER_NAVIGATE, { storeId, tabId, url }),
     clearData: (storeId: string, types: IpcRequest<'browser:clearData'>['types'], origin?: string) => invoke(IPC_CHANNELS.BROWSER_CLEAR_DATA, { storeId, types, origin }),
+    /** 本地 PDF 预览：应用自己下载/导出的 PDF 在新标签页里用内置查看器打开 */
+    previewPdf: (input: IpcRequest<'browser:previewPdf'>) => invoke(IPC_CHANNELS.BROWSER_PREVIEW_PDF, input),
     capture: (storeId: string, tabId: string, format: 'png' | 'jpeg') => invoke(IPC_CHANNELS.BROWSER_CAPTURE, { storeId, tabId, format }),
+    /** 打印当前标签页（系统打印对话框；返回 requested 表示对话框已发起） */
+    print: (storeId: string, tabId: string) => invoke(IPC_CHANNELS.BROWSER_PRINT, { storeId, tabId }),
+    /** 另存为 PDF；不传 filePath 时主进程弹保存对话框 */
+    savePdf: (storeId: string, tabId: string, filePath?: string) =>
+      invoke(IPC_CHANNELS.BROWSER_SAVE_PDF, { storeId, tabId, ...(filePath ? { filePath } : {}) }),
     /** 编排器「拾取元素」：picker-mode 下在店铺页面上点一下，取回锚点填进参数框 */
     pickElement: (storeId: string, mode: 'selector' | 'text') =>
       invoke(IPC_CHANNELS.BROWSER_PICK_ELEMENT, { storeId, mode }),
@@ -88,11 +99,42 @@ const api = {
     readStoreName: (storeId: string, tabId?: string) => invoke(IPC_CHANNELS.BROWSER_READ_STORE_NAME, { storeId, tabId })
   },
   
+  // 浏览历史（按店铺隔离；同一 URL 合并）
+  history: {
+    list: (input: { storeId?: string, query?: string, limit?: number } = {}) => invoke(IPC_CHANNELS.HISTORY_LIST, input),
+    remove: (id: string) => invoke(IPC_CHANNELS.HISTORY_DELETE, { id }),
+    clear: (storeId?: string) => invoke(IPC_CHANNELS.HISTORY_CLEAR, storeId ? { storeId } : {})
+  },
+
+  // 站点权限询问答复（摄像头/麦克风、通知）：由渲染层的确认弹窗调用
+  permissions: {
+    respond: (input: { requestId: string, allow: boolean, remember?: boolean }) =>
+      invoke(IPC_CHANNELS.PERMISSION_RESPOND, input),
+    /** 站点安全面板：列出本店铺已记住的权限记录 */
+    list: (storeId: string) => invoke(IPC_CHANNELS.PERMISSION_LIST, { storeId }),
+    /** 站点安全面板：移除已记住的权限（origin 省略=整店，permission 省略=该 origin 全部） */
+    forget: (input: IpcRequest<'permission:forget'>) => invoke(IPC_CHANNELS.PERMISSION_FORGET, input)
+  },
+
   // 书签
   bookmark: {
     list: (storeId?: string): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_LIST, { storeId }),
     create: (input: any): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_CREATE, input),
     delete: (bookmarkId: string): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_DELETE, { bookmarkId }),
+    /** 书签全局视图：跨店铺全部书签 + 全部文件夹（带店铺名） */
+    listAll: (input: { storeId?: string, query?: string } = {}): Promise<IPCResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_LIST_ALL, input),
+    /** 编辑标题 / 网址 / 所属文件夹（folderId 传 null = 移到根级） */
+    update: (input: { bookmarkId: string, title?: string, url?: string, folderId?: string | null }): Promise<IPCResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_UPDATE, input),
+    /** 单层文件夹 */
+    folderList: (storeId?: string): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_FOLDER_LIST, { storeId }),
+    folderCreate: (input: { storeId?: string, name: string }): Promise<IPCResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_FOLDER_CREATE, input),
+    folderRename: (folderId: string, name: string): Promise<IPCResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_FOLDER_RENAME, { folderId, name }),
+    folderDelete: (folderId: string): Promise<IPCResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_FOLDER_DELETE, { folderId }),
     entryRoutes: (storeId: string): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.BOOKMARK_ENTRY_ROUTES, { storeId })
   },
 
@@ -101,14 +143,20 @@ const api = {
     name: p.name,
     color: p.color,
     adminUrl: p.adminUrl,
-    entryRoutes: p.entryRoutes.map(r => ({ title: r.title, url: r.url })),
-    // 发票入口（「发票中心」用）：verified=true 表示已真机实测
-    invoiceRoutes: p.invoiceRoutes.map(r => ({ title: r.title, url: r.url, verified: r.verified === true }))
+    entryRoutes: p.entryRoutes.map(r => ({ title: r.title, url: r.url }))
   })),
   
   // 下载
   download: {
     list: (storeId: string, limit?: number): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOAD_LIST, { storeId, limit }),
+    /** 下载全局视图：跨店铺 + 状态/关键词筛选 */
+    listAll: (input: { storeId?: string, group?: 'active' | 'done' | 'failed', query?: string, limit?: number } = {}): Promise<IPCResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DOWNLOAD_LIST_ALL, input),
+    /** 从列表里移除一条记录（不删文件） */
+    remove: (downloadId: string): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOAD_DELETE, { downloadId }),
+    /** 清空已结束的下载记录 */
+    clear: (input: { storeId?: string, group?: 'done' | 'failed' } = {}): Promise<IPCResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DOWNLOAD_CLEAR, input),
     showInFolder: (downloadId: string): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOAD_SHOW_IN_FOLDER, { downloadId }),
     open: (downloadId: string): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOAD_OPEN, { downloadId }),
     // 进行中下载的控制（2026-11-08）：只对主进程里仍在跑的实例生效，
@@ -127,32 +175,6 @@ const api = {
     copyConfig: (sourceStoreId: string, targetStoreIds: string[]): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_COPY_CONFIG, { sourceStoreId, targetStoreIds })
   },
 
-  // 概览/设置/审计 - §6.6 §6.7
-  overview: {
-    stats: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.OVERVIEW_STATS),
-    /** 数据中心：所有店铺的汇总数据（只读） */
-    datacenter: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.OVERVIEW_DATACENTER),
-    /** 数据分析：经营指标（自动采集优先、任务快照兜底；带周期与来源） */
-    analytics: (input?: { periodType?: string }): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.OVERVIEW_ANALYTICS, input ?? {}),
-    /** 数据分析：把当前周期/平台的经营指标导出为 CSV（弹保存框） */
-    analyticsExport: (input?: { periodType?: string; platform?: string }): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.OVERVIEW_ANALYTICS_EXPORT, input ?? {}),
-    /** 发票/涉税后台采集最近运行记录（只读） */
-    collectionHistory: (domain: 'invoice' | 'tax', limit?: number): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.OVERVIEW_COLLECTION_HISTORY, { domain, limit }),
-    /** 发票中心：各店铺的待开票信息（来自发票页 readTable 快照） */
-    invoiceCenter: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.OVERVIEW_INVOICE_CENTER),
-    /** 发票中心：把待开票清单导出为 CSV（弹保存框）。传 licenseKey = 只导出该开票主体的行（跟随屏上筛选） */
-    invoiceExport: (input?: { licenseKey?: string }): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.OVERVIEW_INVOICE_EXPORT, input ?? {}),
-    /**
-     * 涉税信息报送：各店铺的平台侧报送数据（来自涉税报送页 readTable 快照）。
-     * 返回体带 `disclaimer`（平台写明该数据不得作为税务申报依据）——界面与数据同屏显示。
-     */
-    taxReport: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.OVERVIEW_TAX_REPORT),
-    /** 店铺主体：把已采到的 entity.* 快照写进店铺营业执照（空则填；不一致不覆盖，如实回报） */
-    entityApply: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.OVERVIEW_ENTITY_APPLY),
-    /** 手动录入经营指标（平台反抓取导致无法自动读取时，由用户看页面录入） */
-    manualMetric: (storeId: string, metric: string, value: number): Promise<IPCResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.OVERVIEW_MANUAL_METRIC, { storeId, metric, value })
-  },
   // 设置（契约域 settings:*）
   settings: {
     get: (key: string) => invoke(IPC_CHANNELS.SETTINGS_GET, { key }),
@@ -226,35 +248,6 @@ const api = {
     clearCookies: (storeId: string) => invoke(IPC_CHANNELS.SESSION_CLEAR_COOKIES, { storeId })
   },
 
-  // 经营数据：只暴露安全的聚合结果和有限查询参数，不暴露 Session/请求凭据。
-  // 计划管理只接受 storeId / 周期 / 分页 / 状态过滤——主进程用 Zod strict 再把一道关，
-  // 多传一个字段直接判非法（不接受 SQL、URL、Session、WebContents 或任意脚本）。
-  // 入参形状直接取契约（= 主进程用于校验的 shared Zod schema 的输入侧），周期/排序/状态这些
-  // 枚举因此不会再被写成宽泛的 string。
-  salesMetrics: {
-    collect: (input: IpcRequest<'salesMetrics:collect'>) =>
-      invoke(IPC_CHANNELS.SALES_METRICS_COLLECT, input),
-    latest: (input: IpcRequest<'salesMetrics:latest'>) =>
-      invoke(IPC_CHANNELS.SALES_METRICS_LATEST, input),
-    list: (input: IpcRequest<'salesMetrics:list'>) =>
-      invoke(IPC_CHANNELS.SALES_METRICS_LIST, input),
-    plans: (input: IpcRequest<'salesMetrics:plan:list'> = {}) =>
-      invoke(IPC_CHANNELS.SALES_METRICS_PLAN_LIST, input),
-    planGet: (storeId: string) =>
-      invoke(IPC_CHANNELS.SALES_METRICS_PLAN_GET, { storeId }),
-    planUpdate: (input: IpcRequest<'salesMetrics:plan:update'>) =>
-      invoke(IPC_CHANNELS.SALES_METRICS_PLAN_UPDATE, input),
-    planPause: (storeId: string) =>
-      invoke(IPC_CHANNELS.SALES_METRICS_PLAN_PAUSE, { storeId }),
-    planResume: (storeId: string) =>
-      invoke(IPC_CHANNELS.SALES_METRICS_PLAN_RESUME, { storeId }),
-    /** 立即采集：只入队，结果通过 salesMetrics:runFinished 事件回报（依次能看到 RUNNING→终态）。 */
-    planRunNow: (storeId: string, periodType?: IpcRequest<'salesMetrics:plan:runNow'>['periodType']) =>
-      invoke(IPC_CHANNELS.SALES_METRICS_PLAN_RUN_NOW, { storeId, periodType }),
-    runs: (input: IpcRequest<'salesMetrics:runs:list'> = {}) =>
-      invoke(IPC_CHANNELS.SALES_METRICS_RUNS_LIST, input),
-    health: () => invoke(IPC_CHANNELS.SALES_METRICS_HEALTH)
-  },
 
   // 应用锁 - §6.5（契约域 security:*）
   security: {
@@ -295,8 +288,24 @@ const api = {
     uiGet: (): Promise<IPCResult<AgentUiState>> => ipcRenderer.invoke(IPC_CHANNELS.AGENT_UI_GET),
     // Pinia 对象是 Proxy，Electron structured clone 无法直接序列化；只复制 Agent schema 中的 JSON 值。
     uiSet: (state: AgentUiState): Promise<IPCResult<AgentUiState>> => ipcRenderer.invoke(IPC_CHANNELS.AGENT_UI_SET, JSON.parse(JSON.stringify(state))),
-    chat: (message: string, history?: Array<{ role: 'user' | 'assistant'; text: string }>, options?: { mode?: 'general' | 'diagnosis' | 'listing' | 'service' | 'campaign' | 'data'; store?: { name: string; platform?: string } }): Promise<IPCResult<{ text: string; model: string; elapsedMs: number }>> =>
-      ipcRenderer.invoke(IPC_CHANNELS.AGENT_CHAT, JSON.parse(JSON.stringify({ message, history: history || [], ...(options || {}) })))
+    chat: (message: string, history?: Array<{ role: 'user' | 'assistant'; text: string }>, options?: { mode?: 'general' | 'diagnosis' | 'listing' | 'service' | 'campaign' | 'data'; store?: { name: string; platform?: string } }): Promise<IPCResult<{ text: string; model: string; elapsedMs: number; report?: StoreHealthReport }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_CHAT, JSON.parse(JSON.stringify({ message, history: history || [], ...(options || {}) }))),
+    /** 只读全店体检：主进程读本机库生成报告，不打开页面、不写平台数据。 */
+    healthRun: (): Promise<IPCResult<StoreHealthRunResult>> => ipcRenderer.invoke(IPC_CHANNELS.AGENT_HEALTH_RUN),
+    /** 上次体检报告（最多保留 20 次）；没有则返回 null。 */
+    healthLatest: (): Promise<IPCResult<StoreHealthReport | null>> => ipcRenderer.invoke(IPC_CHANNELS.AGENT_HEALTH_LATEST),
+    /** 把报告摘要交给已配置模型解读；只在用户点击时调用。 */
+    healthInterpret: (report: StoreHealthReport): Promise<IPCResult<{ text: string; model: string; elapsedMs: number }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_HEALTH_INTERPRET, JSON.parse(JSON.stringify({ report }))),
+    /** 报告转 Markdown（纯本地，不写文件）。 */
+    healthMarkdown: (report: StoreHealthReport): Promise<IPCResult<{ markdown: string }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_HEALTH_MARKDOWN, JSON.parse(JSON.stringify({ report })))
+  },
+
+  // 只读采集（P2.2）：快手小店经营数据 → store_snapshots；只接受店铺 id，不接页面/脚本/URL。
+  collector: {
+    kuaishouCollect: (storeId: string): Promise<IPCResult<KuaishouCollectResult>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.COLLECTOR_KUAISHOU_COLLECT, { storeId })
   },
 
   // Agent 模型管理桥已随「Agent 模型」设置页一起下线：对话只走主 Agent 那条与「AI 配置」自动同步的
@@ -326,7 +335,9 @@ const api = {
   // 窗口装饰 - §17（顶部融合标题栏：右上角原生窗口按钮 overlay 底色随 UI 状态切换）
   windowChrome: {
     setTitlebarOverlay: (opts: { color?: string, symbolColor?: string }): Promise<IPCResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.WINDOW_SET_TITLEBAR_OVERLAY, opts)
+      ipcRenderer.invoke(IPC_CHANNELS.WINDOW_SET_TITLEBAR_OVERLAY, opts),
+    /** F11：切换窗口全屏（焦点在应用界面时） */
+    toggleFullScreen: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_TOGGLE_FULLSCREEN)
   },
 
   // 软件更新
@@ -346,37 +357,6 @@ const api = {
     clearKey: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.AI_KEY_CLEAR),
     test: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.AI_TEST),
     listModels: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.AI_MODELS_LIST),
-    imageConfigGet: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_CONFIG_GET),
-    imageConfigSet: (input: { endpoint?: string, model?: string, timeoutMs?: number }): Promise<IPCResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_CONFIG_SET, input),
-    setImageKey: (key: string): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_KEY_SET, { key }),
-    clearImageKey: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_KEY_CLEAR),
-    testImage: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_TEST),
-    listImageModels: (): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_MODELS_LIST),
-    generateImage: (input: { prompt: string; size?: string; n?: number; confirmed?: boolean; cancelKey?: string; sourceImages?: Array<{ name: string; mimeType: string; b64Json: string }> }): Promise<IPCResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_GENERATE, JSON.parse(JSON.stringify(input))),
-    // 取消正在进行的生图（按 cancelKey；主进程中断 fetch，额度不会被"丢结果"白白消耗完还继续跑）
-    cancelImage: (cancelKey: string): Promise<IPCResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_CANCEL, { cancelKey: String(cancelKey).slice(0, 64) }),
-    // 把生成结果存到本地（不传 outputPath 时主进程弹"另存为"）
-    saveImage: (input: { b64Json: string; mimeType?: string; suggestedName?: string; outputPath?: string }): Promise<IPCResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_SAVE, JSON.parse(JSON.stringify(input))),
-    revealImage: (path: string): Promise<IPCResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.AI_IMAGE_REVEAL, { path })
-  },
-
-  // 素材库：只传 data URL / id，不暴露本地绝对路径
-  assets: {
-    // 列表按页取（筛选与分页都在主进程做）；不传参数 = 第一页
-    list: (input?: { query?: string; source?: 'upload' | 'chat-image' | 'product-main' | 'all'; tag?: string; offset?: number; limit?: number }): Promise<IPCResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.ASSETS_LIST, input ? JSON.parse(JSON.stringify(input)) : {}),
-    addDataUrl: (input: { dataUrl: string; name?: string; tags?: string[]; source?: 'upload' | 'chat-image' | 'product-main' }): Promise<IPCResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.ASSETS_ADD_DATA_URL, JSON.parse(JSON.stringify(input))),
-    update: (input: { id: string; name?: string; tags?: string[] }): Promise<IPCResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.ASSETS_UPDATE, JSON.parse(JSON.stringify(input))),
-    remove: (id: string): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.ASSETS_REMOVE, id),
-    read: (id: string): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.ASSETS_READ, id),
-    reveal: (id: string): Promise<IPCResult> => ipcRenderer.invoke(IPC_CHANNELS.ASSETS_REVEAL, id)
   },
 
   // 事件监听

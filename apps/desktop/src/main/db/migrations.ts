@@ -2056,6 +2056,241 @@ export const migrations: Migration[] = [
     down: () => {
       // 功能已删除：不恢复表结构，也不伪造已删的运行数据。
     }
+  },
+  {
+    /**
+     * 「对话生图」「商品主图」下线后，历史素材的来源统一归到本地上传（2026-12-08）。
+     * 不归一的话，列表按来源筛选走 `source = ?`，旧行永远查不到。
+     */
+    version: 41,
+    name: 'asset_source_cleanup',
+    up: (db) => {
+      const hasTable = !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'asset_library_items'").get()
+      if (!hasTable) return
+      db.prepare("UPDATE asset_library_items SET source = 'upload' WHERE source IN ('chat-image', 'product-main')").run()
+    },
+    down: () => {
+      // 来源已归一，无法也无必要还原成已下线功能的标记。
+    }
+  },
+  {
+    /**
+     * 「素材库」下线（2026-12-09）：删除元数据表。
+     * 本地原图目录（userData/asset-library）由启动清理一并移除。
+     */
+    version: 42,
+    name: 'remove_asset_library',
+    up: (db) => {
+      db.exec('DROP TABLE IF EXISTS asset_library_items')
+    },
+    down: () => {
+      // 功能已删除，不恢复表结构。
+    }
+  },
+  {
+    /**
+     * 「发票中心」「涉税信息」下线（2026-12-09）：清掉这两类后台采集任务与其快照。
+     *
+     * 任务名口径来自原实现：发票「发票采集 · 」前缀、涉税「涉税报送采集 · 」前缀；
+     * 快照为 invoice.* / tax.* 指标键。只删这两类，用户自建任务与经营指标不受影响。
+     */
+    version: 43,
+    name: 'remove_invoice_tax_features',
+    up: (db) => {
+      const hasTasks = !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tasks'").get()
+      if (hasTasks) {
+        const rows = db.prepare("SELECT id FROM tasks WHERE name LIKE '发票采集%' OR name LIKE '涉税报送采集%'").all() as Array<{ id: string }>
+        const ids = rows.map(row => row.id)
+        if (ids.length) {
+          const placeholders = ids.map(() => '?').join(',')
+          db.prepare(`DELETE FROM task_step_results WHERE run_id IN (SELECT id FROM task_runs WHERE task_id IN (${placeholders}))`).run(...ids)
+          db.prepare(`DELETE FROM task_runs WHERE task_id IN (${placeholders})`).run(...ids)
+          db.prepare(`DELETE FROM task_steps WHERE task_id IN (${placeholders})`).run(...ids)
+          db.prepare(`DELETE FROM tasks WHERE id IN (${placeholders})`).run(...ids)
+        }
+      }
+      const hasSnapshots = !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'store_snapshots'").get()
+      if (hasSnapshots) {
+        db.prepare("DELETE FROM store_snapshots WHERE metric LIKE 'invoice.%' OR metric LIKE 'tax.%'").run()
+      }
+    },
+    down: () => {
+      // 数据已删除，不伪造恢复。
+    }
+  },
+  {
+    /**
+     * 「经营总览」「数据分析」下线（2026-12-10）：删除经营指标自动采集的全部落库数据与台账。
+     *
+     * 范围（用户确认：经营指标全部下线，**已采数据一并删除**）：
+     *   · sales_metrics          每店每 10 分钟一轮的指标行（页面与报表都已不存在）；
+     *   · sales_metrics_raw      由它派生的脱敏证据；
+     *   · sales_collection_plans 采集计划（调度器已删除，不再有写入方）；
+     *   · sales_collection_runs  运行台账；
+     *   · product_sales_metrics  商品级经营指标（更早已停止采集，残留为空表）。
+     *
+     * 不动的数据：store_snapshots 里的 biz.* / entity.* 快照仍由任务采集写入，
+     * 店铺管理与主体回填还要用；tasks / task_runs 是用户自建任务，不属于本功能。
+     */
+    version: 44,
+    name: 'remove_sales_metrics',
+    up: (db) => {
+      // 先删派生证据，再删主表与台账；全部 IF EXISTS，历史库里可能已被更早的迁移收敛过。
+      db.exec('DROP TABLE IF EXISTS sales_metrics_raw')
+      db.exec('DROP TABLE IF EXISTS sales_metrics')
+      db.exec('DROP TABLE IF EXISTS sales_collection_runs')
+      db.exec('DROP TABLE IF EXISTS sales_collection_plans')
+      db.exec('DROP TABLE IF EXISTS product_sales_metrics')
+    },
+    down: () => {
+      // 数据已删除，不伪造恢复。
+    }
+  },
+  {
+    /**
+     * 任务式「经营数据采集」下线（2026-12-10，用户确认与经营总览一并删除）：
+     * 清掉它派发的采集任务与写入的 `biz.*` 快照。
+     *
+     * 任务名口径来自原实现：`经营数据采集 · <平台> · 智能体`（Agent 派单时生成）；
+     * 快照键为 `biz.*`（销量/订单/销售额/退款金额/退款订单数/投放花费），只由该采集与
+     * 已删除的手动录入写入。主体采集（`entity.*`）与用户自建任务不动。
+     */
+    version: 45,
+    name: 'remove_business_collect',
+    up: (db) => {
+      const hasTasks = !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tasks'").get()
+      if (hasTasks) {
+        const rows = db.prepare("SELECT id FROM tasks WHERE name LIKE '经营数据采集%'").all() as Array<{ id: string }>
+        const ids = rows.map(row => row.id)
+        if (ids.length) {
+          const placeholders = ids.map(() => '?').join(',')
+          db.prepare(`DELETE FROM task_step_results WHERE run_id IN (SELECT id FROM task_runs WHERE task_id IN (${placeholders}))`).run(...ids)
+          db.prepare(`DELETE FROM task_runs WHERE task_id IN (${placeholders})`).run(...ids)
+          db.prepare(`DELETE FROM task_steps WHERE task_id IN (${placeholders})`).run(...ids)
+          db.prepare(`DELETE FROM tasks WHERE id IN (${placeholders})`).run(...ids)
+        }
+      }
+      const hasSnapshots = !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'store_snapshots'").get()
+      if (hasSnapshots) {
+        db.prepare("DELETE FROM store_snapshots WHERE metric LIKE 'biz.%'").run()
+      }
+    },
+    down: () => {
+      // 数据已删除，不伪造恢复。
+    }
+  },
+  {
+    /**
+     * 站点权限（2026-12-10）：摄像头/麦克风从"一律拒绝"改为**按店铺按站点询问并记忆**。
+     *
+     * 为什么按店铺：同一平台的不同店铺是不同身份（不同 Session/分区），A 店允许了摄像头
+     * 不代表 B 店也该允许；origin 再区分同一店铺里的不同站点。
+     */
+    version: 46,
+    name: 'site_permissions',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS site_permissions (
+          id TEXT PRIMARY KEY,
+          store_id TEXT NOT NULL,
+          origin TEXT NOT NULL,
+          permission TEXT NOT NULL,
+          decision TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_site_permissions_key ON site_permissions(store_id, origin, permission);
+      `)
+    },
+    down: (db) => {
+      db.exec('DROP INDEX IF EXISTS idx_site_permissions_key; DROP TABLE IF EXISTS site_permissions;')
+    }
+  },
+  {
+    /**
+     * 浏览历史（2026-12-10）：按店铺隔离，同一 URL 只留一行（访问次数 + 最近访问时间）。
+     * 为什么不存全局：两家店是不同登录身份，B 店不该看到 A 店去过哪些后台页面。
+     */
+    version: 47,
+    name: 'browsing_history',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS browsing_history (
+          id TEXT PRIMARY KEY,
+          store_id TEXT NOT NULL,
+          url TEXT NOT NULL,
+          title TEXT NOT NULL DEFAULT '',
+          visited_at INTEGER NOT NULL,
+          visit_count INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_browsing_history_store_url ON browsing_history(store_id, url);
+        CREATE INDEX IF NOT EXISTS idx_browsing_history_store_time ON browsing_history(store_id, visited_at DESC);
+      `)
+    },
+    down: (db) => {
+      db.exec('DROP INDEX IF EXISTS idx_browsing_history_store_time; DROP INDEX IF EXISTS idx_browsing_history_store_url; DROP TABLE IF EXISTS browsing_history;')
+    }
+  },
+  {
+    /**
+     * 书签编辑与单层文件夹（2026-12-10）：书签加 folder_id；新增 bookmark_folders。
+     *
+     * 只做**单层**文件夹（不建 parent_id 树）：商家要的是"把这几类后台页分开"，不是文件管理器；
+     * 树一旦引入，移动/循环/路径显示全都要跟着改，收益不成比例。
+     * 文件夹的 store_id 语义与书签一致：NULL = 全局，非空 = 该店铺可见。
+     */
+    version: 48,
+    name: 'bookmark_folders',
+    up: (db) => {
+      // 极旧库/迁移夹具里可能没有 bookmarks 表：无表就不加列（建表仍走各自的迁移），
+      // 否则 ALTER TABLE 会直接抛 no such table，把整条迁移链打断。
+      const hasBookmarks = !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bookmarks'").get()
+      if (hasBookmarks) {
+        const columns = new Set((db.prepare('PRAGMA table_info(bookmarks)').all() as Array<{ name: string }>).map(column => column.name))
+        if (!columns.has('folder_id')) db.exec('ALTER TABLE bookmarks ADD COLUMN folder_id TEXT')
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS bookmark_folders (
+          id TEXT PRIMARY KEY,
+          store_id TEXT,
+          name TEXT NOT NULL,
+          order_index INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_bookmark_folders_scope ON bookmark_folders(store_id, order_index);
+      `)
+    },
+    down: (db) => {
+      db.exec('DROP INDEX IF EXISTS idx_bookmark_folders_scope; DROP TABLE IF EXISTS bookmark_folders;')
+    }
+  },
+  {
+    /**
+     * 只读全店体检的报告留档（2026-12-11）。
+     *
+     * 只存报告 JSON 与最小索引列：报告是复盘材料，不是运营数据；服务层只保留最近 20 次。
+     * 不建外键、不依赖 stores：极旧库或迁移夹具里店铺表可能不存在，报告表仍应能建出来。
+     */
+    version: 49,
+    name: 'store_health_reports',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS store_health_reports (
+          id TEXT PRIMARY KEY,
+          scope TEXT NOT NULL DEFAULT 'all',
+          store_count INTEGER NOT NULL,
+          active_store_count INTEGER NOT NULL,
+          finding_count INTEGER NOT NULL,
+          score INTEGER,
+          report_json TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_store_health_reports_created ON store_health_reports(created_at DESC);
+      `)
+    },
+    down: (db) => {
+      db.exec('DROP INDEX IF EXISTS idx_store_health_reports_created; DROP TABLE IF EXISTS store_health_reports;')
+    }
   }
 ]
 

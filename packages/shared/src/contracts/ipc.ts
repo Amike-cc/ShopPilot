@@ -22,6 +22,7 @@ import type {
 import type { TaskCreateInput, TaskResults, TaskScheduledFiredEvent, TaskView } from '../schemas/task'
 import type {
   browserCaptureSchema,
+  browserPreviewPdfSchema,
   browserClearDataSchema,
   browserDisplaySchema,
   browserNavigateSchema,
@@ -35,6 +36,15 @@ import type {
   browserTabCreateSchema,
   browserTabInputSchema,
   browserTabPinnedSchema,
+  browserTabMutedSchema,
+  browserPrintSchema,
+  browserSavePdfSchema,
+  permissionRespondSchema,
+  sitePermissionListSchema,
+  sitePermissionForgetSchema,
+  historyListSchema,
+  historyDeleteSchema,
+  historyClearSchema,
   browserTabReorderSchema,
   browserTabsCloseManySchema,
   browserViewportSchema,
@@ -48,18 +58,6 @@ import type {
   browserExtensionSetMasterSchema
 } from '../schemas/extension'
 import type {
-  salesMetricsCollectionInputSchema,
-  salesMetricsLatestQuerySchema,
-  salesMetricsPlanGetQuerySchema,
-  salesMetricsPlanListQuerySchema,
-  salesMetricsPlanPauseSchema,
-  salesMetricsPlanResumeSchema,
-  salesMetricsPlanRunNowSchema,
-  salesMetricsPlanUpdateSchema,
-  salesMetricsQuerySchema,
-  salesMetricsRunsQuerySchema
-} from '../schemas/sales-metrics'
-import type {
   BrowserExtensionCatalogInstallResult,
   BrowserExtensionCatalogResult,
   BrowserExtensionImportResult,
@@ -69,15 +67,6 @@ import type {
 import type { CustomerMessageCheck, CustomerMessageStatusList } from '../contracts/customer-service'
 import type { ShopSessionStatusSummary } from '../contracts/shop-session'
 import type { PlatformLoginResult } from '../contracts/platform-adapter'
-import type {
-  SalesMetrics,
-  SalesMetricsCollectionResult,
-  SalesMetricsHealth,
-  SalesMetricsListResult,
-  SalesMetricsPlanListResult,
-  SalesMetricsPlanView,
-  SalesMetricsRunListResult
-} from '../contracts/sales-metrics'
 import type { CacheClearResult, SoftwareDiagnosticsReport } from '../software-diagnostics'
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- 见文件头说明：IPC 信封默认泛型故意宽松 */
@@ -140,11 +129,25 @@ export const IPC_CHANNELS = {
   BROWSER_TAB_REOPEN: 'browser:tab:reopen',
   BROWSER_TAB_REORDER: 'browser:tab:reorder',
   BROWSER_TAB_SET_PINNED: 'browser:tab:setPinned',
+  /** 标签页静音（Chrome 的标签音频静音）：只作用于该 guest */
+  BROWSER_TAB_SET_MUTED: 'browser:tab:setMuted',
+  /** 渲染层答复站点权限询问（允许/阻止 + 是否记住） */
+  PERMISSION_RESPOND: 'permission:respond',
+  /** 站点安全面板：列出本店铺已记住的站点权限（只读） */
+  PERMISSION_LIST: 'permission:list',
+  /** 站点安全面板：移除已记住的站点权限（按 origin / 单条） */
+  PERMISSION_FORGET: 'permission:forget',
   BROWSER_TAB_LIST: 'browser:tab:list',
   BROWSER_NAVIGATE: 'browser:navigate',
   BROWSER_TAB_CONTROL: 'browser:tab:control',   // 前进/后退/重载（地址栏）
   BROWSER_CLEAR_DATA: 'browser:clearData',
+  /** 本地 PDF 预览（应用自己下载/导出的 PDF 在标签页里用内置查看器打开） */
+  BROWSER_PREVIEW_PDF: 'browser:previewPdf',
   BROWSER_CAPTURE: 'browser:capture',
+  /** 打印当前标签页（系统打印对话框） */
+  BROWSER_PRINT: 'browser:print',
+  /** 把当前标签页另存为 PDF（保存对话框 + printToPDF） */
+  BROWSER_SAVE_PDF: 'browser:savePdf',
   BROWSER_OPEN_WINDOW: 'browser:openWindow',
   /** 编排器「拾取元素」：在店铺页面上点一下取锚点（自定义任务用） */
   BROWSER_PICK_ELEMENT: 'browser:pickElement',
@@ -154,6 +157,10 @@ export const IPC_CHANNELS = {
   BROWSER_STATE: 'browser:state',
   /** 只读内存/WebContents诊断，供性能采样使用，不改变页面行为 */
   BROWSER_MEMORY_DIAGNOSTICS: 'browser:memoryDiagnostics',
+  /** 浏览历史（按店铺隔离，同一 URL 合并） */
+  HISTORY_LIST: 'history:list',
+  HISTORY_DELETE: 'history:delete',
+  HISTORY_CLEAR: 'history:clear',
   /** 从店铺页面读出真实店铺名（只读页面；返回的是**建议值**，改名仍走 store:update 由人确认） */
   BROWSER_READ_STORE_NAME: 'browser:readStoreName',
 
@@ -161,6 +168,15 @@ export const IPC_CHANNELS = {
   BOOKMARK_LIST: 'bookmark:list',
   BOOKMARK_CREATE: 'bookmark:create',
   BOOKMARK_DELETE: 'bookmark:delete',
+  /** 编辑书签（标题 / 网址 / 所属文件夹） */
+  BOOKMARK_UPDATE: 'bookmark:update',
+  /** 单层文件夹：列表 / 新建 / 重命名 / 删除（删除时书签回到根级） */
+  BOOKMARK_FOLDER_LIST: 'bookmark:folder:list',
+  BOOKMARK_FOLDER_CREATE: 'bookmark:folder:create',
+  BOOKMARK_FOLDER_RENAME: 'bookmark:folder:rename',
+  BOOKMARK_FOLDER_DELETE: 'bookmark:folder:delete',
+  /** 书签全局视图：跨店铺取全部书签 + 全部文件夹（带店铺名） */
+  BOOKMARK_LIST_ALL: 'bookmark:listAll',
   BOOKMARK_ENTRY_ROUTES: 'bookmark:entryRoutes',
 
   // 下载 - §6.2
@@ -172,6 +188,12 @@ export const IPC_CHANNELS = {
   DOWNLOAD_PAUSE: 'download:pause',
   DOWNLOAD_RESUME: 'download:resume',
   DOWNLOAD_CANCEL: 'download:cancel',
+  /** 下载全局视图：跨店铺、按状态/关键词筛选（右侧栏「下载」页签） */
+  DOWNLOAD_LIST_ALL: 'download:listAll',
+  /** 从列表里移除一条下载记录（不删文件，Chrome 的「从列表中移除」同义） */
+  DOWNLOAD_DELETE: 'download:delete',
+  /** 清空已结束的下载记录（进行中的绝不清，否则用户再也停不掉它） */
+  DOWNLOAD_CLEAR: 'download:clear',
 
   // 代理和网络 - §6.3
   PROXY_TEST: 'proxy:test',
@@ -196,21 +218,6 @@ export const IPC_CHANNELS = {
   SESSION_CLEAR_COOKIES: 'session:clearCookies',
 
 
-  // 经营指标：只传店铺 ID、周期和分页参数；主进程负责 Session/平台校验。
-  SALES_METRICS_COLLECT: 'salesMetrics:collect',
-  SALES_METRICS_LATEST: 'salesMetrics:latest',
-  SALES_METRICS_LIST: 'salesMetrics:list',
-  SALES_METRICS_PRODUCTS: 'salesMetrics:products',
-  SALES_METRICS_TOP_PRODUCTS: 'salesMetrics:topProducts',
-  // 采集计划管理（§9）：计划/运行记录/健康汇总。Renderer 只能传 storeId、周期、分页和状态过滤。
-  SALES_METRICS_PLAN_LIST: 'salesMetrics:plan:list',
-  SALES_METRICS_PLAN_GET: 'salesMetrics:plan:get',
-  SALES_METRICS_PLAN_UPDATE: 'salesMetrics:plan:update',
-  SALES_METRICS_PLAN_PAUSE: 'salesMetrics:plan:pause',
-  SALES_METRICS_PLAN_RESUME: 'salesMetrics:plan:resume',
-  SALES_METRICS_PLAN_RUN_NOW: 'salesMetrics:plan:runNow',
-  SALES_METRICS_RUNS_LIST: 'salesMetrics:runs:list',
-  SALES_METRICS_HEALTH: 'salesMetrics:health',
 
   // 电商客服消息监控：只返回安全摘要；工作区独立，店铺登录 Session 共享。
   CUSTOMER_SERVICE_PREPARE: 'customerService:prepare',
@@ -226,28 +233,6 @@ export const IPC_CHANNELS = {
   PROFILE_VERIFY: 'profile:verify',
   PROFILE_LOCK: 'profile:lock',
   PROFILE_COPY_CONFIG: 'profile:copyConfig',
-
-  // 概览 - §6.6
-  OVERVIEW_STATS: 'overview:stats',
-  // 数据中心：汇总所有店铺的数据（店铺分布 / 指标快照与任务运行）
-  OVERVIEW_DATACENTER: 'overview:datacenter',
-  // 数据分析：经营指标聚合（自动采集优先、任务快照兜底，带周期与来源）
-  OVERVIEW_ANALYTICS: 'overview:analytics',
-  // 数据分析：把当前周期/平台的经营指标导出为 CSV（弹保存框）
-  OVERVIEW_ANALYTICS_EXPORT: 'overview:analyticsExport',
-  // 发票/涉税后台采集的运行历史（只读；任务中心已移除，记录在各自页面内查看）
-  OVERVIEW_COLLECTION_HISTORY: 'overview:collectionHistory',
-  // 发票中心：汇总各店铺的**待开票信息**（来自发票页 readTable 快照）
-  OVERVIEW_INVOICE_CENTER: 'overview:invoiceCenter',
-  // 发票中心：把当前待开票清单导出为 CSV（弹保存框；只写文件，不上传）
-  OVERVIEW_INVOICE_EXPORT: 'overview:invoiceExport',
-  // 涉税信息报送：汇总各店铺平台侧报送的经营数据（来自涉税报送页 readTable 快照）；
-  // 随数据一起返回平台自己的用途限制（该数据不得作为税务申报依据）
-  OVERVIEW_TAX_REPORT: 'overview:taxReport',
-  // 店铺主体：把已采到的 entity.* 快照写进店铺营业执照（空则填；与已填不一致**不覆盖**，如实回报）
-  OVERVIEW_ENTITY_APPLY: 'overview:entityApply',
-  // 手动录入经营指标（平台用反抓取字体渲染数字时，由用户看页面自行录入，来源如实标记为"手动"）
-  OVERVIEW_MANUAL_METRIC: 'overview:manualMetric',
 
   // 任务 - §6.4, §6.6
   TASK_CREATE: 'task:create',
@@ -269,6 +254,15 @@ export const IPC_CHANNELS = {
   AGENT_UI_GET: 'agent:ui:get',
   AGENT_UI_SET: 'agent:ui:set',
   AGENT_CHAT: 'agent:chat',
+  /** 只读全店体检：读本机数据库生成报告并留档，不打开页面、不写平台数据 */
+  AGENT_HEALTH_RUN: 'agent:health:run',
+  AGENT_HEALTH_LATEST: 'agent:health:latest',
+  /** 把报告摘要交给已配置模型做解读（仅用户点击时调用，不含页面/凭据） */
+  AGENT_HEALTH_INTERPRET: 'agent:health:interpret',
+  /** 纯本地把报告转成 Markdown（供复制，不写文件） */
+  AGENT_HEALTH_MARKDOWN: 'agent:health:markdown',
+  /** 快手小店只读经营数据采集（P2.2：读页面 → 写本机快照 + 元数据 + 审计；不写平台） */
+  COLLECTOR_KUAISHOU_COLLECT: 'collector:kuaishou:collect',
   /** 旧版 Agent 操作通道保留用于返回明确的禁用错误，不再执行任何操作。 */
   AGENT_PAGE_OBSERVE: 'agent:page:observe',
   AGENT_PLAN_GENERATE: 'agent:plan:generate',
@@ -374,6 +368,8 @@ export const IPC_CHANNELS = {
   // 窗口装饰 - §17（titleBarStyle:'hidden' 融合顶栏：右上角原生窗口按钮
   // overlay 颜色需随 UI 状态切换 —— 欢迎页/工作台/应用锁三种底色）
   WINDOW_SET_TITLEBAR_OVERLAY: 'window:setTitlebarOverlay',
+  /** 窗口全屏切换（F11）：焦点在应用界面时由渲染层发起，与页面内 F11 同一能力 */
+  WINDOW_TOGGLE_FULLSCREEN: 'window:toggleFullScreen',
   // 软件更新
   UPDATE_STATUS: 'update:status',
   UPDATE_CHECK: 'update:check',
@@ -389,28 +385,6 @@ export const IPC_CHANNELS = {
   AI_TEST: 'ai:test',
   // 拉取可用模型（只读 GET /models，地址由 /chat/completions 推导）
   AI_MODELS_LIST: 'ai:models:list',
-  // 生图 API 独立配置与凭据；不会读取或覆盖文本 AI 配置
-  AI_IMAGE_CONFIG_GET: 'ai:image:config:get',
-  AI_IMAGE_CONFIG_SET: 'ai:image:config:set',
-  AI_IMAGE_KEY_SET: 'ai:image:key:set',
-  AI_IMAGE_KEY_CLEAR: 'ai:image:key:clear',
-  AI_IMAGE_TEST: 'ai:image:test',
-  AI_IMAGE_MODELS_LIST: 'ai:image:models:list',
-  // 生成图片（主进程持有 API Key，渲染层只提交受限提示词）
-  AI_IMAGE_GENERATE: 'ai:image:generate',
-  // 取消正在进行的生图请求（按渲染层给的 cancelKey；主进程中断 fetch）
-  AI_IMAGE_CANCEL: 'ai:image:cancel',
-  // 保存生成结果到本地磁盘（另存为对话框；带 outputPath 时直接写该路径，供验收脚本使用）
-  AI_IMAGE_SAVE: 'ai:image:save',
-  // 在文件管理器里定位刚保存的图片
-  AI_IMAGE_REVEAL: 'ai:image:reveal',
-  // 素材库：原图由主进程落盘，渲染层只按 id 读写元数据与内容
-  ASSETS_LIST: 'assets:list',
-  ASSETS_ADD_DATA_URL: 'assets:addDataUrl',
-  ASSETS_UPDATE: 'assets:update',
-  ASSETS_REMOVE: 'assets:remove',
-  ASSETS_READ: 'assets:read',
-  ASSETS_REVEAL: 'assets:reveal'
 } as const
 
 /**
@@ -423,8 +397,8 @@ export const EVENT_CHANNELS = {
    * 当前显示的是哪家店（或 null = 收起）。
    *
    * 为什么必须有：主进程会**单方面**显示店铺——`openStoreBrowser` 内部就 displayStore，
-   * 而采集任务（UnifiedDataPage 批量开店铺）与 Agent（逐店动作）都会走它。此前没有任何
-   * 事件把"现在显示的是谁"告诉渲染层，于是原生店铺视图会盖在当前 UI（数据分析/设置…）之上，
+   * 而采集任务（批量开店铺）与 Agent（逐店动作）都会走它。此前没有任何
+   * 事件把"现在显示的是谁"告诉渲染层，于是原生店铺视图会盖在当前 UI（店铺管理/设置…）之上，
    * 而左栏高亮、标签栏、地址栏都还停在旧状态，用户无法用界面纠正（2026-09-28 审查确认）。
    */
   BROWSER_DISPLAY_CHANGED: 'browser:displayChanged',
@@ -448,6 +422,10 @@ export const EVENT_CHANNELS = {
    */
   BROWSER_SHORTCUT: 'browser:shortcut',
   BROWSER_CRASHED: 'browser:crashed',
+  /** 站点权限询问（摄像头/麦克风、通知）：渲染层弹确认后经 permission:respond 答复 */
+  PERMISSION_REQUEST: 'permission:request',
+  /** 询问已关闭（超时/发送失败/退出）：渲染层据此移除卡片，避免用户点一个已经不存在的请求 */
+  PERMISSION_REQUEST_CLOSED: 'permission:requestClosed',
   /**
    * 店铺页面内的批量关闭快捷键（Ctrl+Shift+W 全部 / Ctrl+Alt+W 其他）。
    *
@@ -461,17 +439,6 @@ export const EVENT_CHANNELS = {
   TASK_PROGRESS: 'task:progress',
   TASK_SCHEDULED_FIRED: 'task:scheduledFired',
   TASK_CONFIRMATION_REQUIRED: 'task:confirmationRequired',
-  /**
-   * 经营数据自动采集的实时事件（§10）。
-   *
-   * 四个事件只允许携带 storeId / platform / runId / status / reasonCode / collectedAt /
-   * nextRunAt / consecutiveFailures / freshness——不携带 Cookie、Session、WebContents、
-   * 页面正文或完整网络响应。前端据此刷新状态卡，不允许把这些值当业务数据直接写库。
-   */
-  SALES_METRICS_PLAN_UPDATED: 'salesMetrics:planUpdated',
-  SALES_METRICS_RUN_STARTED: 'salesMetrics:runStarted',
-  SALES_METRICS_RUN_FINISHED: 'salesMetrics:runFinished',
-  SALES_METRICS_HEALTH_CHANGED: 'salesMetrics:healthChanged',
   CUSTOMER_SERVICE_STATUS_CHANGED: 'customerService:statusChanged',
   /** 客服有新消息（未读从少变多）：界面据此挂红点并响提示音；桌面通知由主进程直接弹 */
   CUSTOMER_SERVICE_NEW_MESSAGE: 'customerService:newMessage',
@@ -507,7 +474,7 @@ export const EVENT_CHANNELS = {
  *     真正的 `ipcRenderer.invoke` 由 preload 注入。
  *
  * 已覆盖 11 个域：store · browser(+tab) · task · snapshot · security ·
- * session · settings · customerService · salesMetrics · extensions · maintenance。
+ * session · settings · customerService · extensions · maintenance。
  * 仍是扩展位（preload 继续走原来的 `ipcRenderer.invoke(...)`，行为不变，可按同一规则逐域接入）：
  * ai / proxy / bookmark / download / profile / overview / audit / diagnostics /
  * backup / windowChrome / update / agent，以及 IPC_CHANNELS 里本就没有 preload 方法的通道。
@@ -623,14 +590,34 @@ export interface IpcContract {
   'browser:tab:reopen': { req: z.input<typeof browserStoreIdSchema>; res: { reopened: boolean; tabId?: string; url?: string; reason?: 'none' | 'store_closed' } }
   'browser:tab:reorder': { req: z.input<typeof browserTabReorderSchema>; res: { success: true } }
   'browser:tab:setPinned': { req: z.input<typeof browserTabPinnedSchema>; res: { success: true } }
+  'browser:tab:setMuted': { req: z.input<typeof browserTabMutedSchema>; res: { storeId: string; tabId: string; muted: boolean } }
   'browser:tab:list': { req: z.input<typeof browserStoreIdSchema>; res: { tabs: IpcBrowserTabSummary[] } }
   'browser:tab:control': { req: z.input<typeof browserTabControlSchema>; res: { success: true } }
   'browser:navigate': { req: z.input<typeof browserNavigateSchema>; res: { success: true } }
   'browser:clearData': { req: z.input<typeof browserClearDataSchema>; res: { success: true } }
+  'browser:previewPdf': { req: z.input<typeof browserPreviewPdfSchema>; res: { fileName: string; filePath: string; size: number; data: string } }
   'browser:capture': {
     req: z.input<typeof browserCaptureSchema>
     /** data 是 dataURL；savedPath 是「已保存」的唯一凭据 */
     res: { format: 'png' | 'jpeg'; data: string; savedPath: string; bytes: number }
+  }
+  'browser:print': { req: z.input<typeof browserPrintSchema>; res: { requested: boolean; reason: string | null } }
+  'permission:respond': { req: z.input<typeof permissionRespondSchema>; res: { accepted: boolean } }
+  'permission:list': {
+    req: z.input<typeof sitePermissionListSchema>
+    res: { items: Array<{ origin: string; permission: string; decision: 'allow' | 'block'; updatedAt: number }> }
+  }
+  'permission:forget': { req: z.input<typeof sitePermissionForgetSchema>; res: { removed: number } }
+  'history:list': {
+    req: z.input<typeof historyListSchema>
+    res: { items: Array<{ id: string; storeId: string; url: string; title: string; visitedAt: number; visitCount: number }> }
+  }
+  'history:delete': { req: z.input<typeof historyDeleteSchema>; res: { deleted: boolean } }
+  'history:clear': { req: z.input<typeof historyClearSchema>; res: { cleared: number } }
+  'browser:savePdf': {
+    req: z.input<typeof browserSavePdfSchema>
+    /** canceled=true 时没有 path/bytes（用户取消保存框） */
+    res: { canceled: boolean; path?: string; bytes?: number }
   }
   'browser:pickElement': { req: z.input<typeof browserPickElementSchema>; res: IpcUnresolved }
   'browser:openWindow': { req: z.input<typeof browserOpenWindowSchema>; res: { success: true } }
@@ -725,47 +712,6 @@ export interface IpcContract {
   'customerService:checkNow': { req: { storeId: string }; res: CustomerMessageCheck }
   'customerService:monitorActive': { req: { active: boolean }; res: { active: boolean } }
   'customerService:monitorState:get': { req: void; res: { active: boolean } }
-
-  // ------------------------------ 经营指标 §9 ------------------------------
-  'salesMetrics:collect': {
-    req: z.input<typeof salesMetricsCollectionInputSchema>
-    res: SalesMetricsCollectionResult
-  }
-  'salesMetrics:latest': {
-    req: z.input<typeof salesMetricsLatestQuerySchema>
-    res: SalesMetrics | null
-  }
-  'salesMetrics:list': { req: z.input<typeof salesMetricsQuerySchema>; res: SalesMetricsListResult }
-  'salesMetrics:plan:list': {
-    req: z.input<typeof salesMetricsPlanListQuerySchema>
-    res: SalesMetricsPlanListResult
-  }
-  'salesMetrics:plan:get': {
-    req: z.input<typeof salesMetricsPlanGetQuerySchema>
-    res: SalesMetricsPlanView
-  }
-  'salesMetrics:plan:update': {
-    req: z.input<typeof salesMetricsPlanUpdateSchema>
-    res: SalesMetricsPlanView
-  }
-  'salesMetrics:plan:pause': {
-    req: z.input<typeof salesMetricsPlanPauseSchema>
-    res: SalesMetricsPlanView
-  }
-  'salesMetrics:plan:resume': {
-    req: z.input<typeof salesMetricsPlanResumeSchema>
-    res: SalesMetricsPlanView
-  }
-  /** 立即采集：只入队，结果由 salesMetrics:runFinished 事件回报 */
-  'salesMetrics:plan:runNow': {
-    req: z.input<typeof salesMetricsPlanRunNowSchema>
-    res: { accepted: true; storeId: string; mode: 'SCHEDULED_IMMEDIATE'; reasonCode: string }
-  }
-  'salesMetrics:runs:list': {
-    req: z.input<typeof salesMetricsRunsQuerySchema>
-    res: SalesMetricsRunListResult
-  }
-  'salesMetrics:health': { req: void; res: SalesMetricsHealth }
 
   // ------------------------------ 浏览器扩展（本地解包，实验性） ------------------------------
   'extensions:list': { req: void; res: BrowserExtensionListResult }

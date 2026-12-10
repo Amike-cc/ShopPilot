@@ -9,7 +9,7 @@ import { logMain } from './logger'
 
 export type AuditAction =
   | 'store.create' | 'store.import' | 'store.update' | 'store.reorder' | 'store.setGroup' | 'store.archive' | 'store.restore' | 'store.deletePermanent' | 'store.purge' | 'store.export'
-  | 'browser.clearData' | 'browser.partition.clean' | 'session.export' | 'session.import'
+  | 'browser.clearData' | 'browser.partition.clean' | 'browser.exportPdf' | 'browser.historyClear' | 'browser.permissionForget' | 'browser.downloadClear' | 'session.export' | 'session.import'
   | 'proxy.create' | 'proxy.update' | 'proxy.delete' | 'proxy.bind' | 'proxy.test'
   | 'extension.import' | 'extension.install' | 'extension.enable' | 'extension.disable' | 'extension.master' | 'extension.remove' | 'extension.reload' | 'extension.openDir'
   | 'profile.update' | 'profile.lock' | 'profile.unlock' | 'profile.copyConfig'
@@ -20,7 +20,7 @@ export type AuditAction =
   | 'agent.observe' | 'agent.plan' | 'agent.plan.validate' | 'agent.ui.update'
   // chat 与"旧操作接口被拒"也要留痕（2026-10-15 审查）：chat 只记 requestId 不记内容；
   // 被拒记录用于排查"谁还在调已下线的旧 Agent 接口"（只记通道名，不记参数）。
-  | 'agent.chat' | 'agent.operation.rejected'
+  | 'agent.chat' | 'agent.operation.rejected' | 'agent.health.run' | 'agent.health.interpret'
   | 'agent.software.context' | 'agent.software.validate' | 'agent.software.execute'
   | 'agent.bootstrap' | 'agent.org.create' | 'agent.org.update' | 'agent.org.activate'
   | 'agent.org.pause' | 'agent.org.resume' | 'agent.org.retire' | 'agent.hr.preview' | 'agent.org.autoprovision'
@@ -29,18 +29,19 @@ export type AuditAction =
   | 'agent.job.cancel' | 'agent.job.approve' | 'agent.job.resume' | 'agent.job.side_effect_started' | 'agent.job.result.review' | 'agent.memory.write'
   | 'agent.memory.review' | 'agent.memory.rebuild' | 'agent.memory.snapshot' | 'agent.memory.restore' | 'agent.memory.learn' | 'agent.memory.maintenance' | 'agent.feedback.create' | 'agent.quality.review'
   | 'update.check' | 'update.download' | 'update.install'
-  | 'ai.keySet' | 'ai.keyClear' | 'ai.test' | 'ai.generate' | 'ai.models' | 'ai.config'
-  | 'ai.imageConfig' | 'ai.imageKeySet' | 'ai.imageKeyClear' | 'ai.image.test' | 'ai.image.models' | 'ai.imageSave'
+  | 'ai.keySet' | 'ai.keyClear' | 'ai.test' | 'ai.models' | 'ai.config'
   | 'assets.add' | 'assets.update' | 'assets.remove'
   // 技能/插件/分享包属于「定义变更」：会改变后续 Job 能自动执行什么，必须留痕（2026-09-26 审计 P2）。
   | 'agent.skill.create' | 'agent.skill.update' | 'agent.skill.delete' | 'agent.skill.run'
   | 'agent.plugin.create' | 'agent.plugin.update' | 'agent.plugin.delete'
   | 'agent.pack.import' | 'agent.pack.export'
-  | 'diagnostics.export' | 'audit.export' | 'invoice.export' | 'analytics.export'
+  | 'diagnostics.export' | 'audit.export' | 'analytics.export'
   // 维护动作：清缓存会动磁盘上别人看不到的东西，留痕才能回答"我的登录态怎么没了"
   | 'maintenance.cache.clear'
   // 把平台读到的主体写回店铺营业执照（会改 stores 两列 → 留痕）
   | 'store.licenseFromEntity'
+  // 只读采集落库（P2.2）：写 store_snapshots + 元数据，必须能回答"这些数字是哪次采集写的"
+  | 'store.readonlyCollect'
   // 保留策略清理（删截图工件/删历史行）：它"删掉了什么"是事后唯一查得到的记录，必须留痕
   | 'retention.prune'
 

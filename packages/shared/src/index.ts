@@ -7,7 +7,6 @@
 export * from './contracts/ipc'
 export * from './contracts/platform-adapter'
 export * from './contracts/shop-session'
-export * from './contracts/sales-metrics'
 export * from './contracts/agent-software'
 export * from './contracts/customer-service'
 
@@ -19,17 +18,10 @@ export * from './constants/platforms'
 export * from './constants/business'
 export * from './constants/ai'
 
-// 经营指标采集步骤构造
-export * from './business-steps'
-// 经营采集纯规则（状态归类 / 退避 / 新鲜度 / 口径 / 跨平台合计门禁）
-// Main 的调度器与渲染层的状态卡读同一份判定，避免两处各算一遍
-export * from './sales-metrics-rules'
-
 // Schemas
 export * from './schemas/store'
 export * from './schemas/task'
 export * from './schemas/shop-session'
-export * from './schemas/sales-metrics'
 export * from './schemas/customer-service'
 export * from './schemas/browser'
 
@@ -39,6 +31,9 @@ export * from './errors/error-codes'
 // 导航 URL 协议白名单（主渲共用，单测可直接锁定）
 export * from './navigation'
 
+// 地址栏搜索引擎目录（默认必应，可在设置里切换）
+export * from './search-engines'
+
 // 浏览器视图状态（诊断浮层与「视图体检」共用的口径 + did-fail-load / 地址展示判据）
 export * from './view-state'
 
@@ -47,6 +42,9 @@ export * from './software-diagnostics'
 
 // 店铺名读取判据（主进程读页面 → 界面预填重命名对话框；登录页/界面词不许当店名）
 export * from './store-name'
+
+// 店铺身份判据（名称 + 平台 + 后台地址）：建店查重与 CSV 导入判重共用
+export * from './store-identity'
 
 // 客服消息提醒判据（实时检测：未读从少变多才提醒、节流去重、前台/后台节奏）
 export * from './customer-message-alert'

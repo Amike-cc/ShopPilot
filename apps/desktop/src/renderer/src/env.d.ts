@@ -1,23 +1,38 @@
 /// <reference types="vite/client" />
 
 import type { IPCResult } from '@shared/contracts/ipc'
-import type {
-  SalesMetrics,
-  SalesMetricsCollectionResult,
-  SalesMetricsHealth,
-  SalesMetricsListResult,
-  SalesMetricsPlanListResult,
-  SalesMetricsPlanView,
-  SalesMetricsRunListResult
-} from '@shared/contracts/sales-metrics'
 import type { AgentUiState } from '@shared/schemas/agent'
+import type { StoreHealthReport, StoreHealthRunResult } from '@shared/schemas/store-health'
+import type { KuaishouCollectResult } from '@shared/kuaishou-collect'
 import type { BrowserExtensionCatalogInstallResult, BrowserExtensionCatalogResult, BrowserExtensionImportResult, BrowserExtensionListResult, BrowserExtensionOpenDirResult } from '@shared/contracts/extensions'
+
+/** 书签（含所属文件夹；folderId=null 表示根级） */
+export interface BookmarkRow {
+  id: string
+  storeId: string | null
+  title: string
+  url: string
+  folderId: string | null
+  orderIndex: number
+  source: string
+  createdAt: number
+}
+
+export interface BookmarkFolderRow {
+  id: string
+  storeId: string | null
+  name: string
+  orderIndex: number
+  createdAt: number
+}
 
 export interface TabInfo {
   id: string
   url: string
   title: string
   isPinned: boolean
+  /** 标签页静音（Chrome 的标签音频静音） */
+  muted?: boolean
   orderIndex: number
   loading?: boolean
   canGoBack?: boolean
@@ -65,12 +80,19 @@ declare global {
           reopen: (storeId: string) => Promise<IPCResult>
           reorder: (storeId: string, orderedTabIds: string[]) => Promise<IPCResult>
           setPinned: (storeId: string, tabId: string, pinned: boolean) => Promise<IPCResult>
+          setMuted: (storeId: string, tabId: string, muted: boolean) => Promise<IPCResult<{ storeId: string; tabId: string; muted: boolean }>>
           list: (storeId: string) => Promise<IPCResult>
           control: (storeId: string, tabId: string, action: 'back' | 'forward' | 'reload' | 'stop' | 'hard-reload') => Promise<IPCResult>
         }
         navigate: (storeId: string, tabId: string, url: string) => Promise<IPCResult>
         clearData: (storeId: string, types: string[], origin?: string) => Promise<IPCResult>
+        /** 本地 PDF 预览：主进程校验后返回 PDF 字节（base64），由渲染层用 pdfjs 自渲染 */
+        previewPdf: (input: { storeId: string; downloadId?: string; filePath?: string }) => Promise<IPCResult<{ fileName: string; filePath: string; size: number; data: string }>>
         capture: (storeId: string, tabId: string, format: string) => Promise<IPCResult>
+        /** 打印当前标签页（系统打印对话框） */
+        print: (storeId: string, tabId: string) => Promise<IPCResult<{ requested: boolean; reason: string | null }>>
+        /** 另存为 PDF；不传 filePath 时弹保存对话框 */
+        savePdf: (storeId: string, tabId: string, filePath?: string) => Promise<IPCResult<{ canceled: boolean; path?: string; bytes?: number }>>
         /** 编排器「拾取元素」：picker-mode 下在店铺页面上点一下，取回锚点（对话框贴右保留） */
         pickElement: (storeId: string, mode: 'selector' | 'text') => Promise<IPCResult>
         openWindow: (storeId: string, tabId?: string) => Promise<IPCResult>
@@ -86,6 +108,13 @@ declare global {
         list: (storeId?: string) => Promise<IPCResult>
         create: (input: any) => Promise<IPCResult>
         delete: (bookmarkId: string) => Promise<IPCResult>
+        /** 书签全局视图：跨店铺全部书签 + 全部文件夹（带店铺名） */
+        listAll: (input?: { storeId?: string; query?: string }) => Promise<IPCResult<{ items: Array<{ id: string; storeId: string | null; title: string; url: string; folderId: string | null; orderIndex: number; source: string; createdAt: number; storeName: string | null; storePlatform: string | null; folderName: string | null }>; folders: Array<{ id: string; storeId: string | null; name: string; orderIndex: number; createdAt: number; storeName: string | null }> }>>
+        update: (input: { bookmarkId: string; title?: string; url?: string; folderId?: string | null }) => Promise<IPCResult<{ bookmark: BookmarkRow }>>
+        folderList: (storeId?: string) => Promise<IPCResult<BookmarkFolderRow[]>>
+        folderCreate: (input: { storeId?: string; name: string }) => Promise<IPCResult<BookmarkFolderRow>>
+        folderRename: (folderId: string, name: string) => Promise<IPCResult<{ renamed: boolean }>>
+        folderDelete: (folderId: string) => Promise<IPCResult<{ deleted: boolean }>>
         entryRoutes: (storeId: string) => Promise<IPCResult>
       }
       /** 平台目录（国内四家），只读静态数据 */
@@ -97,6 +126,12 @@ declare global {
       }>
       download: {
         list: (storeId: string, limit?: number) => Promise<IPCResult>
+        /** 下载全局视图：跨店铺 + 状态/关键词筛选 */
+        listAll: (input?: { storeId?: string; group?: 'active' | 'done' | 'failed'; query?: string; limit?: number }) => Promise<IPCResult<{ items: Array<{ id: string; storeId: string; pageUrl: string | null; fileName: string; filePath: string; sizeBytes: number | null; state: string; createdAt: number; completedAt: number | null; storeName: string | null; storePlatform: string | null }> }>>
+        /** 从列表里移除一条记录（不删文件） */
+        remove: (downloadId: string) => Promise<IPCResult<{ deleted: boolean }>>
+        /** 清空已结束的下载记录 */
+        clear: (input?: { storeId?: string; group?: 'done' | 'failed' }) => Promise<IPCResult<{ cleared: number }>>
         showInFolder: (downloadId: string) => Promise<IPCResult>
         open: (downloadId: string) => Promise<IPCResult>
         /** 进行中下载的暂停/继续/取消；历史记录会返回 result='not-active' */
@@ -110,20 +145,6 @@ declare global {
         verify: (storeId: string) => Promise<IPCResult>
         lock: (storeId: string, locked: boolean) => Promise<IPCResult>
         copyConfig: (sourceStoreId: string, targetStoreIds: string[]) => Promise<IPCResult>
-      }
-      overview: {
-        stats: () => Promise<IPCResult>
-        datacenter: () => Promise<IPCResult>
-        analytics: (input?: { periodType?: string }) => Promise<IPCResult>
-        analyticsExport: (input?: { periodType?: string; platform?: string }) => Promise<IPCResult>
-        collectionHistory: (domain: 'invoice' | 'tax', limit?: number) => Promise<IPCResult>
-        invoiceCenter: () => Promise<IPCResult>
-        invoiceExport: (input?: { licenseKey?: string }) => Promise<IPCResult>
-        /** 涉税信息报送：各店铺的平台侧报送数据；返回体带 disclaimer（不得作为税务申报依据） */
-        taxReport: () => Promise<IPCResult>
-        /** 店铺主体：把已采到的 entity.* 快照写进店铺营业执照（空则填；不一致不覆盖） */
-        entityApply: () => Promise<IPCResult>
-        manualMetric: (storeId: string, metric: string, value: number) => Promise<IPCResult>
       }
       settings: {
         get: (key: string) => Promise<IPCResult>
@@ -175,19 +196,6 @@ declare global {
         deleteCookie: (storeId: string, name: string, domain: string, path: string, secure?: boolean) => Promise<IPCResult>
         clearCookies: (storeId: string) => Promise<IPCResult>
       }
-      salesMetrics: {
-        collect: (input: { storeId: string; periodType?: string; periodStart?: number; periodEnd?: number; timeoutMs?: number }) => Promise<IPCResult<SalesMetricsCollectionResult>>
-        latest: (input: { storeId: string; periodType?: string }) => Promise<IPCResult<SalesMetrics | null>>
-        list: (input: { storeId: string; periodType?: string; periodStart?: number; periodEnd?: number; page?: number; pageSize?: number }) => Promise<IPCResult<SalesMetricsListResult>>
-        plans: (input?: { storeId?: string; platform?: string }) => Promise<IPCResult<SalesMetricsPlanListResult>>
-        planGet: (storeId: string) => Promise<IPCResult<SalesMetricsPlanView>>
-        planUpdate: (input: { storeId: string; enabled?: boolean; intervalMs?: number }) => Promise<IPCResult<SalesMetricsPlanView>>
-        planPause: (storeId: string) => Promise<IPCResult<SalesMetricsPlanView>>
-        planResume: (storeId: string) => Promise<IPCResult<SalesMetricsPlanView>>
-        planRunNow: (storeId: string, periodType?: string) => Promise<IPCResult<{ accepted: boolean; storeId: string; mode: string; reasonCode: string }>>
-        runs: (input?: { storeId?: string; platform?: string; status?: string; page?: number; pageSize?: number }) => Promise<IPCResult<SalesMetricsRunListResult>>
-        health: () => Promise<IPCResult<SalesMetricsHealth>>
-      }
       security: {
         status: () => Promise<IPCResult>
         setPassword: (password?: string, oldPassword?: string) => Promise<IPCResult>
@@ -223,8 +231,21 @@ declare global {
         getMonitorState: () => Promise<IPCResult<{ active: boolean }>>
       }
       /** 窗口装饰 - §17：标题栏 overlay（右上角原生窗口按钮）底色随 UI 状态切换 */
+      history: {
+        list: (input?: { storeId?: string; query?: string; limit?: number }) => Promise<IPCResult<{ items: Array<{ id: string; storeId: string; url: string; title: string; visitedAt: number; visitCount: number }> }>>
+        remove: (id: string) => Promise<IPCResult<{ deleted: boolean }>>
+        clear: (storeId?: string) => Promise<IPCResult<{ cleared: number }>>
+      }
+      permissions: {
+        respond: (input: { requestId: string; allow: boolean; remember?: boolean }) => Promise<IPCResult<{ accepted: boolean }>>
+        /** 站点安全面板：本店铺已记住的站点权限（按更新时间倒序） */
+        list: (storeId: string) => Promise<IPCResult<{ items: Array<{ origin: string; permission: string; decision: 'allow' | 'block'; updatedAt: number }> }>>
+        /** 站点安全面板：移除权限记录；origin 省略=整店，permission 省略=该 origin 全部 */
+        forget: (input: { storeId: string; origin?: string; permission?: string }) => Promise<IPCResult<{ removed: number }>>
+      }
       windowChrome: {
         setTitlebarOverlay: (opts: { color?: string; symbolColor?: string }) => Promise<IPCResult>
+        toggleFullScreen: () => Promise<IPCResult<{ fullScreen: boolean }>>
       }
       update: {
         status: () => Promise<IPCResult>
@@ -240,30 +261,18 @@ declare global {
         clearKey: () => Promise<IPCResult>
         test: () => Promise<IPCResult>
         listModels: () => Promise<IPCResult>
-        imageConfigGet: () => Promise<IPCResult>
-        imageConfigSet: (input: { endpoint?: string; model?: string; timeoutMs?: number }) => Promise<IPCResult>
-        setImageKey: (key: string) => Promise<IPCResult>
-        clearImageKey: () => Promise<IPCResult>
-        testImage: () => Promise<IPCResult>
-        listImageModels: () => Promise<IPCResult>
-        generateImage: (input: { prompt: string; size?: string; n?: number; confirmed?: boolean; cancelKey?: string; sourceImages?: Array<{ name: string; mimeType: string; b64Json: string }> }) => Promise<IPCResult>
-        cancelImage: (cancelKey: string) => Promise<IPCResult>
-        // 生成结果落盘与定位（不传 outputPath 时主进程弹"另存为"）
-        saveImage: (input: { b64Json: string; mimeType?: string; suggestedName?: string; outputPath?: string }) => Promise<IPCResult>
-        revealImage: (path: string) => Promise<IPCResult>
-      }
-      assets: {
-        list: (input?: { query?: string; source?: 'upload' | 'chat-image' | 'product-main' | 'all'; tag?: string; offset?: number; limit?: number }) => Promise<IPCResult>
-        addDataUrl: (input: { dataUrl: string; name?: string; tags?: string[]; source?: 'upload' | 'chat-image' | 'product-main' }) => Promise<IPCResult>
-        update: (input: { id: string; name?: string; tags?: string[] }) => Promise<IPCResult>
-        remove: (id: string) => Promise<IPCResult>
-        read: (id: string) => Promise<IPCResult>
-        reveal: (id: string) => Promise<IPCResult>
       }
       agent: {
         uiGet: () => Promise<IPCResult<AgentUiState>>
         uiSet: (state: AgentUiState) => Promise<IPCResult<AgentUiState>>
-        chat: (message: string, history?: Array<{ role: 'user' | 'assistant'; text: string }>, options?: { mode?: 'general' | 'diagnosis' | 'listing' | 'service' | 'campaign' | 'data'; store?: { name: string; platform?: string } }) => Promise<IPCResult<{ text: string; model: string; elapsedMs: number }>>
+        chat: (message: string, history?: Array<{ role: 'user' | 'assistant'; text: string }>, options?: { mode?: 'general' | 'diagnosis' | 'listing' | 'service' | 'campaign' | 'data'; store?: { name: string; platform?: string } }) => Promise<IPCResult<{ text: string; model: string; elapsedMs: number; report?: StoreHealthReport }>>
+        healthRun: () => Promise<IPCResult<StoreHealthRunResult>>
+        healthLatest: () => Promise<IPCResult<StoreHealthReport | null>>
+        healthInterpret: (report: StoreHealthReport) => Promise<IPCResult<{ text: string; model: string; elapsedMs: number }>>
+        healthMarkdown: (report: StoreHealthReport) => Promise<IPCResult<{ markdown: string }>>
+      }
+      collector: {
+        kuaishouCollect: (storeId: string) => Promise<IPCResult<KuaishouCollectResult>>
       }
       on: (channel: string, callback: (...args: any[]) => void) => void
       off: (channel: string, callback: (...args: any[]) => void) => void
