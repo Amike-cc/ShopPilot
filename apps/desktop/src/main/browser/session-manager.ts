@@ -21,7 +21,9 @@ import {
   restoreStoreSession, restoreCustomerServiceSession, clearStoreSessionSnapshot, cancelCustomerServiceSessionRestore,
   cancelStoreSessionRestore, clearLegacyCustomerServiceCookies
 } from '../services/session-persistence'
-import { parseUaClientHints, refreshFingerprintTargets } from './fingerprint-injector'
+import { highEntropyValuesForPlatform, parseUaClientHints, refreshFingerprintTargets } from './fingerprint-injector'
+import { requestPermissionDecision } from './permission-broker'
+import { getSitePermission, isAskablePermission, normalizeOrigin, permissionLabel } from '../services/site-permissions'
 import { formatProxyHost } from './proxy-host'
 import { isProxyAuthChallenge } from './proxy-challenge'
 import { acceptLanguageHeader } from '@shared/browser-language'
@@ -65,9 +67,11 @@ function hintsForSession(sess: Session): Map<string, Set<string>> {
  */
 function hookAcceptCh(sess: Session): void {
   if (acceptChHookedSessions.has(sess)) return
-  acceptChHookedSessions.add(sess)
   try {
-    sess.webRequest.onHeadersReceived({ urls: ['https://*/*'], types: ['mainFrame', 'subFrame'] }, (details, callback) => {
+    // 只过滤协议（高熵提示只在 HTTPS 发送，HTTP 响应的 origin 也不会命中 HTTPS 请求），
+    // **不能按资源类型只盯 document**：Accept-CH 可以出现在 XHR/fetch/脚本等任意响应上，
+    // 真 Chrome 一样会记住；只收 mainFrame/subFrame 会让这类源站“明明索取过却收不到”高熵头。
+    sess.webRequest.onHeadersReceived({ urls: ['https://*/*'] }, (details, callback) => {
       try {
         const map = hintsForSession(sess)
         let origin = ''
@@ -80,7 +84,9 @@ function hookAcceptCh(sess: Session): void {
               .split(',')
               .map(item => item.trim().toLowerCase())
               .filter(Boolean)
-            if (!requested.length) continue
+            // 空 Accept-CH（`Accept-CH:`）按规范表示“不再索取任何提示”：必须清掉旧记录，
+            // 否则源站已改口、客户端还在发旧的高熵头，正好是可探测的差异。
+            if (!requested.length) { map.delete(origin); continue }
             // 源站可能改口：以最近一次明确声明的 Accept-CH 为准，避免永远多发旧的高熵头。
             map.set(origin, new Set(requested))
             if (map.size > 500) {
@@ -98,6 +104,9 @@ function hookAcceptCh(sess: Session): void {
       if (typeof statusLine === 'string') response.statusLine = statusLine
       callback(response)
     })
+    // 注册成功后才记“已装”：注册抛错（filter 非法/会话销毁）时留一次重试机会，
+    // 否则以后每次刷新档案都以为已装好，Accept-CH 永远不会被记录。
+    acceptChHookedSessions.add(sess)
   } catch (error) {
     logMain('warn', `[fingerprint] Accept-CH 监听安装失败：${String((error as Error)?.message || error).slice(0, 120)}`)
   }
@@ -115,14 +124,13 @@ function applyUserAgentClientHints(sess: Session, userAgent: string): void {
   uaChSessionConfigs.set(sess, ch)
   hookAcceptCh(sess)
   if (uaChHookedSessions.has(sess)) return
-  uaChHookedSessions.add(sess)
-  sess.webRequest.onBeforeSendHeaders((details, callback) => {
+  const installUaChHeaders = (details: Electron.OnBeforeSendHeadersListenerDetails, callback: (response: Electron.BeforeSendResponse) => void): void => {
     const current = uaChSessionConfigs.get(sess)
     const h = { ...details.requestHeaders }
     if (!current) { callback({ requestHeaders: h }); return }
     const brandsHeader = current.brands.map(b => `"${b.brand}";v="${b.version}"`).join(', ')
     const fullVersionList = current.fullVersionList.map(b => `"${b.brand}";v="${b.version}"`).join(', ')
-    const high = highEntropyHeaders(current)
+    const high = highEntropyValuesForPlatform(current.platform)
     const set = (name: string, value: string) => {
       // 大小写不敏感地覆盖
       for (const k of Object.keys(h)) if (k.toLowerCase() === name) delete h[k]
@@ -156,17 +164,14 @@ function applyUserAgentClientHints(sess: Session, userAgent: string): void {
       if (wants('sec-ch-ua-wow64')) set('sec-ch-ua-wow64', high.wow64 ? '?1' : '?0')
     }
     callback({ requestHeaders: h })
-  })
-}
-
-function highEntropyHeaders(ch: NonNullable<ReturnType<typeof parseUaClientHints>>): { architecture: string; bitness: string; platformVersion: string; wow64: boolean } {
-  // 取值与 fingerprint-injector 的高熵常量保持同源，避免 JS 与请求头互相矛盾。
-  const platform = ch.platform
-  if (platform === 'macOS' || platform === 'iOS') return { architecture: 'arm', bitness: '64', platformVersion: '15.0.0', wow64: false }
-  if (platform === 'Android') return { architecture: 'arm', bitness: '64', platformVersion: '15.0.0', wow64: false }
-  if (platform === 'Linux') return { architecture: 'x86', bitness: '64', platformVersion: '0.0.0', wow64: false }
-  if (platform === 'Windows') return { architecture: 'x86', bitness: '64', platformVersion: '10.0.0', wow64: false }
-  return { architecture: 'x86', bitness: '64', platformVersion: '10.0.0', wow64: false }
+  }
+  try {
+    sess.webRequest.onBeforeSendHeaders(installUaChHeaders)
+    // 注册成功后才记“已装”：注册抛错时保留一次重试机会，下一次开店/刷新档案会再装。
+    uaChHookedSessions.add(sess)
+  } catch (error) {
+    logMain('warn', `[fingerprint] UA-CH 请求头监听安装失败：${String((error as Error)?.message || error).slice(0, 120)}`)
+  }
 }
 
 /** 视频扩展名（2026-11-02）：命中的下载弹「另存为」对话框由用户选位置，其余自动落盘 */
@@ -239,6 +244,8 @@ function notifyVideoSaveResult(webContents: WebContents, result: 'ok' | 'cancel'
  *  两个名字都列上，避免再踩"写死的名字永远匹配不上"。 */
 const ALLOWED_PERMISSIONS = ['clipboard-sanitized-write', 'clipboard-write']
 
+/** 可询问权限（摄像头/麦克风、通知）：询问结果按店铺+origin 记忆，见 services/site-permissions */
+
 /**
  * 权限收口（§27 默认拒绝）。**request 与 check 两条路径都要实现**。
  *
@@ -254,20 +261,49 @@ const ALLOWED_PERMISSIONS = ['clipboard-sanitized-write', 'clipboard-write']
  *
  * 整体 try/catch：这些 API 若在某个 Electron 版本上缺失/改名，绝不能让店铺 session 建立失败。
  */
-function applyPermissionHandlers(sess: Session, label: string): void {
+function applyPermissionHandlers(sess: Session, label: string, storeId?: string): void {
+  // 留一条安装日志：排查"页面要权限但没有任何 [permission] 记录"时，先确认处理器到底装上了没有
+  logMain('info', `[permission] handlers installing ${label} ask=${storeId ? 'media' : 'none'}`)
   try {
-    sess.setPermissionRequestHandler((webContents, permission, callback) => {
-      const allowed = ALLOWED_PERMISSIONS.includes(String(permission))
-      let origin = 'unknown'
-      try { origin = new URL(webContents.getURL()).origin } catch { /* about:blank 时按 unknown 记 */ }
-      logMain('info', `[permission] ${allowed ? 'allow' : 'deny'} permission=${permission} origin=${origin} ${label}`)
-      callback(allowed)
+    sess.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      const key = String(permission)
+      // 剪贴板写入是本产品正常业务（复制订单号/文案），不需要询问
+      if (ALLOWED_PERMISSIONS.includes(key)) { callback(true); return }
+      let url = ''
+      try { url = webContents.getURL() } catch { /* about:blank / 已销毁 */ }
+      const origin = normalizeOrigin(url)
+      /**
+       * 可询问权限：按店铺 + origin 先查记忆；没有记忆才弹询问。
+       * 询问超时/窗口不可用一律拒绝（permission-broker 负责），**不放行未确认的权限**。
+       */
+      if (storeId && origin && isAskablePermission(key)) {
+        const stored = getSitePermission(storeId, origin, key)
+        if (stored === 'allow') { logMain('info', `[permission] allow(cached) permission=${key} origin=${origin} ${label}`); callback(true); return }
+        if (stored === 'block') { logMain('info', `[permission] deny(cached) permission=${key} origin=${origin} ${label}`); callback(false); return }
+        const mediaTypes = Array.isArray((details as { mediaTypes?: string[] } | undefined)?.mediaTypes)
+          ? ((details as { mediaTypes?: string[] }).mediaTypes as string[])
+          : []
+        void requestPermissionDecision({ storeId, origin, permission: key, label: permissionLabel(key, mediaTypes), mediaTypes }).then(allow => {
+          logMain('info', `[permission] ${allow ? 'allow' : 'deny'}(asked) permission=${key} origin=${origin} ${label}`)
+          callback(allow)
+        })
+        return
+      }
+      logMain('info', `[permission] deny permission=${key} origin=${origin || 'unknown'} ${label}`)
+      callback(false)
     })
   } catch (e: any) {
     logMain('warn', `[permission] 安装 request handler 失败 ${label}: ${String(e?.message || e)}`)
   }
   try {
-    sess.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.includes(String(permission)))
+    // check 路径只认**已经记住**的允许，绝不在这里弹询问（check 是同步查询，等不了用户点按钮）
+    sess.setPermissionCheckHandler((_wc, permission, requestingOrigin) => {
+      const key = String(permission)
+      if (ALLOWED_PERMISSIONS.includes(key)) return true
+      if (!storeId || !isAskablePermission(key)) return false
+      const origin = normalizeOrigin(String(requestingOrigin || ''))
+      return !!origin && getSitePermission(storeId, origin, key) === 'allow'
+    })
   } catch (e: any) {
     logMain('warn', `[permission] 安装 check handler 失败 ${label}: ${String(e?.message || e)}`)
   }
@@ -586,6 +622,9 @@ async function configureSession(sess: Session, storeId: string): Promise<void> {
   
   // 设置代理（如果有绑定）- §4.3 代理必须在首次导航前设置
   const proxyReady = configureProxy(sess, storeId)
+  // 扩展加载发生在 `await proxyReady` 之前，期间会让出多个事件循环：先挂一个空 catch，
+  // 避免代理失败在这段窗口里被 Node 记成 unhandledRejection（错误仍由后面的 await 抛出）。
+  void proxyReady.catch(() => {})
 
   // 代理 407 认证注入 - §4.3：proxyRules 不内嵌凭据，login 事件运行时注入。
   // login 事件的 `details` 只有 { url, isMainFrame, firstAuthAttempt, responseHeaders }；
@@ -594,7 +633,7 @@ async function configureSession(sess: Session, storeId: string): Promise<void> {
   ensureGlobalLoginHandler()
   
   // 配置权限处理 - §27 默认拒绝（request + check 两条路径都要覆盖，见函数内注释）
-  applyPermissionHandlers(sess, `store=${storeId}`)
+  applyPermissionHandlers(sess, `store=${storeId}`, storeId)
   // 配置下载处理 - §5.9 下载按店铺归档
   // 同 Cookie 监听：Session 是单例，重复进入这里会在同一个对象上叠加监听 →
   // 一次下载写 N 条 downloads 记录 + N 次 mkdirSync（2026-09-28 审查确认）。

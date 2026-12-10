@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { packSession, unpackSession, SessionPackageError, MAGIC, SCRYPT, type SessionCookieEntry } from '../../apps/desktop/src/main/services/session-package'
+import { cookieSetDetailsFromPackage, packSession, unpackSession, SessionPackageError, MAGIC, SCRYPT, type SessionCookieEntry } from '../../apps/desktop/src/main/services/session-package'
 
 // 注意：密文是随机字节，"值不得出现在文件里"的断言必须用足够长的标记，
 // 否则 2 字节短值有 ~1% 概率随机命中密文造成偶发误报（曾实测到一次）。
@@ -90,6 +90,21 @@ describe('会话包格式（§10.2）', () => {
     expect(String(err.message)).toContain('包结构异常')
   })
 
+  it('损坏包的 cookies/profile 形状：明确拒绝，不把 TypeError 留给确认框/updateProfile', () => {
+    const corrupted = (over: Record<string, unknown>): Parameters<typeof packSession>[1] =>
+      ({ ...base, ...over }) as unknown as Parameters<typeof packSession>[1]
+    const badCookies = packSession('pw-12345678', corrupted({ cookies: 'x' }), 30, 1700000000000).file
+    expect(() => unpackSession('pw-12345678', badCookies, 1700000000000)).toThrow(/SESSION_IMPORT_INVALID/)
+    const badProfile = packSession('pw-12345678', corrupted({ profile: ['x'] }), 30, 1700000000000).file
+    expect(() => unpackSession('pw-12345678', badProfile, 1700000000000)).toThrow(/SESSION_IMPORT_INVALID/)
+    // Cookie 条目本身也要是对象且字段类型正确，否则导入循环只能记 failed
+    const badCookieEntry = packSession('pw-12345678', corrupted({ cookies: [{ name: 'x' }] }), 30, 1700000000000).file
+    expect(() => unpackSession('pw-12345678', badCookieEntry, 1700000000000)).toThrow(/SESSION_IMPORT_INVALID/)
+    // 合法包不受影响
+    const good = packSession('pw-12345678', base, 30, 1700000000000).file
+    expect(unpackSession('pw-12345678', good, 1700000000000).payload.cookies).toHaveLength(2)
+  })
+
   it('过期包 → SESSION_PACKAGE_EXPIRED（§14 强制有效期）', () => {
     const { file, expiresAt } = packSession('pw-12345678', base, 1, 1700000000000)
     const out = unpackSession('pw-12345678', file, expiresAt - 1000)
@@ -155,17 +170,56 @@ describe('会话包 v2：站点本地存储', () => {
   })
 })
 
+describe('会话包 Cookie 恢复参数（2026-12-07 逐字审查 P1）', () => {
+  const hostOnly: SessionCookieEntry = {
+    name: 'SID', domain: 'fxg.jinritemai.com', path: '/', value: 'v',
+    secure: true, httpOnly: true, expirationDate: null, sameSite: null
+  }
+
+  it('host-only Cookie 不带 domain（否则 Electron 会放宽到子域）', () => {
+    const details = cookieSetDetailsFromPackage(hostOnly)
+    expect(details.domain).toBeUndefined()
+    expect(details.url).toBe('https://fxg.jinritemai.com/')
+    expect(details.expirationDate).toBeUndefined() // 会话级 Cookie 不落过期时间
+  })
+
+  it('带前导点的域 Cookie 保留 domain，url 去掉前导点', () => {
+    const details = cookieSetDetailsFromPackage({ ...hostOnly, domain: '.jinritemai.com', path: '/a' })
+    expect(details.domain).toBe('.jinritemai.com')
+    expect(details.url).toBe('https://jinritemai.com/a')
+  })
+
+  it('显式 hostOnly 优先于前导点（Electron 的 domain 可能被规范化成带点）', () => {
+    const host = cookieSetDetailsFromPackage({ ...hostOnly, domain: '.jinritemai.com', hostOnly: true })
+    expect(host.domain).toBeUndefined()
+    expect(host.url).toBe('https://jinritemai.com/')
+    const domainCookie = cookieSetDetailsFromPackage({ ...hostOnly, domain: 'jinritemai.com', hostOnly: false })
+    expect(domainCookie.domain).toBe('jinritemai.com')
+  })
+})
+
 describe('会话导入顺序（2026-12-07 逐帧审查 P1）', () => {
-  it('旧快照恢复必须发生在清空并写入导入 Cookie 之前', () => {
+  it('写导入 Cookie 前先作废旧快照，避免旧 Cookie 回灌覆盖登录态', () => {
     const source = readFileSync('apps/desktop/src/main/services/session-exporter.ts', 'utf8').replace(/\r\n/g, '\n')
     const importFn = source.slice(source.indexOf('export async function importSessionPackage'))
     expect(importFn.length).toBeGreaterThan(0)
-    const settle = importFn.indexOf('await settleSessionBeforeCredentialIO(storeId)')
     const clear = importFn.indexOf("await ses.clearStorageData({ storages: ['cookies'] })")
-    // 若旧快照等到写入新 Cookie 之后才恢复（localStorage 阶段会顺带触发），
-    // 快照里的旧 Cookie 会覆盖刚导入的结果。
-    expect(settle).toBeGreaterThan(-1)
-    expect(clear).toBeGreaterThan(settle)
+    const invalidate = importFn.indexOf('clearStoreSessionSnapshot(storeId)')
+    const firstWrite = importFn.indexOf('await ses.cookies.set({')
+    // localStorage 阶段的 waitForStoreSessionReady 会顺带触发 restoreStoreSession；
+    // 只“先恢复”挡不住恢复失败后重试成功的情况，必须在写入新 Cookie 前删快照。
+    expect(clear).toBeGreaterThan(-1)
+    expect(invalidate).toBeGreaterThan(clear)
+    expect(firstWrite).toBeGreaterThan(invalidate)
+  })
+
+  it('导出前先恢复快照再读 Cookie（会话级 Cookie 只存在快照里）', () => {
+    const source = readFileSync('apps/desktop/src/main/services/session-exporter.ts', 'utf8').replace(/\r\n/g, '\n')
+    const exportFn = source.slice(source.indexOf('export async function exportSessionPackage'), source.indexOf('export async function importSessionPackage'))
+    const restore = exportFn.indexOf('await restoreSnapshotBeforeExport(storeId)')
+    const read = exportFn.indexOf('const raw = await ses.cookies.get({})')
+    expect(restore).toBeGreaterThan(-1)
+    expect(read).toBeGreaterThan(restore)
   })
 })
 

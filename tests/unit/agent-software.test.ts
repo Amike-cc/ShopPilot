@@ -15,8 +15,8 @@ import { collectionDispatchResult } from '../../apps/desktop/src/main/services/a
 
 describe('Agent software scope', () => {
   it('returns an explicit unverified receipt when a collection dispatch adds no jobs', () => {
-    expect(collectionDispatchResult('collectBusiness', 2, 0)).toMatchObject({ status: 'NOT_VERIFIED', reasonCode: 'NO_JOB_DISPATCHED', summary: { stores: 2, jobs: 0 } })
-    expect(collectionDispatchResult('collectBusiness', 2, 1)).toMatchObject({ status: 'PARTIAL', reasonCode: 'BUSINESS_JOB_DISPATCHED', summary: { stores: 2, jobs: 1 } })
+    expect(collectionDispatchResult('collectEntity', 2, 0)).toMatchObject({ status: 'NOT_VERIFIED', reasonCode: 'NO_JOB_DISPATCHED', summary: { stores: 2, jobs: 0 } })
+    expect(collectionDispatchResult('collectEntity', 2, 1)).toMatchObject({ status: 'PARTIAL', reasonCode: 'ENTITY_JOB_DISPATCHED', summary: { stores: 2, jobs: 1 } })
   })
 
   it('accepts only closed application actions', () => {
@@ -48,7 +48,6 @@ describe('Agent software scope', () => {
 
   it('accepts store/task/backup/memory actions with bounded parameters', () => {
     expect(agentSoftwareActionSchema.parse({ type: 'createStore', name: '店', platform: '抖店' })).toEqual({ type: 'createStore', name: '店', platform: '抖店' })
-    expect(agentSoftwareActionSchema.parse({ type: 'collectInvoices', storeIds: [] })).toEqual({ type: 'collectInvoices', storeIds: [] })
     expect(agentSoftwareActionSchema.parse({ type: 'createBackup' })).toEqual({ type: 'createBackup', label: '' })
     expect(agentSoftwareActionSchema.safeParse({ type: 'deleteStorePermanent', storeId: '' }).success).toBe(false)
     expect(agentSoftwareActionSchema.safeParse({ type: 'runTask', taskId: 'x', code: 'rm -rf' }).success).toBe(false)

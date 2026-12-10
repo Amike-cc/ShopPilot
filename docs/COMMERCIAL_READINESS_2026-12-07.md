@@ -23,17 +23,27 @@
 | 指纹注入 Worker/iframe 覆盖 | `fingerprint-injector.ts` | Worker 启动拦截、document-start 失败可重试、`exceptionDetails` 留痕、debugger 回调数据库读取容错。 |
 | 重复注册监听泄漏 | `fingerprint-injector.ts` | 同一 `(storeId, tabId)` 重复注册时先彻底注销旧目标，摘掉 `dom-ready` / `did-navigate` / `detach` 监听，避免每次导航被多个闭包重复探测与注入；单测断言监听数量不增长。 |
 
-### 2. 12-07 深审补充修复（独立子审查发现，均已代码修复 + 单测）
+### 2. 12-07 深审补充修复（独立子审查发现，均已代码修复；可行为单测的已补用例，纯主进程集成路径以源码断言覆盖）
 
 | 项 | 位置 | 说明 |
 |---|---|---|
 | 代理凭据被站点 401 骗取 | `session-manager.ts`、`proxy-challenge.ts` | 以 `authInfo.isProxy` 三态为准；站点伪造 `Proxy-Authenticate` 时不再注入代理账号密码。 |
 | UA-CH 高熵头全量伪造 | `session-manager.ts` | 高熵提示只在源站 `Accept-CH` 索取且 HTTPS 时发送；低熵三项保持每请求发送。 |
+| Accept-CH 只收 document 响应 | `session-manager.ts` | 监听不能按 `mainFrame/subFrame` 过滤：XHR/fetch 等任意 HTTPS 响应里的 Accept-CH 真 Chrome 都会记住；空 Accept-CH 按规范清空旧记录。 |
+| ChromeOS / uaFullVersion 自洽 | `fingerprint-injector.ts`、`session-manager.ts` | CrOS UA 的 UA-CH platform=Chrome OS、高熵常量 14500 与 `navigator.platform=Linux x86_64` 同源（JS 与请求头共用 `highEntropyValuesForPlatform` 一张表）；`getHighEntropyValues(['uaFullVersion'])` 与 `Sec-CH-UA-Full-Version` 头同值。 |
 | 导出/导入先于代理与指纹就绪 | `session-storage.ts` | 后台页首次导航前等待 Session/代理与 document-start 钩子完成，避免平台 origin 在宿主环境下被打开。 |
-| 导入的 Cookie 被旧快照覆盖 | `session-exporter.ts` | 写导入 Cookie 前先完成一次快照恢复（localStorage 阶段会顺带触发 restore）；否则旧 Cookie 会在导入后回灌覆盖新登录态，导出也补上快照里的会话级 Cookie。 |
+| 导入的 Cookie 被旧快照覆盖 | `session-exporter.ts` | 写导入 Cookie 前先作废旧快照（localStorage 阶段会顺带触发 restore，只“先恢复”挡不住恢复失败后重试）；否则旧 Cookie 会回灌覆盖新登录态。导出方向相反：先恢复快照再读 Cookie，补上仅存于快照的会话级 Cookie。 |
+| 导入的 host-only Cookie 被放宽到子域 | `session-package.ts`、`session-exporter.ts`、`session-persistence.ts` | Electron 传 `domain` 会规范化成带前导点的域 Cookie；导出/快照现在携带显式 `hostOnly`，导入与重启恢复以此为准（旧包/旧快照回退到前导点推断），host-only 一律省略 `domain`，避免登录凭据被发到子域。 |
+| 会话包形状校验 | `session-package.ts` | 包是不可信输入：`cookies` 必须是数组且**每条字段类型合法**、`profile` 必须是对象，否则明确拒绝；不再让确认框 `payload.cookies.length`、导入循环或 `updateProfile` 处理非法类型。 |
+| 恢复 localStorage 先校验 origin | `session-storage.ts` | `loadOrigin` 校验后页面仍可能被鉴权重定向；写入脚本现在先比对 `location.origin`，不匹配直接跳过，绝不把包里的键写进另一个站点。全部 `setItem` 都失败（配额/被禁）时按失败站点计，不再显示“已恢复”。 |
 | 窗口大于档案屏幕 | `fingerprint-injector.ts` | 屏幕值以窗口外框为下限实时抬高；环境校验同口径并提示“档案屏幕小于窗口”。 |
+| 视口/方向改写落在原型 | `fingerprint-injector.ts` | `visualViewport` / `screen.orientation` 的 getter 定义在原型上（避免 `hasOwnProperty` 检出注入）；方向按 `screen` 尺寸而非窗口形状判断。 |
 | WebGL 像素可绕过噪声 | `fingerprint-injector.ts` | 主线程与 Worker 的 `readPixels` 增加 RGBA/UNSIGNED_BYTE、≤1M 像素的 ±1 确定性噪声。 |
-| IPv6 代理体检通过但开店失败 | `proxy-manager.ts`、`proxy-host.ts` | 校验主机名并统一归一化；IPv6 进 `proxyRules` 自动加方括号。 |
+| Worker 的 OffscreenCanvas 2D 漏噪声 | `fingerprint-injector.ts` | Worker 里 `getContext('2d')` 返回 `OffscreenCanvasRenderingContext2D`，旧代码只补 `CanvasRenderingContext2D`（Worker 中不可用），`getImageData` 仍读宿主真值；已单独打补丁，`convertToBlob` 用原生方法避免 ±2。 |
+| IPv6 代理体检通过但开店失败 | `proxy-manager.ts`、`proxy-host.ts` | 校验主机名并统一归一化；IPv6 进 `proxyRules` 自动加方括号。旧版带方括号的 IPv6 记录只改备注时按归一化比较，不再被误判为换出口而清空凭据。 |
+| 代理出口 host 比较口径 | `proxy-scope.ts`、`proxy-manager.ts` | 凭据复用与出口冲突统一去空白/方括号/大小写后比较；旧版带方括号 IPv6 记录不能再被当成另一个出口绕过隔离或漏带凭据。 |
+| SOCKS5 应答拆包解析错误 | `proxy-socks5.ts`、`proxy-manager.ts` | 旧实现按 `buffer[0]` 取域名长度，长度字节未到时 `skip=NaN` 直接放行，后续请求写进未读完的应答；改为纯函数按 ATYP 计算总长，未读齐继续等待，非法 ATYP 明确报错。 |
+| 代理体检缓冲无上限 | `proxy-manager.ts` | 响应体上限 256KB、CONNECT/SOCKS5 握手缓冲上限 64KB，超限立即中止；恶意代理不能用持续流绕过空闲超时耗尽内存。 |
 | 代理一次失败永久卡住 Session | `session-manager.ts`、`window-browser-core.ts` | 失败配置可重试；扩展加载不被代理失败连坐；开店失败状态收口为代理错误/离线。 |
 | 语言列表重复 `en-US` | `browser-language.ts` | `navigator.languages` 与 `Accept-Language` 共用同一口径，英文主语言不再重复。 |
 | 主进程环境字段缺少校验 | `profile-validation.ts` | 语言/分辨率/色深/核数/WebGL 字符串在 IPC 入口校验；UA 只接受桌面 Chrome/Chromium。 |
@@ -47,8 +57,8 @@
 |---|---|
 | `pnpm run typecheck` | 0 error |
 | `pnpm run typecheck:tests` | 0 error |
-| `pnpm run lint:ci` | 0 error / 1014 warnings（预算 1145） |
-| `pnpm test` | 177 文件 / 1818 用例全绿（本轮新增 OffscreenCanvas / WebGL readPixels / UA-CH / 代理校验等行为用例） |
+| `pnpm run lint:ci` | 0 error / 1010 warnings（预算 1145） |
+| `pnpm test` | 178 文件 / 1834 用例全绿（本轮新增 OffscreenCanvas / WebGL readPixels / UA-CH / 代理校验等行为用例） |
 | `git diff --check` | 干净 |
 | `pnpm build` | 通过（electron-vite build，2026-12-07） |
 | 验收构建 + CDP | Chrome 外壳 **23/23**、店铺严格隔离 **9/9**、店铺环境配置 **8/8**、客服切换 **ALL_PASSED**（2026-12-07，`release/win-unpacked` 验收构建） |

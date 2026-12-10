@@ -19,16 +19,26 @@
           <div class="settings-group-head"><h3>平台首页地址</h3><span>地址栏「首页」按钮使用这里的覆盖值；输入框占位符即平台默认地址</span></div>
           <div v-for="platform in platformDefs" :key="platform.name" class="settings-field-row" data-test="platform-home-row"><label><span class="plat-name">{{ platform.name }}</span><input v-model="homeDraft[platform.name]" :data-test="`home-url-${platform.name}`" :placeholder="platformHomeUrl(platform.name) || platform.adminUrl" spellcheck="false" :disabled="homeLoading || !homeLoaded" /></label><button type="button" class="unified-button ghost" :disabled="homeLoading || entrySaving || !homeLoaded || !homeDraft[platform.name]" @click="homeDraft[platform.name] = ''"><AppIcon name="refresh" :size="15" />恢复默认</button></div>
         </div>
+        <div class="settings-group" data-test="settings-browser-search">
+          <div class="settings-group-head"><h3>地址栏搜索</h3><span>地址栏输入关键词时使用哪个搜索引擎；已收藏的网址不受影响</span></div>
+          <div class="settings-field-row">
+            <label><span>搜索引擎</span>
+              <select :value="ws.searchEngine" data-test="search-engine-select" @change="onSearchEngineChange">
+                <option v-for="engine in searchEngines" :key="engine.key" :value="engine.key">{{ engine.label }}</option>
+              </select>
+            </label>
+          </div>
+        </div>
         <div class="settings-note">不联网探测可达性，保存前只做格式校验。</div>
       </section>
       <section v-else-if="activeTab === 'ai'" class="settings-section ai-settings-section" data-test="settings-ai" data-unified-test="unified-settings-ai">
         <div class="settings-section-head"><div><h2>AI 配置</h2><p>{{ aiConfigIntro }}</p></div></div>
         <div v-if="aiLoadError" class="settings-note error ai-load-error" role="alert">{{ aiLoadError }}<button type="button" class="settings-inline-retry" :disabled="aiConfigLoading" @click="loadAi">{{ aiConfigLoading ? '读取中…' : '重试读取' }}</button></div>
         <div v-else-if="aiConfigLoading" class="settings-note ai-load-error" role="status">正在读取 AI 配置…</div>
-        <div class="ai-config-summary" data-test="ai-config-summary"><div class="ai-summary-copy"><span class="settings-kicker">CONFIGURATION</span><strong>{{ configuredSummary }}</strong><p>此状态表示配置项完整度；接口可用性请查看各卡片的连接测试结果。</p></div><div class="ai-summary-statuses"><span v-if="aiSectionVisible('text')" class="ai-summary-status" :class="{ ready: aiReady }"><i></i><b>Agent 文本</b><em>{{ aiReady ? '已配置' : '待配置' }}</em></span><span v-if="aiSectionVisible('image')" class="ai-summary-status" :class="{ ready: imageReady }"><i></i><b>生图接口</b><em>{{ imageReady ? '已配置' : '待配置' }}</em></span></div></div>
+        <div class="ai-config-summary" data-test="ai-config-summary"><div class="ai-summary-copy"><span class="settings-kicker">CONFIGURATION</span><strong>{{ configuredSummary }}</strong><p>此状态表示配置项完整度；接口可用性请查看各卡片的连接测试结果。</p></div><div class="ai-summary-statuses"><span v-if="aiSectionVisible('text')" class="ai-summary-status" :class="{ ready: aiReady }"><i></i><b>Agent 文本</b><em>{{ aiReady ? '已配置' : '待配置' }}</em></span></div></div>
         <div :class="['ai-config-grid', { 'ai-config-grid--filtered': Boolean(props.onlyAiSections?.length) }]">
           <section v-if="aiSectionVisible('text')" class="ai-config-card" data-test="text-ai-config">
-            <div class="ai-card-head"><div><span class="settings-kicker">TEXT / AGENT</span><h3>文本 API</h3><p>AI 电商助手与 Agent 使用这套配置；不会读取或修改生图与店铺数据。</p></div><div class="ai-card-head-right"><span v-if="aiDirty" class="settings-unsaved" data-test="ai-unsaved">有未保存的修改</span><button v-if="aiDirty" type="button" class="ai-card-discard" @click="discardAiDraft">放弃更改</button><span class="ai-status" :class="{ ok: aiReady }">{{ aiReady ? '配置完整' : '待完善' }}</span></div></div>
+            <div class="ai-card-head"><div><span class="settings-kicker">TEXT / AGENT</span><h3>文本 API</h3><p>AI 电商助手与 Agent 使用这套配置；不会读取或修改店铺数据。</p></div><div class="ai-card-head-right"><span v-if="aiDirty" class="settings-unsaved" data-test="ai-unsaved">有未保存的修改</span><button v-if="aiDirty" type="button" class="ai-card-discard" @click="discardAiDraft">放弃更改</button><span class="ai-status" :class="{ ok: aiReady }">{{ aiReady ? '配置完整' : '待完善' }}</span></div></div>
             <label class="settings-field"><span>服务商</span><select v-model="aiProvider" data-test="ai-provider" :disabled="aiConfigLoading || !aiLoaded" @change="applyPreset"><option v-for="preset in presets" :key="preset.key" :value="preset.key">{{ preset.label }}</option><option value="__custom__">自定义</option></select></label>
             <label class="settings-field"><span>文本接口地址</span><input v-model="aiDraft.endpoint" data-test="ai-endpoint" data-unified-test="text-ai-endpoint" spellcheck="false" placeholder="https://api.example.com/v1" :disabled="aiConfigLoading || !aiLoaded" /></label>
             <div v-if="resolvedEndpoint" class="settings-note">实际请求：<code>{{ resolvedEndpoint }}</code><br><template v-if="modelsUrl">模型列表：<code>{{ modelsUrl }}</code></template></div>
@@ -37,20 +47,7 @@
             <label class="settings-field"><span>文本 API Key</span><div class="ai-key-row"><input v-model="aiKey" data-test="ai-key" :type="aiShowKey ? 'text' : 'password'" autocomplete="new-password" :placeholder="aiHasKey ? '已配置，留空不修改' : '粘贴文本 API Key（至少 8 位）'" :disabled="aiConfigLoading || !aiLoaded" /><button type="button" class="ai-reveal" data-test="ai-key-reveal" :disabled="aiConfigLoading || !aiLoaded" :aria-label="aiShowKey ? '隐藏文本 Key' : '显示本次输入的文本 Key'" @click="aiShowKey = !aiShowKey">{{ aiShowKey ? '隐藏' : '显示' }}</button></div></label>
             <div class="settings-actions"><button type="button" class="unified-button primary" data-test="settings-save" :disabled="aiSaving || aiConfigLoading || !aiLoaded || !aiDirty" :title="aiDirty ? undefined : '没有需要保存的修改'" @click="saveAi()"><AppIcon name="check" :size="15" />{{ aiSaving ? '保存中…' : '保存文本配置' }}</button><button type="button" class="unified-button ghost" data-test="ai-models-btn" :disabled="aiLoading || aiTesting || aiSaving || aiConfigLoading || !aiLoaded" @click="fetchModels"><AppIcon name="refresh" :size="15" />{{ aiLoading ? '读取中…' : '保存并获取文本模型' }}</button><button type="button" class="unified-button ghost" data-test="ai-test" :disabled="aiTesting || aiLoading || aiSaving || aiConfigLoading || !aiLoaded" @click="testAi"><AppIcon name="play" :size="15" />{{ aiTesting ? '测试中…' : '保存并测试文本接口' }}</button><template v-if="aiHasKey"><button v-if="pendingKeyClear !== 'text'" type="button" class="unified-button danger" data-test="ai-key-clear" :disabled="aiSaving || aiConfigLoading || !aiLoaded" @click="pendingKeyClear = 'text'"><AppIcon name="trash" :size="15" />清除文本 Key</button><template v-else><span class="settings-inline-confirm">确认清除文本 Key？</span><button type="button" class="unified-button danger" data-test="ai-key-clear-confirm" :disabled="aiSaving" @click="clearKey">确认清除</button><button type="button" class="unified-button ghost" @click="pendingKeyClear = ''">取消</button></template></template></div>
             <div v-if="aiMessage" class="settings-note" data-test="ai-msg" :class="{ ok: aiOk }">{{ aiMessage }}</div>
-            <div v-if="aiModels.length" class="settings-field image-model-picker"><span>已读取的文本模型（{{ filteredAiModels.length }}/{{ aiModels.length }}）</span><input v-model="aiModelQuery" class="ai-model-search" data-test="ai-model-filter" placeholder="筛选模型名…" spellcheck="false" /><select data-test="ai-model-pick" :value="aiDraft.model" @change="pickAiModel(($event.target as HTMLSelectElement).value)"><option value="">— 选择后填入模型名 —</option><option v-for="model in filteredAiModels" :key="model" :value="model">{{ model }}</option></select><span v-if="!filteredAiModels.length" class="settings-note">没有匹配的模型，换个关键词或清空筛选。</span></div>
-          </section>
-          <section v-if="aiSectionVisible('image')" class="ai-config-card image-ai-config-card" data-test="image-ai-config">
-            <div class="ai-card-head"><div><span class="settings-kicker">IMAGE / GENERATION</span><h3>生图 API</h3><p>商品图生成和图片编辑只使用这套独立配置。</p></div><div class="ai-card-head-right"><span v-if="imageDirty" class="settings-unsaved" data-test="image-ai-unsaved">有未保存的修改</span><button v-if="imageDirty" type="button" class="ai-card-discard" @click="discardImageDraft">放弃更改</button><span class="ai-status" :class="{ ok: imageReady }">{{ imageReady ? '配置完整' : '待完善' }}</span></div></div>
-            <label class="settings-field"><span>服务商</span><select v-model="imageProvider" data-test="image-ai-provider" :disabled="aiConfigLoading || !aiLoaded" @change="applyImagePreset"><option v-for="preset in imagePresets" :key="preset.key" :value="preset.key">{{ preset.label }}</option><option value="__custom__">自定义</option></select></label>
-            <label class="settings-field"><span class="ai-field-label">生图接口地址<button type="button" class="ai-inline-action" data-test="image-use-text-endpoint" :disabled="aiConfigLoading || !aiLoaded" @click.prevent="useTextEndpointForImage">沿用文本地址</button></span><input v-model="imageDraft.endpoint" data-test="image-ai-endpoint" spellcheck="false" placeholder="https://api.example.com/v1 或 /images/generations" :disabled="aiConfigLoading || !aiLoaded" /></label>
-            <div v-if="imageResolvedEndpoint" class="settings-note">实际生图请求：<code>{{ imageResolvedEndpoint }}</code><br><template v-if="imageModelsUrl">模型列表：<code>{{ imageModelsUrl }}</code></template></div>
-            <label class="settings-field"><span>生图模型名</span><input v-model="imageDraft.model" data-test="image-ai-model" spellcheck="false" placeholder="例如 gpt-image-1、flux-1" :disabled="aiConfigLoading || !aiLoaded" /></label>
-            <label class="settings-field"><span>生图超时（秒）</span><div class="ai-timeout-row"><input v-model.number="imageTimeoutSeconds" data-test="image-ai-timeout" type="number" min="3" max="600" :disabled="aiConfigLoading || !aiLoaded" /><span class="ai-unit">秒</span><button v-for="seconds in [60, 180, 300, 600]" :key="seconds" type="button" class="ai-quick-chip" :class="{ on: imageTimeoutSeconds === seconds }" :disabled="aiConfigLoading || !aiLoaded" @click="imageTimeoutSeconds = seconds">{{ seconds }}s</button></div></label>
-            <label class="settings-field"><span>生图 API Key</span><div class="ai-key-row"><input v-model="imageKey" data-test="image-ai-key" :type="imageShowKey ? 'text' : 'password'" autocomplete="new-password" :placeholder="imageHasKey ? '已配置，留空不修改' : '粘贴生图 API Key（至少 8 位）'" :disabled="aiConfigLoading || !aiLoaded" /><button type="button" class="ai-reveal" data-test="image-ai-key-reveal" :disabled="aiConfigLoading || !aiLoaded" :aria-label="imageShowKey ? '隐藏生图 Key' : '显示本次输入的生图 Key'" @click="imageShowKey = !imageShowKey">{{ imageShowKey ? '隐藏' : '显示' }}</button></div></label>
-            <div class="settings-actions"><button type="button" class="unified-button primary" data-test="image-ai-save" :disabled="imageSaving || aiConfigLoading || !aiLoaded || !imageDirty" :title="imageDirty ? undefined : '没有需要保存的修改'" @click="saveImageAi()"><AppIcon name="check" :size="15" />{{ imageSaving ? '保存中…' : '保存生图配置' }}</button><button type="button" class="unified-button ghost" data-test="image-ai-models-btn" :disabled="imageLoading || imageTesting || imageSaving || aiConfigLoading || !aiLoaded" @click="fetchImageModels"><AppIcon name="refresh" :size="15" />{{ imageLoading ? '读取中…' : '保存并获取生图模型' }}</button><button type="button" class="unified-button ghost" data-test="image-ai-test" :disabled="imageTesting || imageLoading || imageSaving || aiConfigLoading || !aiLoaded" @click="testImageAi"><AppIcon name="play" :size="15" />{{ imageTesting ? '测试中…' : '保存并测试生图接口' }}</button><template v-if="imageHasKey"><button v-if="pendingKeyClear !== 'image'" type="button" class="unified-button danger" data-test="image-ai-clear-key" :disabled="imageSaving || aiConfigLoading || !aiLoaded" @click="pendingKeyClear = 'image'"><AppIcon name="trash" :size="15" />清除生图 Key</button><template v-else><span class="settings-inline-confirm">确认清除生图 Key？</span><button type="button" class="unified-button danger" data-test="image-ai-clear-key-confirm" :disabled="imageSaving" @click="clearImageKey">确认清除</button><button type="button" class="unified-button ghost" @click="pendingKeyClear = ''">取消</button></template></template></div>
-            <div v-if="imageMessage" class="settings-note" :class="{ ok: imageOk }">{{ imageMessage }}</div>
-            <div v-if="imageModels.length" class="settings-field image-model-picker"><span>已读取的生图模型（{{ filteredImageModels.length }}/{{ imageModels.length }}）</span><input v-model="imageModelQuery" class="ai-model-search" data-test="image-ai-model-filter" placeholder="筛选模型名…" spellcheck="false" /><select :value="imageDraft.model" @change="pickImageModel(($event.target as HTMLSelectElement).value)"><option value="">— 选择后填入模型名 —</option><option v-for="model in filteredImageModels" :key="model" :value="model">{{ model }}</option></select><span v-if="!filteredImageModels.length" class="settings-note">没有匹配的模型，换个关键词或清空筛选。</span></div>
-            <div class="settings-note">图片生成可能产生第三方费用；“测试生图接口”只读 GET /models，不会发起付费图片生成。没有真实图片返回时，工作台只显示空状态。</div>
+            <div v-if="aiModels.length" class="settings-field ai-model-picker"><span>已读取的文本模型（{{ filteredAiModels.length }}/{{ aiModels.length }}）</span><input v-model="aiModelQuery" class="ai-model-search" data-test="ai-model-filter" placeholder="筛选模型名…" spellcheck="false" /><select data-test="ai-model-pick" :value="aiDraft.model" @change="pickAiModel(($event.target as HTMLSelectElement).value)"><option value="">— 选择后填入模型名 —</option><option v-for="model in filteredAiModels" :key="model" :value="model">{{ model }}</option></select><span v-if="!filteredAiModels.length" class="settings-note">没有匹配的模型，换个关键词或清空筛选。</span></div>
           </section>
         </div>
       </section>
@@ -136,7 +133,7 @@
             <label class="settings-check"><input v-model="collectionEnabled" type="checkbox" class="settings-switch" data-test="maintenance-auto-collect" :disabled="collectionSaving || !collectionLoaded" @change="applyCollectionSwitch" /><span>自动采集总开关</span></label>
             <span class="settings-check-state" data-test="maintenance-auto-collect-state">{{ !collectionLoaded ? '读取中…' : (collectionEnabled ? '已开启 · 按任务周期自动采集' : '已关闭 · 只手动采集') }}</span>
           </div>
-          <p class="settings-hint">影响发票采集（每 3 小时）与店铺采集计划；关闭时定时任务不自动触发，「立即采集」仍可手动使用。</p>
+          <p class="settings-hint">影响经营数据采集计划；关闭时定时任务不自动触发，「立即采集」仍可手动使用。</p>
         </div>
         <div class="settings-group" data-test="maintenance-warm-limit">
           <div class="settings-group-head"><h3>内存与保活</h3><span>后台保留几家店铺、同店保留几个标签页常驻内存；切回不重新加载</span></div>
@@ -303,6 +300,7 @@ import { TAB_KEEP_ALIVE_LIMITS, WARM_STORE_LIMITS, clampTabKeepAliveLimit, clamp
 import type { BrowserExtensionItem, BrowserExtensionListResult } from '@shared/contracts/extensions'
 import { platformHomeUrl } from '@shared/constants/platforms'
 import { useWorkspaceStore } from '../../stores/workspace'
+import { SEARCH_ENGINES } from '@shared/search-engines'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import brandMark from '../../assets/generated/shopilot-logo-generated.png'
 // 视图状态词表：与诊断浮层同一份（2026-10-16 审查 V4），不再各写一套判断
@@ -317,13 +315,19 @@ import {
   type SoftwareDiagnosticsReport
 } from '@shared/software-diagnostics'
 import { parseAutoCollectionEnabled, AUTO_COLLECTION_SETTING } from '@shared/constants/collection'
-import { AI_IMAGE_PROVIDER_PRESETS, AI_IMAGE_TIMEOUT_MAX_MS, AI_PROVIDER_PRESETS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, DEFAULT_AI_ENDPOINT, DEFAULT_AI_IMAGE_ENDPOINT, DEFAULT_AI_IMAGE_MODEL, DEFAULT_AI_IMAGE_TIMEOUT_MS, DEFAULT_AI_MODEL, DEFAULT_AI_TIMEOUT_MS, normalizeAiEndpoint, normalizeImageEndpoint, modelsUrlFromChat, modelsUrlFromImageEndpoint } from '@shared/constants/ai'
+import { AI_PROVIDER_PRESETS, AI_TIMEOUT_MAX_MS, AI_TIMEOUT_MIN_MS, DEFAULT_AI_ENDPOINT, DEFAULT_AI_MODEL, DEFAULT_AI_TIMEOUT_MS, normalizeAiEndpoint, modelsUrlFromChat } from '@shared/constants/ai'
 import { EVENT_CHANNELS } from '@shared/contracts/ipc'
 
-type AiConfigSectionKey = 'text' | 'image'
+type AiConfigSectionKey = 'text'
 const props = defineProps<{ initialTab?: TabKey; onlyTabs?: TabKey[]; onlyAiSections?: AiConfigSectionKey[] }>()
 const emit = defineEmits<{ close: [] }>()
 const ws = useWorkspaceStore()
+/** 搜索引擎目录（设置项 browser.searchEngine，改完立即生效，不需要点保存） */
+const searchEngines = SEARCH_ENGINES
+function onSearchEngineChange(event: Event): void {
+  const key = (event.target as HTMLSelectElement).value
+  void ws.setSearchEngine(key)
+}
 const tabs = [
   { key: 'entry', label: '平台入口', icon: 'globe' },
   { key: 'ai', label: 'AI 配置', icon: 'sparkles' },
@@ -344,7 +348,7 @@ function aiSectionVisible(section: AiConfigSectionKey): boolean {
 }
 const aiConfigIntro = computed(() => props.onlyAiSections?.length
   ? '只显示当前工具使用的接口配置；Key 只经主进程 safeStorage 保存，页面不回显。'
-  : 'Agent 文本与生图接口分别保存地址、模型、超时和 API Key；Key 只经主进程 safeStorage 保存，页面不回显。')
+  : 'Agent 文本接口保存地址、模型、超时和 API Key；Key 只经主进程 safeStorage 保存，页面不回显。')
 const savedMessage = ref('')
 let savedMessageTimer: ReturnType<typeof setTimeout> | null = null
 /** 保存成功的页头提示：6 秒后自动淡出（再次保存会重置计时；有未保存修改时模板上隐藏） */
@@ -585,36 +589,8 @@ const filteredAiModels = computed(() => {
   return query ? aiModels.value.filter(model => model.toLowerCase().includes(query)) : aiModels.value
 })
 
-const imageProvider = ref('__custom__')
-const imagePresets = AI_IMAGE_PROVIDER_PRESETS
-const imageDraft = reactive({ endpoint: DEFAULT_AI_IMAGE_ENDPOINT, model: DEFAULT_AI_IMAGE_MODEL, timeoutMs: DEFAULT_AI_IMAGE_TIMEOUT_MS })
-/** 清除 Key 的两步确认（'text' | 'image' | ''）：不用 window.confirm —— 它会阻塞渲染进程，连 CDP 一起卡住 */
-const pendingKeyClear = ref<'' | 'text' | 'image'>('')
-const imageKey = ref('')
-const imageShowKey = ref(false)
-const imageHasKey = ref(false)
-const imageSaving = ref(false)
-const imageLoading = ref(false)
-const imageTesting = ref(false)
-const imageMessage = ref('')
-const imageOk = ref(false)
-const imageModels = ref<string[]>([])
-const imageModelQuery = ref('')
-const imageBaseline = ref({ endpoint: '', model: '', timeoutMs: 0 })
-const imageDirty = computed(() => aiLoaded.value && (
-  imageKey.value.trim().length > 0 ||
-  imageDraft.endpoint !== imageBaseline.value.endpoint ||
-  imageDraft.model !== imageBaseline.value.model ||
-  Number(imageDraft.timeoutMs) !== Number(imageBaseline.value.timeoutMs)
-))
-const imageTimeoutSeconds = computed({
-  get: () => Math.max(1, Math.round(Number(imageDraft.timeoutMs || 0) / 1000)),
-  set: (value: number) => { imageDraft.timeoutMs = Math.max(0, Math.round(Number(value) || 0)) * 1000 }
-})
-const filteredImageModels = computed(() => {
-  const query = imageModelQuery.value.trim().toLowerCase()
-  return query ? imageModels.value.filter(model => model.toLowerCase().includes(query)) : imageModels.value
-})
+/** 清除 Key 的两步确认：不用 window.confirm —— 它会阻塞渲染进程，连 CDP 一起卡住 */
+const pendingKeyClear = ref<'' | 'text'>('')
 
 const updateChannel = ref('stable')
 const updateAutoCheck = ref(false)
@@ -660,14 +636,12 @@ function snapshotEntryBaseline(): void {
 function confirmDiscardDrafts(): boolean {
   const pending = [
     entryDirty.value ? '平台入口' : '',
-    aiDirty.value ? '文本 AI 配置' : '',
-    imageDirty.value ? '生图 AI 配置' : ''
+    aiDirty.value ? '文本 AI 配置' : ''
   ].filter(Boolean)
   if (!pending.length) return true
   if (!window.confirm(`以下配置有未保存的修改：${pending.join('、')}。离开将丢弃这些修改，确定继续？`)) return false
   if (entryDirty.value) discardEntry()
   if (aiDirty.value) discardAiDraft()
-  if (imageDirty.value) discardImageDraft()
   return true
 }
 function requestClose(): void {
@@ -690,21 +664,11 @@ defineExpose({ confirmLeave })
 
 const resolvedEndpoint = computed(() => normalizeAiEndpoint(aiDraft.endpoint))
 const modelsUrl = computed(() => modelsUrlFromChat(aiDraft.endpoint) || '')
-const imageResolvedEndpoint = computed(() => normalizeImageEndpoint(imageDraft.endpoint))
-const imageModelsUrl = computed(() => modelsUrlFromImageEndpoint(imageDraft.endpoint) || '')
 const aiReady = computed(() => Boolean(aiLoaded.value && aiHasKey.value && aiDraft.endpoint.trim() && aiDraft.model.trim() && isUsableAiEndpoint(resolvedEndpoint.value)))
-const imageReady = computed(() => Boolean(aiLoaded.value && imageHasKey.value && imageDraft.endpoint.trim() && imageDraft.model.trim() && isUsableAiEndpoint(imageResolvedEndpoint.value)))
 const configuredSummary = computed(() => {
   if (aiConfigLoading.value) return '正在读取 AI 配置…'
   if (aiLoadError.value) return 'AI 配置读取失败'
-  const sections: Array<{ key: AiConfigSectionKey; ready: boolean }> = [
-    { key: 'text', ready: aiReady.value },
-    { key: 'image', ready: imageReady.value }
-  ]
-  const visible = sections.filter(section => aiSectionVisible(section.key))
-  const count = visible.filter(section => section.ready).length
-  if (visible.length === 2) return count === 2 ? '两套 AI 配置完整' : '已完成 ' + count + '/2 套 AI 配置'
-  return count === visible.length ? '当前工具的 AI 配置完整' : `当前工具已完成 ${count}/${visible.length} 项配置`
+  return aiReady.value ? '文本 AI 配置完整' : '文本 AI 配置待完善'
 })
 const updateSourceLabel = computed(() => updateStatus.feedSource === 'github' ? 'GitHub Releases' : updateStatus.feedSource === 'env-override' ? '自定义更新源' : '开发环境')
 const updateMessage = computed(() => {
@@ -1436,27 +1400,19 @@ async function loadAi() {
   aiLoadError.value = ''
   try {
     const result = await window.shopilot.ai.configGet()
-    if (!result.ok) throw new Error(responseError(result, '读取文本和生图配置失败'))
+    if (!result.ok) throw new Error(responseError(result, '读取文本 AI 配置失败'))
     aiDraft.endpoint = result.data.endpoint
     aiDraft.model = result.data.model
     aiDraft.timeoutMs = result.data.timeoutMs
     aiHasKey.value = Boolean(result.data.hasKey)
-    imageDraft.endpoint = result.data.imageEndpoint || DEFAULT_AI_IMAGE_ENDPOINT
-    imageDraft.model = result.data.imageModel || DEFAULT_AI_IMAGE_MODEL
-    imageDraft.timeoutMs = result.data.imageTimeoutMs || DEFAULT_AI_IMAGE_TIMEOUT_MS
-    imageHasKey.value = Boolean(result.data.hasImageKey)
     aiProvider.value = presets.find(item => item.baseUrl && normalizeAiEndpoint(item.baseUrl) === normalizeAiEndpoint(aiDraft.endpoint))?.key || '__custom__'
-    imageProvider.value = imagePresets.find(item => item.baseUrl && normalizeImageEndpoint(item.baseUrl) === normalizeImageEndpoint(imageDraft.endpoint))?.key || '__custom__'
     aiModels.value = []
-    imageModels.value = []
     aiModelQuery.value = ''
-    imageModelQuery.value = ''
     snapshotAiBaseline()
-    snapshotImageBaseline()
     aiLoaded.value = true
   } catch (error) {
     aiLoaded.value = false
-    aiLoadError.value = '读取文本和生图配置失败：' + String((error as Error)?.message || error)
+    aiLoadError.value = '读取文本 AI 配置失败：' + String((error as Error)?.message || error)
   } finally {
     aiConfigLoading.value = false
   }
@@ -1468,11 +1424,6 @@ function snapshotAiBaseline(): void {
   aiKey.value = ''
   aiShowKey.value = false
 }
-function snapshotImageBaseline(): void {
-  imageBaseline.value = { endpoint: imageDraft.endpoint, model: imageDraft.model, timeoutMs: Number(imageDraft.timeoutMs) || 0 }
-  imageKey.value = ''
-  imageShowKey.value = false
-}
 
 function discardAiDraft(): void {
   if (!aiDirty.value) return
@@ -1483,41 +1434,12 @@ function discardAiDraft(): void {
   aiMessage.value = ''
   aiOk.value = false
 }
-function discardImageDraft(): void {
-  if (!imageDirty.value) return
-  imageDraft.endpoint = imageBaseline.value.endpoint
-  imageDraft.model = imageBaseline.value.model
-  imageDraft.timeoutMs = imageBaseline.value.timeoutMs
-  imageKey.value = ''
-  imageMessage.value = ''
-  imageOk.value = false
-}
 
 function applyPreset() {
   const preset = presets.find(item => item.key === aiProvider.value)
   if (!preset?.baseUrl) return
   aiDraft.endpoint = preset.baseUrl
   if (preset.models.length) aiDraft.model = preset.models[0]
-}
-
-function applyImagePreset() {
-  const preset = imagePresets.find(item => item.key === imageProvider.value)
-  if (!preset?.baseUrl) return
-  imageDraft.endpoint = preset.baseUrl
-  if (preset.models.length) imageDraft.model = preset.models[0]
-}
-
-/** 生图服务常用同一家中转站：显式把文本 API 地址带过来，仍可继续手改。 */
-function useTextEndpointForImage() {
-  if (!aiDraft.endpoint.trim()) {
-    imageMessage.value = '文本 API 地址为空，先把文本接口配好再沿用。'
-    imageOk.value = false
-    return
-  }
-  imageDraft.endpoint = aiDraft.endpoint
-  imageProvider.value = '__custom__'
-  imageMessage.value = '已填入文本 API 地址；生图路径会自动补全为 /images/generations。'
-  imageOk.value = true
 }
 
 function validateTimeout(value: unknown, min: number, max: number, label: string): number | null {
@@ -1569,49 +1491,6 @@ async function saveAi(notify = true): Promise<boolean> {
     return false
   } finally {
     aiSaving.value = false
-  }
-}
-
-async function saveImageAi(notify = true): Promise<boolean> {
-  if (!imageDraft.endpoint.trim()) {
-    imageMessage.value = '请填写生图 API 地址（可填 OpenAI 兼容基础地址）。'
-    imageOk.value = false
-    if (notify) ws.toast(imageMessage.value, 'error')
-    return false
-  }
-  if (!validateAiEndpoint(imageDraft.endpoint, '生图 API', normalizeImageEndpoint)) {
-    imageMessage.value = '生图 API 地址无效：公网服务必须使用 HTTPS，本机服务可使用 HTTP。'
-    imageOk.value = false
-    return false
-  }
-  const timeoutMs = validateTimeout(imageDraft.timeoutMs, AI_TIMEOUT_MIN_MS, AI_IMAGE_TIMEOUT_MAX_MS, '生图超时')
-  if (timeoutMs === null) { imageMessage.value = '生图超时值无效'; imageOk.value = false; return false }
-  imageSaving.value = true
-  imageMessage.value = ''
-  try {
-    const result = await window.shopilot.ai.imageConfigSet({ endpoint: imageDraft.endpoint.trim(), model: imageDraft.model.trim(), timeoutMs })
-    if (!result.ok) throw new Error(responseError(result, '保存生图 API 配置失败'))
-    imageHasKey.value = Boolean(result.data.hasImageKey)
-    if (imageKey.value.trim()) {
-      const keyResult = await window.shopilot.ai.setImageKey(imageKey.value.trim())
-      if (!keyResult.ok) throw new Error('生图配置已保存，但 API Key 保存失败：' + responseError(keyResult, '请检查密钥后重试'))
-      imageHasKey.value = Boolean(keyResult.data.hasImageKey)
-      imageKey.value = ''
-    }
-    savedMessage.value = '生图 API 配置已保存'
-    imageMessage.value = '生图 API 配置已保存'
-    imageOk.value = true
-    snapshotImageBaseline()
-    imageProvider.value = imagePresets.find(item => item.baseUrl && normalizeImageEndpoint(item.baseUrl) === normalizeImageEndpoint(imageDraft.endpoint))?.key || '__custom__'
-    if (notify) ws.toast(imageMessage.value, 'success')
-    return true
-  } catch (error) {
-    imageMessage.value = String((error as Error)?.message || error)
-    imageOk.value = false
-    ws.toast(imageMessage.value, 'error')
-    return false
-  } finally {
-    imageSaving.value = false
   }
 }
 
@@ -1671,62 +1550,6 @@ async function clearKey() {
     ws.toast(aiMessage.value, 'error')
   }
 }
-
-async function fetchImageModels() {
-  imageLoading.value = true
-  imageModels.value = []
-  try {
-    if (!await saveImageAi(false)) return
-    const result = await window.shopilot.ai.listImageModels()
-    if (!result.ok) throw new Error(responseError(result, '获取生图模型失败'))
-    imageModels.value = result.data.models
-    imageMessage.value = '已获取 ' + result.data.models.length + ' 个生图模型'
-    imageOk.value = true
-  } catch (error) {
-    imageMessage.value = '获取生图模型失败：' + String((error as Error)?.message || error)
-    imageOk.value = false
-  } finally {
-    imageLoading.value = false
-  }
-}
-
-async function testImageAi() {
-  imageTesting.value = true
-  try {
-    if (!imageDraft.model.trim()) {
-      imageMessage.value = '请先填写生图模型名，或点「保存并获取模型」从接口列表里选择。'
-      imageOk.value = false
-      return
-    }
-    if (!await saveImageAi(false)) return
-    const result = await window.shopilot.ai.testImage()
-    if (!result.ok) throw new Error(responseError(result, '生图接口测试失败'))
-    imageMessage.value = '生图接口可用：模型 ' + result.data.model + ' · ' + result.data.elapsedMs + 'ms'
-    imageOk.value = true
-  } catch (error) {
-    imageMessage.value = '生图接口失败：' + String((error as Error)?.message || error)
-    imageOk.value = false
-  } finally {
-    imageTesting.value = false
-  }
-}
-
-async function clearImageKey() {
-  pendingKeyClear.value = ''
-  try {
-    const result = await window.shopilot.ai.clearImageKey()
-    if (!result.ok) throw new Error(responseError(result, '清除生图 API Key 失败'))
-    imageHasKey.value = false
-    imageMessage.value = '生图 API Key 已清除'
-    imageOk.value = true
-  } catch (error) {
-    imageMessage.value = '清除生图 API Key 失败：' + String((error as Error)?.message || error)
-    imageOk.value = false
-    ws.toast(imageMessage.value, 'error')
-  }
-}
-
-function pickImageModel(name: string) { if (name) imageDraft.model = name }
 
 async function loadUpdate() {
   if (updateLoading.value) return
@@ -1846,7 +1669,6 @@ watch(() => aiDraft.endpoint, () => {
   aiModels.value = []
   aiProvider.value = presets.find(item => item.baseUrl && normalizeAiEndpoint(item.baseUrl) === normalizeAiEndpoint(aiDraft.endpoint))?.key || '__custom__'
 })
-watch(() => imageDraft.endpoint, () => { imageModels.value = [] })
 watch(homeDraft, () => { entryValidationError.value = '' }, { deep: true })
 watch(() => props.initialTab, value => { if (value) selectTab(value) })
 
@@ -1874,7 +1696,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .button-icon{width:16px;height:16px;object-fit:contain;vertical-align:-3px;margin-right:4px}.unified-page{min-width:0;min-height:0;height:100%;overflow:auto;padding:22px 24px 32px;color:var(--dash-text)}.unified-page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-bottom:16px}.unified-page-head h1{margin:5px 0 7px;font-size:25px}.unified-page-head p{margin:0;color:var(--dash-text-muted);font-size:12px}.settings-save-state{color:#027a48;font-size:11px}.settings-layout{display:grid;grid-template-columns:190px minmax(0,1fr);gap:12px;min-height:0}.settings-layout-single{grid-template-columns:minmax(0,1fr)}.settings-nav{display:flex;flex-direction:column;gap:4px;padding:8px;border:1px solid var(--dash-border);border-radius:13px;background:#ecedee;align-self:start}.settings-nav button{display:flex;align-items:center;gap:9px;height:38px;padding:0 10px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--dash-text-muted);text-align:left;cursor:pointer}.settings-nav button:hover,.settings-nav button:focus-visible{background:rgba(124,92,255,.12);color:var(--dash-text);outline:none}.settings-nav button.active{border-color:rgba(135,102,246,.42);background:rgba(112,76,232,.18);color:#4c1d95}.settings-nav span{width:18px;color:#5b3df5;text-align:center}.settings-nav .settings-tab-icon{flex:0 0 auto;color:currentColor}.settings-content{min-width:0}.settings-section{padding:19px;border:1px solid var(--dash-border);border-radius:13px;background:#ffffff}.settings-section-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:18px}.settings-section h2{margin:0 0 6px;font-size:17px}.settings-section p{margin:0;color:var(--dash-text-muted);font-size:11px}.unified-button{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;min-height:32px;padding:0 13px;border:1px solid var(--dash-border);border-radius:9px;background:#ffffff;color:var(--dash-text-soft);cursor:pointer}.unified-button:hover,.unified-button:focus-visible{border-color:rgba(151,120,255,.7);color:var(--dash-text);outline:none}.unified-button.primary{border-color:#5b3df5;background:#6d4aff;color:#ffffff}.unified-button.danger{border-color:rgba(217,45,32,.35);color:#d92d20}.unified-button:disabled{opacity:.55;cursor:not-allowed}.settings-field-row{display:flex;align-items:end;gap:10px;margin:11px 0}.settings-field-row label,.settings-field{display:flex;flex-direction:column;gap:6px;flex:1;color:var(--dash-text-soft);font-size:11px}.settings-field-row input,.settings-field input,.settings-field select{height:34px;padding:0 10px;border:1px solid var(--dash-border);border-radius:8px;background:#f7f9fd;color:var(--dash-text-soft);outline:none}.settings-field-row input:focus,.settings-field input:focus,.settings-field select:focus{border-color:rgba(145,113,255,.78);box-shadow:0 0 0 2px rgba(145,113,255,.14)}.settings-note{margin-top:14px;padding:10px 12px;border-radius:8px;background:#edeef0;color:var(--dash-text-muted);font-size:11px;line-height:1.6}.settings-note.ok{border:1px solid rgba(32,209,154,.35);color:#027a48}.settings-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:14px}.about-hero{display:flex;align-items:center;gap:12px;padding-bottom:18px;border-bottom:1px solid var(--dash-border)}.about-mark img{width:34px;height:34px;object-fit:contain}.about-mark{display:grid;width:46px;height:46px;place-items:center;border-radius:13px;background:linear-gradient(135deg,#f3f0fc,#a280ff);color:#fff;font-size:24px;box-shadow:0 0 24px rgba(135,102,246,.4)}.about-hero h2{margin:0}.about-hero p{margin:5px 0 0}.about-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:18px}.about-grid>div{display:flex;flex-direction:column;gap:7px;padding:12px;border-radius:9px;background:#f7f9fd}.about-grid span{color:var(--dash-text-muted);font-size:10px}.about-grid strong{font-size:15px}.about-grid select{height:29px;border:1px solid var(--dash-border);border-radius:6px;background:#ffffff;color:var(--dash-text-soft)}.about-toggle{justify-content:space-between}.update-autocheck{display:flex;align-items:center;gap:7px;color:var(--dash-text-soft);font-size:11px;cursor:pointer}.update-autocheck input{accent-color:#8c5cff}.update-autocheck em{font-style:normal;color:var(--dash-text-muted)}.update-message{margin-left:auto;color:var(--dash-text-muted);font-size:11px}.update-message.not-available{color:#027a48}.update-message.error{color:#f04438}
 @media(max-width:820px){.settings-layout{grid-template-columns:1fr}.settings-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.about-grid{grid-template-columns:1fr}.settings-field-row{align-items:stretch;flex-direction:column}}
-.ai-settings-section{min-height:0}.ai-config-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.ai-config-card{min-width:0;padding:15px;border:1px solid rgba(111,134,183,.22);border-radius:11px;background:rgba(8,16,30,.42)}.image-ai-config-card{border-color:rgba(147,105,255,.32);background:linear-gradient(145deg,rgba(41,29,76,.28),#f7f9fd)}.ai-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:14px}.ai-card-head h3{margin:4px 0 5px;font-size:15px}.ai-card-head p{margin:0;color:var(--dash-text-muted);font-size:10px;line-height:1.5}.settings-kicker{color:#9b83ef;font-size:9px;letter-spacing:.14em}.ai-status{padding:4px 7px;border:1px solid rgba(229,168,86,.28);border-radius:999px;color:#b54708;font-size:9px}.ai-status.ok{border-color:rgba(34,209,157,.3);color:#027a48}.image-model-picker{margin-top:12px}.ai-config-card .settings-note{word-break:break-word}.ai-config-card code{color:#5b3df5;font-size:10px}@media(max-width:1260px){.ai-config-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:900px){.ai-config-grid{grid-template-columns:1fr}}
+.ai-settings-section{min-height:0}.ai-config-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.ai-config-card{min-width:0;padding:15px;border:1px solid rgba(111,134,183,.22);border-radius:11px;background:rgba(8,16,30,.42)}.ai-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:14px}.ai-card-head h3{margin:4px 0 5px;font-size:15px}.ai-card-head p{margin:0;color:var(--dash-text-muted);font-size:10px;line-height:1.5}.settings-kicker{color:#9b83ef;font-size:9px;letter-spacing:.14em}.ai-status{padding:4px 7px;border:1px solid rgba(229,168,86,.28);border-radius:999px;color:#b54708;font-size:9px}.ai-status.ok{border-color:rgba(34,209,157,.3);color:#027a48}.ai-model-picker{margin-top:12px}.ai-config-card .settings-note{word-break:break-word}.ai-config-card code{color:#5b3df5;font-size:10px}@media(max-width:900px){.ai-config-grid{grid-template-columns:1fr}}
 /* 页面底与页头（压缩高度、去掉重阴影；三代叠加的装饰性标签已随页面重构移除） */
 .unified-settings-page{background:radial-gradient(circle at 86% 0%,rgba(113,82,224,.08),transparent 26%),linear-gradient(145deg,#f2f3f5,#eef0f3)}
 .settings-hero{position:relative;align-items:center;padding:14px 18px;border:1px solid #e6e9f0;border-radius:16px;background:linear-gradient(135deg,#ffffff,#fafbfe);box-shadow:0 10px 26px rgba(30,41,74,.06);overflow:hidden}
@@ -1960,7 +1782,6 @@ onBeforeUnmount(() => {
 .ai-config-card{--ai-accent:#7054e8;position:relative;display:flex;min-width:0;flex-direction:column;overflow:hidden;border:1px solid #e4e7ef;border-radius:16px;background:linear-gradient(180deg,#fff 0%,#fbfbfd 100%);box-shadow:0 8px 22px rgba(36,43,66,.07);transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
 .ai-config-card::before{position:absolute;inset:0 0 auto;height:3px;background:linear-gradient(90deg,var(--ai-accent),color-mix(in srgb,var(--ai-accent) 24%,#fff));content:''}
 .ai-config-card:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--ai-accent) 28%,#e4e7ef);box-shadow:0 14px 30px rgba(36,43,66,.11)}
-.image-ai-config-card{--ai-accent:#7758e8;border-color:#e7e2f7;background:linear-gradient(180deg,#fff 0%,#fcfbff 100%)}
 .ai-card-head{min-height:78px;margin-bottom:2px;border-color:#edf0f5}
 .ai-card-head h3{color:#202939;letter-spacing:-.02em}
 .ai-card-head p{color:#667085;font-size:11px}
@@ -1981,7 +1802,7 @@ onBeforeUnmount(() => {
 .ai-config-card .settings-actions .unified-button.primary{border-color:var(--ai-accent);background:var(--ai-accent);box-shadow:0 5px 12px color-mix(in srgb,var(--ai-accent) 20%,transparent)}
 .ai-config-card .settings-actions .unified-button.primary:hover{filter:brightness(1.06)}
 .ai-config-card .settings-actions .unified-button.danger{border-color:#f3c7c3;background:#fffafa;color:#b42318}
-.ai-config-card .image-model-picker{margin-top:14px}
+.ai-config-card .ai-model-picker{margin-top:14px}
 .ai-card-head-right{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;max-width:60%}
 .ai-card-head-right .settings-unsaved{font-size:9.5px}
 .ai-card-discard{border:1px solid #e4e7ef;border-radius:6px;padding:2px 7px;background:#fff;color:#667085;font-size:9.5px;cursor:pointer}

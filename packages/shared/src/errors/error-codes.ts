@@ -14,6 +14,18 @@ export const ERROR_CODES = {
     message: '店铺正在被其他操作占用',
     retryable: true
   },
+  /** 同平台 + 同后台地址 + 同名 = 同一家店（导入与手工创建用同一判据） */
+  STORE_DUPLICATE: {
+    code: 'STORE_DUPLICATE',
+    message: '同平台、同后台地址且同名的店铺已存在',
+    retryable: false
+  },
+  /** 已归档店铺不能打开浏览器、不再接受任务派单（2026-12-10 审查 P1） */
+  STORE_ARCHIVED: {
+    code: 'STORE_ARCHIVED',
+    message: '店铺已归档，请先在「店铺管理」里恢复',
+    retryable: false
+  },
   PROFILE_NOT_READY: {
     code: 'PROFILE_NOT_READY',
     message: '浏览器环境尚未初始化',

@@ -3,13 +3,11 @@ import { describeAiFailure } from '../../apps/desktop/src/main/services/ai-failu
 
 describe('describeAiFailure：AI 失败文案（主进程 → 界面）', () => {
   it('未配置类错误原样透传（可执行的中文提示不能被重映射成"凭据被拒绝"）', () => {
-    const text = '未配置生图 API Key（设置 → AI 配置 → 生图 API）'
-    expect(describeAiFailure({ code: 'AI_IMAGE_NOT_CONFIGURED', message: text }))
-      .toEqual({ code: 'AI_IMAGE_NOT_CONFIGURED', message: text })
-    expect(describeAiFailure({ code: 'AI_NOT_CONFIGURED', message: '未配置大模型 API Key（设置 → AI 配置）' }))
-      .toEqual({ code: 'AI_NOT_CONFIGURED', message: '未配置大模型 API Key（设置 → AI 配置）' })
+    const text = '未配置大模型 API Key（设置 → AI 配置）'
+    expect(describeAiFailure({ code: 'AI_NOT_CONFIGURED', message: text }))
+      .toEqual({ code: 'AI_NOT_CONFIGURED', message: text })
     // 没有 message 时也要给出可执行的兜底，而不是空串
-    expect(describeAiFailure({ code: 'AI_IMAGE_NOT_CONFIGURED' }).message).toContain('设置中心')
+    expect(describeAiFailure({ code: 'AI_NOT_CONFIGURED' }).message).toContain('设置中心')
   })
 
   it('网络不可达 → 中文可执行提示，且保留截断后的原始摘要', () => {
@@ -44,8 +42,8 @@ describe('describeAiFailure：AI 失败文案（主进程 → 界面）', () => 
     // 2026-10-18 独立复验 F1：这类文案冠上「AI 请求失败」会误导用户去重试
     expect(describeAiFailure({ code: 'AI_BAD_ENDPOINT', message: '接口地址须为 https://（仅 127.0.0.1 / localhost 允许 http://）' }))
       .toEqual({ code: 'AI_BAD_ENDPOINT', message: '接口地址须为 https://（仅 127.0.0.1 / localhost 允许 http://）' })
-    expect(describeAiFailure({ code: 'AI_BAD_INPUT', message: '第 1 个参考图片类型不受支持' }).message).toBe('第 1 个参考图片类型不受支持')
-    expect(describeAiFailure({ code: 'AI_EMPTY_OUTPUT', message: '生图模型返回了空内容' }).message).toBe('生图模型返回了空内容')
+    expect(describeAiFailure({ code: 'AI_BAD_INPUT', message: '第 1 个输入字段类型不受支持' }).message).toBe('第 1 个输入字段类型不受支持')
+    expect(describeAiFailure({ code: 'AI_EMPTY_OUTPUT', message: '模型返回了空内容' }).message).toBe('模型返回了空内容')
     // 非 AI 域的显式错误码：走中性框（不冠 AI 语义），见下一条用例
     expect(describeAiFailure({ code: 'STORE_NOT_FOUND', message: '店铺不存在' }))
       .toEqual({ code: 'STORE_NOT_FOUND', message: '操作失败：店铺不存在' })

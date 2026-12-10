@@ -7,16 +7,26 @@ import {
 import { compressAgentHistory } from '@shared/agent-context'
 import { redactAgentText } from '@shared/agent-privacy'
 import { ROOT_AGENT_ID } from '@shared/schemas/agent-domain'
+import type { StoreHealthReport } from '@shared/schemas/store-health'
 import { chatCompleteForAgent, getAgentContextBudget } from './agent-runtime'
+import { runStoreHealthCheck } from './store-health/service'
 
 const APP_OPERATION_VERB = '(?:打开|开启|启动|切换|显示|关闭|退出|进入|激活|选择|查看|查询|读取|点击|创建|新建|运行|执行|修改|更新|删除|刷新|导航|发布|提交|填写|采集|导出|恢复|同步|取消|批准|审核)'
 const APP_OPERATION_TARGET = '(?:店铺|商店|门店|网页|页面|浏览器|标签页|任务|job|后台|商品|订单|经营数据|数据|客服|插件|技能|备份|软件|记忆|Agent)'
 const DIRECT_APP_OPERATION_RE = new RegExp(`(?:(?:帮我|替我|请你|麻烦你|直接|现在).{0,24}${APP_OPERATION_VERB}.{0,40}${APP_OPERATION_TARGET}|^\\s*${APP_OPERATION_VERB}.{0,40}${APP_OPERATION_TARGET})`, 'i')
 const HOW_TO_REQUEST_RE = /(怎么|如何|怎样|步骤|方法|教程|解释|介绍|为什么|思路|建议|方案)/
+/**
+ * 只读全店体检的触发词。
+ *
+ * 收窄到「明确要体检」的几种说法：普通对话里提到"体检"多半是在问做法，
+ * 由 HOW_TO_REQUEST_RE 兜住；真正的执行入口还有界面上的「全店体检」按钮。
+ */
+const HEALTH_CHECK_REQUEST_RE = /(全店体检|店铺体检|所有店铺.{0,8}体检|全部店铺.{0,8}体检|各店.{0,4}体检|全店健康检查|店铺健康检查|健康体检|体检一下|体检报告)/
 
 const BASE_SYSTEM_PROMPT = [
   '你是 ShopPilot 的「AI 电商助手」，一位有多年实战经验的中文电商运营顾问，服务抖店、拼多多、微信小店、快手小店的商家。',
-  '你只通过文字与用户交流，没有查看或操作店铺、网页、浏览器、任务、Job、文件、系统设置或其他软件的能力；不要声称已经查看页面、读取数据、创建任务或完成任何操作。',
+  '你只通过文字与用户交流。除内置的「只读全店体检」（只读本机已保存的店铺、浏览器环境、任务运行、客服检查与 Agent 记录）外，你没有查看页面、读取平台后台、操作系统设置或执行写操作的能力；不要声称查看过页面、读取过平台数据或完成过任何操作。',
+  '用户要求「全店体检」时，软件会在本地执行只读体检并把带证据的报告展示在对话里；你不需要也不得自己编造店铺数据或报告内容。',
   '你擅长：店铺经营诊断、商品标题与卖点、详情页/主图文案、客服话术、活动与投放策划、平台规则解释、数据口径和分析思路。',
   '回答要求：',
   '1. 先给结论和可执行动作，再给依据；避免空话、套话和堆砌概念。',
@@ -40,6 +50,8 @@ export type AgentChatResult = {
   text: string
   model: string
   elapsedMs: number
+  /** 只有本地只读体检会带结构化报告；普通对话为 undefined。 */
+  report?: StoreHealthReport
 }
 
 function systemPromptFor(mode: AgentChatMode, hasStoreContext: boolean): string {
@@ -55,9 +67,20 @@ function systemPromptFor(mode: AgentChatMode, hasStoreContext: boolean): string 
 /** 只发送用户对话与显式选择的店铺背景，不注入页面、Job、工具或记忆上下文。 */
 export async function generateAgentChat(raw: unknown): Promise<AgentChatResult> {
   const input = agentChatInputSchema.parse(raw)
+  // 体检必须在「直接操作」拦截之前：否则「帮我查询所有店铺并做体检」会被能力提示挡回去。
+  // 它不依赖模型配置——没填 API Key 也能跑，这是体检作为本地能力的意义。
+  if (HEALTH_CHECK_REQUEST_RE.test(input.message) && !HOW_TO_REQUEST_RE.test(input.message)) {
+    const result = runStoreHealthCheck()
+    return {
+      text: result.text,
+      model: '本地只读体检',
+      elapsedMs: result.elapsedMs,
+      report: result.report
+    }
+  }
   if (DIRECT_APP_OPERATION_RE.test(input.message) && !HOW_TO_REQUEST_RE.test(input.message)) {
     return {
-      text: '我目前只提供文字建议，不能代你读取或操作店铺、页面、任务或软件数据。你可以告诉我目标（例如“怎么排查转化下滑”），我会给你可执行的手动步骤。',
+      text: '除只读全店体检外，我只能给文字建议，不能代你打开店铺、读取平台后台、操作页面或运行任务。你可以告诉我目标（例如“怎么排查转化下滑”），我会给你可执行的手动步骤。',
       model: '本地能力提示',
       elapsedMs: 0
     }

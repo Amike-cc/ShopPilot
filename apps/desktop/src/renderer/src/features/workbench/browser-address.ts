@@ -6,6 +6,7 @@
  *
  * 纯函数、零依赖，便于单测钉住「什么算网址、什么算搜索、什么必须拒绝」。
  */
+import { DEFAULT_SEARCH_ENGINE_KEY, buildSearchUrl, resolveSearchEngine } from '@shared/search-engines'
 
 export type BrowserAddressResolution =
   | { kind: 'empty' }
@@ -13,11 +14,16 @@ export type BrowserAddressResolution =
   | { kind: 'search'; url: string; query: string }
   | { kind: 'invalid'; reason: string }
 
-/** 用必应做默认搜索：结果页干净、国内可达；换搜索引擎只需改这一处常量 */
-export const BROWSER_SEARCH_BASE = 'https://www.bing.com/search?q='
+/**
+ * 默认搜索引擎的 URL 前缀。
+ *
+ * 具体用哪个引擎由设置 `browser.searchEngine` 决定（见 @shared/search-engines）；
+ * 这个常量只是默认值的便捷导出，保留给不关心引擎的调用方与旧测试。
+ */
+export const BROWSER_SEARCH_BASE = resolveSearchEngine(DEFAULT_SEARCH_ENGINE_KEY).template
 
-export function buildBrowserSearchUrl(query: string): string {
-  return `${BROWSER_SEARCH_BASE}${encodeURIComponent(query)}`
+export function buildBrowserSearchUrl(query: string, engineKey?: string): string {
+  return buildSearchUrl(query, engineKey)
 }
 
 function cleanInput(raw: string): string {
@@ -46,7 +52,7 @@ function navigate(url: string): BrowserAddressResolution {
   }
 }
 
-export function resolveBrowserAddress(raw: string): BrowserAddressResolution {
+export function resolveBrowserAddress(raw: string, engineKey?: string): BrowserAddressResolution {
   const input = cleanInput(raw)
   if (!input) return { kind: 'empty' }
 
@@ -60,11 +66,11 @@ export function resolveBrowserAddress(raw: string): BrowserAddressResolution {
   }
 
   // 带空白（或中文句子）的输入不是网址：按搜索处理
-  if (/\s/.test(input)) return { kind: 'search', url: buildBrowserSearchUrl(input), query: input }
+  if (/\s/.test(input)) return { kind: 'search', url: buildSearchUrl(input, engineKey), query: input }
 
   const hostPort = input.split(/[/?#]/)[0]
   // 有域名点、且不是以点开头/结尾的怪串 → 当成网址补 https
   if (/^[^.\s]+\.[^.\s]+/.test(hostPort)) return navigate(`https://${input}`)
   // 单个词、数字、中文：按搜索处理（与 Chrome 地址栏一致）
-  return { kind: 'search', url: buildBrowserSearchUrl(input), query: input }
+  return { kind: 'search', url: buildSearchUrl(input, engineKey), query: input }
 }

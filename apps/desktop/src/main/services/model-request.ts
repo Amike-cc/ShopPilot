@@ -17,6 +17,8 @@
  * 守卫：除本文件外，Main 里不得再出现手写的 `max_tokens` 请求体。
  */
 
+import { randomUUID } from 'crypto'
+
 /** OpenAI 兼容协议里最大输出字段名（换协议只改这里） */
 export const MAX_OUTPUT_FIELD = 'max_tokens'
 /** 最大输出上限：防止把 profile 里填错的巨大值原样发出去 */
@@ -59,9 +61,26 @@ export function buildChatRequestBody(input: ChatRequestBodyInput): Record<string
   }
 }
 
+/**
+ * 少数网关要求客户端带上会话标识（实测 opencode.ai/zen 缺 `x-opencode-session` 会 400
+ * MissingSessionID）。它是**不透明的客户端会话 ID**，不携带用户/凭据信息；只对 opencode.ai
+ * 生效，其他兼容 OpenAI 的服务商请求头保持原样。
+ */
+const opencodeSessionId = randomUUID()
+
+function isOpenCodeEndpoint(endpoint?: string): boolean {
+  if (!endpoint) return false
+  try {
+    const host = new URL(endpoint).hostname.toLowerCase()
+    return host === 'opencode.ai' || host.endsWith('.opencode.ai')
+  } catch { return false }
+}
+
 /** 鉴权与内容类型头（统一小写，避免同一应用里两套写法） */
-export function buildChatRequestHeaders(apiKey: string): Record<string, string> {
-  return { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` }
+export function buildChatRequestHeaders(apiKey: string, endpoint?: string): Record<string, string> {
+  const headers: Record<string, string> = { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` }
+  if (isOpenCodeEndpoint(endpoint)) headers['x-opencode-session'] = opencodeSessionId
+  return headers
 }
 
 /**

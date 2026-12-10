@@ -7,6 +7,8 @@ import { canRetryStepInPlace, shouldUseInternalRunTab } from '@shared/agent-step
 import { logMain } from '../services/logger'
 import { createTab, getTabWebContents, getStoreTabs, activateTab, getActiveTabId, waitForTabWebContents, setStoreTaskActivity, acquireCollectionTab } from '../browser/window-manager'
 import { waitForStoreSessionReady } from '../browser/session-manager'
+import { getStore } from '../stores/store-manager'
+import { StoreStatus } from '@shared/enums/store-status'
 import * as TaskStore from './task-store'
 import { isInternalRunTab } from './task-step-dom'
 import { execStep } from './task-step-executor'
@@ -60,6 +62,13 @@ async function ensureRunTabForeground(run: RunHandle, why: string): Promise<void
 }
 
 export async function execute(run: RunHandle): Promise<void> {
+  // 已归档店铺不再接受任务：以前不查状态，归档店的计划任务照样把浏览器拉起来跑（P1）
+  if (getStore(run.storeId)?.status === StoreStatus.ARCHIVED) {
+    const message = '店铺已归档，任务不再执行；请在「店铺管理」里恢复后再运行'
+    TaskStore.updateRun(run.runId, { errorCode: 'STORE_ARCHIVED', errorMessage: message })
+    transition(run, 'failed', message)
+    return
+  }
   setStoreTaskActivity(run.storeId, true)
   try {
     if (run.resumeKind === 'new') transition(run, 'running', run.reason)

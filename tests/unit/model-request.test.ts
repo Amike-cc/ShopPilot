@@ -46,6 +46,17 @@ describe('buildChatRequestBody（唯一请求体构造点）', () => {
   it('鉴权头统一为 Bearer + JSON（不再有两套大小写写法）', () => {
     expect(buildChatRequestHeaders('sk-x')).toEqual({ 'content-type': 'application/json', authorization: 'Bearer sk-x' })
   })
+
+  it('仅 opencode.ai 网关补客户端会话头，其他服务商请求头不变', () => {
+    const opencode = buildChatRequestHeaders('sk-x', 'https://opencode.ai/zen/go/v1/chat/completions')
+    expect(opencode.authorization).toBe('Bearer sk-x')
+    expect(opencode['x-opencode-session']).toBeTruthy()
+    expect(opencode['x-opencode-session'].length).toBeGreaterThan(10)
+
+    const other = buildChatRequestHeaders('sk-x', 'https://api.deepseek.com/v1/chat/completions')
+    expect(other).toEqual({ 'content-type': 'application/json', authorization: 'Bearer sk-x' })
+    expect(buildChatRequestHeaders('sk-x', 'not-a-url')).toEqual({ 'content-type': 'application/json', authorization: 'Bearer sk-x' })
+  })
 })
 
 describe('clampMaxOutputTokens', () => {

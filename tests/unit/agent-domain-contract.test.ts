@@ -12,8 +12,6 @@ import {
   ROOT_AGENT_ID
 } from '@shared/schemas/agent-domain'
 import { canRetryModelRequest, canTransition, canUseFallback, deriveJobRisk, isMoneyActionText, MEMORY_INJECTION_RE, MEMORY_SENSITIVE_RE, parseAgentTurnOutput, payloadHash, selectExecutorAgent, softwareActionNeedsApproval, stableJson } from '@shared/agent-domain-rules'
-import { buildBusinessCollectSteps } from '@shared/business-steps'
-import { businessProfileFor } from '@shared/constants/business'
 import { redactAgentText } from '@shared/agent-privacy'
 
 describe('A-M0 Agent contract', () => {
@@ -63,7 +61,7 @@ describe('A-M0 Agent contract', () => {
     expect(isMoneyActionText({ goal: '支付本地测试订单' })).toBe(true)
     expect(isMoneyActionText({ goal: '申请开票' })).toBe(true)
     expect(isMoneyActionText({ goal: '给供应商打款' })).toBe(true)
-    expect(isMoneyActionText({ goal: '发票采集 · 抖店' })).toBe(false)
+    expect(isMoneyActionText({ goal: '经营数据采集 · 抖店' })).toBe(false)
     expect(isMoneyActionText({ goal: '读取订单列表' })).toBe(false)
     expect(isMoneyActionText({ goal: '发送私信给客户' })).toBe(false)
     expect(isMoneyActionText({ goal: '删除本地测试店铺' })).toBe(false)
@@ -84,20 +82,11 @@ describe('A-M0 Agent contract', () => {
       }
     }
     expect(isMoneyActionText(collectTask)).toBe(false)
-    expect(isMoneyActionText({ goal: '发票采集 · 微信小店', steps: [{ type: 'readText', input: { anchorText: '可开票金额' } }] })).toBe(false)
+    expect(isMoneyActionText({ goal: '经营数据采集 · 微信小店', steps: [{ type: 'readText', input: { anchorText: '销售额' } }] })).toBe(false)
     // 可点击步骤里的资金动作仍然必须确认
     expect(isMoneyActionText({ goal: '处理售后', steps: [{ type: 'clickByText', input: { text: '申请退款' } }] })).toBe(true)
     expect(isMoneyActionText({ goal: '帮我把这笔订单退款' })).toBe(true)
     expect(isMoneyActionText({ goal: '采集退款数据', inputSummary: { source: '退款页' } })).toBe(true)
-  })
-
-  it('keeps every measured business profile out of the money gate (真机修复)', () => {
-    for (const platform of ['快手小店', '微信小店', '抖店']) {
-      const profile = businessProfileFor(platform)
-      if (!profile) continue
-      const steps = buildBusinessCollectSteps(profile)
-      expect(isMoneyActionText({ goal: `经营数据采集 · 测试店`, browserTask: { name: `经营数据采集 · ${platform} · 智能体`, steps } }), `${platform} 采集不应触发资金确认`).toBe(false)
-    }
   })
 
   it('retries a model request at most once and only for network failures or HTTP 429', () => {

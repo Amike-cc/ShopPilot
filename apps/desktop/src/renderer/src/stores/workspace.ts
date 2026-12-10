@@ -6,6 +6,7 @@
 
 import { defineStore } from 'pinia'
 import { EVENT_CHANNELS } from '@shared/contracts/ipc'
+import { normalizeSearchEngineKey } from '@shared/search-engines'
 import { PLATFORM_CATALOG } from '@shared/constants/platforms'
 import type { TaskView } from '@shared/schemas/task'
 import type { TabInfo } from '../env'
@@ -54,12 +55,14 @@ export interface StoreRow {
   sortOrder: number
   groupName: string | null
   tags: string[]
+  /** 软删除时间：只有回收站列表的行有值（界面据此显示"删除于 …"） */
+  deletedAt?: number | null
   owner?: string | null
   region?: string | null
   /** 外部编码/备注：店铺完整编辑要用，侧栏不展示 */
   externalCode?: string | null
   notes?: string | null
-  /** 营业执照主体名称与统一社会信用代码（发票按主体分账用；两字段都可为空 = 未填写） */
+  /** 营业执照主体名称与统一社会信用代码（店铺主体识别用；两字段都可为空 = 未填写） */
   licenseName?: string | null
   licenseNo?: string | null
   lastActiveAt: number | null
@@ -130,11 +133,30 @@ export const useWorkspaceStore = defineStore('workspace', {
     /** 右栏 */
     rightPanel: 'bookmarks' as 'bookmarks' | 'downloads' | 'env',
     bookmarks: [] as any[],
+    /** 书签全局视图（shopilot://bookmarks）：跨店铺全部书签与文件夹 */
+    allBookmarks: [] as Array<{ id: string; storeId: string | null; title: string; url: string; folderId: string | null; orderIndex: number; source: string; createdAt: number; storeName: string | null; storePlatform: string | null; folderName: string | null }>,
+    allBookmarkFolders: [] as Array<{ id: string; storeId: string | null; name: string; orderIndex: number; createdAt: number; storeName: string | null }>,
+    allBookmarksLoading: false,
+    allBookmarksError: '',
+    bookmarkQuery: '',
+    bookmarkFilterStoreId: '',
+    /** 书签文件夹（单层；与书签同样按店铺可见） */
+    bookmarkFolders: [] as any[],
     bookmarksStoreId: null as string | null,
+    /** 浏览历史（当前店铺） */
+    history: [] as Array<{ id: string; storeId: string; url: string; title: string; visitedAt: number; visitCount: number }>,
+    historyStoreId: null as string | null,
     downloads: [] as any[],
     downloadsStoreId: null as string | null,
     downloadsLoading: false,
     downloadsError: '',
+    /** 下载全局视图（右侧栏「下载」页签）：跨店铺，按状态/店铺/关键词筛选 */
+    allDownloads: [] as Array<{ id: string; storeId: string; pageUrl: string | null; fileName: string; filePath: string; sizeBytes: number | null; state: string; createdAt: number; completedAt: number | null; storeName: string | null; storePlatform: string | null }>,
+    allDownloadsLoading: false,
+    allDownloadsError: '',
+    downloadFilterGroup: 'all' as 'all' | 'active' | 'done' | 'failed',
+    downloadFilterStoreId: '' as string,
+    downloadQuery: '',
     /** 进行中下载的最新进度（来自 BROWSER_DOWNLOAD_PROGRESS，用于 Chrome 风格浮动下载面板的进度条） */
     downloadProgress: {} as Record<string, { receivedBytes: number; totalBytes: number; state: string }>,
     /** 任务引擎 - §6.4/§6.6（事件驱动实时态） */
@@ -142,10 +164,19 @@ export const useWorkspaceStore = defineStore('workspace', {
     runLive: {} as Record<string, any>,
     taskLogs: {} as Record<string, any[]>,
     confirmations: {} as Record<string, any>,
+    /** 地址栏搜索引擎（browser.searchEngine，默认百度） */
+    searchEngine: 'baidu',
     /** 应用锁 - §6.5 */
     appLocked: false,
     securityEnabled: false,
     idleMinutes: 0,
+    /** 站点权限询问队列（摄像头/麦克风、通知）：由主进程 permission:request 驱动，见 PermissionPrompt */
+    permissionQueue: [] as Array<{ requestId: string; storeId: string; origin: string; permission: string; label: string; mediaTypes?: string[]; requestedAt: number }>,
+    /** 站点安全面板：本店铺已记住的站点权限（按更新时间倒序；含所有 origin） */
+    sitePermissions: [] as Array<{ origin: string; permission: string; decision: 'allow' | 'block'; updatedAt: number }>,
+    /** 上面这份记录属于哪个店铺：切店铺时据此判断要不要重读，避免把 A 店记录显示在 B 店面板上 */
+    sitePermissionsStoreId: null as string | null,
+    sitePermissionsLoading: false,
     /** 代理健康事件计数（环境面板据此刷新） */
     proxyEpoch: 0,
     /** 回收站 */
@@ -276,7 +307,7 @@ export const useWorkspaceStore = defineStore('workspace', {
           this.selectedStoreId = null
         }
         this.displayedStoreId = storeId
-        void Promise.all([this.refreshBookmarks(), this.refreshDownloads()])
+        void Promise.all([this.refreshBookmarks(), this.refreshDownloads(), this.refreshHistory()])
       })
       on(EVENT_CHANNELS.BROWSER_LOADING_CHANGED, (payload: any) => {
         const key = `${payload?.storeId || ''}:${payload?.tabId || ''}`
@@ -317,6 +348,10 @@ export const useWorkspaceStore = defineStore('workspace', {
         if (this.displayedStoreId === payload.storeId && (known || payload.state !== 'progressing')) {
           void this.refreshDownloads()
         }
+        // 下载面板正开着时，状态变化（完成/中断/取消）也要让它跟上；progressing 太密，跳过
+        if (payload.state !== 'progressing' && this.allDownloads.some(row => row.id === payload.id)) {
+          void this.refreshAllDownloads()
+        }
         // 终态且不是完成 → 失败必须让用户看见（此前 done 只写库，界面上什么都没有）
         if (payload.state === 'interrupted' || payload.state === 'cancelled') {
           const name = (this.downloads.find(d => d.id === payload.id) as any)?.fileName || '文件'
@@ -348,6 +383,21 @@ export const useWorkspaceStore = defineStore('workspace', {
         this.appLocked = !!ev?.locked
         if (this.appLocked) this.toast('应用已锁定', 'info')
       })
+      // ---- 站点权限询问（摄像头/麦克风、通知）----
+      // 放在 store 而不是弹窗组件里：store 的订阅在 app 启动时只挂一次，且已有 off() 登记；
+      // 组件重挂/热更新都不会丢监听，弹窗只负责渲染。
+      on(EVENT_CHANNELS.PERMISSION_REQUEST, (payload: any) => {
+        if (!payload?.requestId) return
+        if (this.permissionQueue.some(item => item.requestId === payload.requestId)) return
+        // 锁屏时没人能确认：直接按拒绝答复，不把弹窗压在锁屏上
+        if (this.appLocked) { void this.respondPermission(payload.requestId, false, false); return }
+        this.permissionQueue = [...this.permissionQueue, payload]
+      })
+      on(EVENT_CHANNELS.PERMISSION_REQUEST_CLOSED, (payload: any) => {
+        const requestId = payload?.requestId
+        if (!requestId) return
+        this.permissionQueue = this.permissionQueue.filter(item => item.requestId !== requestId)
+      })
       on(EVENT_CHANNELS.PROXY_HEALTH_CHANGED, (ev: any) => {
         this.proxyEpoch++
         if (ev?.status === 'error') {
@@ -365,6 +415,117 @@ export const useWorkspaceStore = defineStore('workspace', {
       }
       eventHandlers = []
       eventsSubscribed = false
+    },
+
+    /**
+     * 答复一次站点权限询问。
+     *
+     * 先把卡片从队列移除再发 IPC：即使主进程已经超时收口（accepted:false），界面也不会留一张
+     * 点不动的卡片。remember 由调用方传入（弹窗里的"记住我的选择"）。
+     */
+    async respondPermission(requestId: string, allow: boolean, remember: boolean) {
+      this.permissionQueue = this.permissionQueue.filter(item => item.requestId !== requestId)
+      try {
+        await window.shopilot.permissions.respond({ requestId, allow, remember })
+      } catch { /* 主进程已按超时拒绝：界面不需要再报错 */ }
+    },
+
+
+    /**
+     * 读取当前店铺已记住的站点权限（站点安全面板）。
+     *
+     * 与收藏/历史同样的迟到应答保护：请求期间切了店铺，迟到的结果不能覆盖当前店铺的列表。
+     */
+    async refreshSitePermissions() {
+      const sid = this.displayedStoreId || null
+      if (!sid) { this.sitePermissions = []; this.sitePermissionsStoreId = null; return }
+      this.sitePermissionsLoading = true
+      try {
+        const res = await window.shopilot.permissions.list(sid)
+        if ((this.displayedStoreId || null) !== sid) return
+        if (!res.ok) { this.toast('读取站点权限失败: ' + res.error.message, 'error'); return }
+        this.sitePermissions = res.data?.items || []
+        this.sitePermissionsStoreId = sid
+      } catch (err: any) {
+        this.toast('读取站点权限失败: ' + (err?.message || '未知错误'), 'error')
+      } finally {
+        if ((this.displayedStoreId || null) === sid) this.sitePermissionsLoading = false
+      }
+    },
+
+    /**
+     * 移除已记住的权限记录。
+     *
+     * 不做乐观更新：主进程回报的 removed 才是真删了几条（origin/permission 组合写错时可能是 0），
+     * 因此统一按重新读取的结果刷新列表，界面不自己猜。
+     */
+    async forgetSitePermission(input: { origin?: string; permission?: string }): Promise<number> {
+      const sid = this.displayedStoreId
+      if (!sid) return 0
+      try {
+        const res = await window.shopilot.permissions.forget({ storeId: sid, ...input })
+        if (!res.ok) { this.toast('移除权限记录失败: ' + res.error.message, 'error'); return 0 }
+        await this.refreshSitePermissions()
+        return res.data?.removed || 0
+      } catch (err: any) {
+        this.toast('移除权限记录失败: ' + (err?.message || '未知错误'), 'error')
+        return 0
+      }
+    },
+
+    /**
+     * 读一份本地 PDF 供应用内预览：路径白名单与体积上限都在主进程，渲染层只拿字节。
+     *
+     * 返回 null 表示没读到（原因已经 toast 过）：调用方不要自己再编一句失败文案。
+     */
+    async readPdfPreview(input: { downloadId?: string; filePath?: string }): Promise<{ fileName: string; data: string } | null> {
+      const sid = this.displayedStoreId
+      if (!sid) { this.toast('先选择店铺再预览 PDF', 'info'); return null }
+      try {
+        const res = await window.shopilot.browser.previewPdf({ storeId: sid, ...input })
+        if (!res.ok) { this.toast('预览 PDF 失败：' + res.error.message, 'error'); return null }
+        return { fileName: res.data.fileName, data: res.data.data }
+      } catch (err: any) {
+        this.toast('预览 PDF 失败：' + (err?.message || '未知错误'), 'error')
+        return null
+      }
+    },
+    /**
+     * 清除"本站数据"：只针对一个 origin 的 Cookie / 本地存储 / 缓存。
+     *
+     * 不走整店清理：整店清理会连会话快照一起重拍，属于"换环境"级操作；
+     * 这里只解决"这个站点的登录态/本地状态脏了"。
+     */
+    async clearOriginData(origin: string): Promise<boolean> {
+      const sid = this.displayedStoreId
+      if (!sid || !origin) return false
+      try {
+        const res = await window.shopilot.browser.clearData(sid, ['cookies', 'localStorage', 'cache'], origin)
+        if (!res.ok) { this.toast('清除本站数据失败: ' + res.error.message, 'error'); return false }
+        return true
+      } catch (err: any) {
+        this.toast('清除本站数据失败: ' + (err?.message || '未知错误'), 'error')
+        return false
+      }
+    },
+    /** 读取地址栏搜索引擎（脏值回落默认，不因设置损坏让地址栏搜不了） */
+    async loadSearchEngine() {
+      try {
+        const res = await window.shopilot.settings.get('browser.searchEngine')
+        if (res.ok) this.searchEngine = normalizeSearchEngineKey(res.data?.value)
+      } catch { /* 读取失败保持默认 */ }
+    },
+
+    /** 切换搜索引擎：先乐观更新界面，写失败再回退并提示 */
+    async setSearchEngine(key: string) {
+      const next = normalizeSearchEngineKey(key)
+      const previous = this.searchEngine
+      this.searchEngine = next
+      const res = await window.shopilot.settings.set('browser.searchEngine', next)
+      if (!res.ok) {
+        this.searchEngine = previous
+        this.toast('保存搜索引擎失败: ' + res.error.message, 'error')
+      }
     },
 
     async refreshSecurity() {
@@ -412,6 +573,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     async init() {
       this.subscribeEvents()
       try {
+        await this.loadSearchEngine()
         await this.refreshSecurity()
         await this.refreshStores()
         await this.syncCustomerMonitorState()
@@ -453,7 +615,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (displayed && this.stores.some(s => s.id === displayed)) {
         this.displayedStoreId = displayed
         this.selectedStoreId = displayed
-        await Promise.all([this.refreshBookmarks(), this.refreshDownloads()])
+        await Promise.all([this.refreshBookmarks(), this.refreshDownloads(), this.refreshHistory()])
       }
     },
 
@@ -501,8 +663,116 @@ export const useWorkspaceStore = defineStore('workspace', {
       return true
     },
 
+    /**
+     * 读取当前店铺的浏览历史（最近 200 条）。
+     *
+     * 与收藏同样的迟到应答保护：请求期间切了店铺，迟到的结果不能覆盖当前店铺的列表。
+     */
+    async refreshHistory(query = '') {
+      const sid = this.displayedStoreId || null
+      const res = await window.shopilot.history.list({ ...(sid ? { storeId: sid } : {}), ...(query ? { query } : {}), limit: 200 })
+      if (!res.ok) return
+      if ((this.displayedStoreId || null) !== sid) return
+      this.historyStoreId = sid
+      this.history = res.data.items
+    },
+
+    /** 删除单条历史 */
+    async removeHistory(id: string) {
+      const res = await window.shopilot.history.remove(id)
+      if (!res.ok) { this.toast('删除历史失败: ' + res.error.message, 'error'); return }
+      this.history = this.history.filter(item => item.id !== id)
+    },
+
+    /** 清空当前店铺的浏览历史 */
+    async clearHistory() {
+      const sid = this.displayedStoreId || undefined
+      const res = await window.shopilot.history.clear(sid)
+      if (!res.ok) { this.toast('清空历史失败: ' + res.error.message, 'error'); return }
+      this.history = []
+      this.toast(res.data.cleared ? `已清空 ${res.data.cleared} 条浏览历史` : '当前店铺没有浏览历史', 'info')
+    },
+
+
+    /**
+     * 读取下载全局视图（跨店铺）。筛选条件用请求参数而不是本地过滤：
+     * 记录可能有几千条，本地全量拉回来再筛既慢又容易和"最多 500 条"的上限打架。
+     */
+    async refreshAllDownloads(): Promise<void> {
+      this.allDownloadsLoading = true
+      try {
+        const res = await window.shopilot.download.listAll({
+          ...(this.downloadFilterStoreId ? { storeId: this.downloadFilterStoreId } : {}),
+          ...(this.downloadFilterGroup === 'all' ? {} : { group: this.downloadFilterGroup }),
+          ...(this.downloadQuery.trim() ? { query: this.downloadQuery.trim() } : {}),
+          limit: 500
+        })
+        if (!res.ok) { this.allDownloadsError = res.error?.message || '读取下载记录失败'; return }
+        this.allDownloads = res.data?.items || []
+        this.allDownloadsError = ''
+      } catch (err: any) {
+        this.allDownloadsError = err?.message || '读取下载记录失败'
+      } finally {
+        this.allDownloadsLoading = false
+      }
+    },
+
+    /** 从列表里移除一条记录（不删文件）；成功后按当前筛选重读，界面不自己猜结果 */
+    async removeDownloadRecord(downloadId: string): Promise<boolean> {
+      try {
+        const res = await window.shopilot.download.remove(downloadId)
+        if (!res.ok) { this.toast('移除下载记录失败: ' + res.error.message, 'error'); return false }
+        await this.refreshAllDownloads()
+        return res.data?.deleted === true
+      } catch (err: any) {
+        this.toast('移除下载记录失败: ' + (err?.message || '未知错误'), 'error')
+        return false
+      }
+    },
+
+    /** 清空已结束的下载记录（进行中的由主进程挡住，这里也提示清楚） */
+    async clearDownloadRecords(): Promise<number> {
+      try {
+        const res = await window.shopilot.download.clear({
+          ...(this.downloadFilterStoreId ? { storeId: this.downloadFilterStoreId } : {}),
+          ...(this.downloadFilterGroup === 'all' ? {} : (this.downloadFilterGroup === 'active' ? {} : { group: this.downloadFilterGroup }))
+        })
+        if (!res.ok) { this.toast('清空下载记录失败: ' + res.error.message, 'error'); return 0 }
+        const cleared = res.data?.cleared || 0
+        await Promise.all([this.refreshAllDownloads(), this.refreshDownloads()])
+        return cleared
+      } catch (err: any) {
+        this.toast('清空下载记录失败: ' + (err?.message || '未知错误'), 'error')
+        return 0
+      }
+    },
+
+    /**
+     * 读取书签全局视图（跨店铺）。筛选走请求参数：书签可能上千条，
+     * 本地全量拉回来再筛既慢，也容易和"只看某家店"的分页语义打架。
+     */
+    async refreshAllBookmarks(): Promise<void> {
+      this.allBookmarksLoading = true
+      try {
+        const res = await window.shopilot.bookmark.listAll({
+          ...(this.bookmarkFilterStoreId ? { storeId: this.bookmarkFilterStoreId } : {}),
+          ...(this.bookmarkQuery.trim() ? { query: this.bookmarkQuery.trim() } : {})
+        })
+        if (!res.ok) { this.allBookmarksError = res.error?.message || '读取书签失败'; return }
+        this.allBookmarks = res.data?.items || []
+        this.allBookmarkFolders = res.data?.folders || []
+        this.allBookmarksError = ''
+      } catch (err: any) {
+        this.allBookmarksError = err?.message || '读取书签失败'
+      } finally {
+        this.allBookmarksLoading = false
+      }
+    },
     async refreshBookmarks() {
       const sid = this.displayedStoreId || null
+      // 文件夹与书签一起读：分组渲染要用两者的同一份快照，分两次读会出现"书签在、文件夹还没到"
+      const foldersRes = await window.shopilot.bookmark.folderList(sid || undefined)
+      if (foldersRes.ok && (this.displayedStoreId || null) === sid) this.bookmarkFolders = foldersRes.data
       const res = await window.shopilot.bookmark.list(sid || undefined)
       // 请求期间可能已经切到别的店铺：迟到的应答不能覆盖当前店铺的收藏
       if (this.displayedStoreId !== sid) return
@@ -558,7 +828,7 @@ export const useWorkspaceStore = defineStore('workspace', {
         this.toast('切换店铺失败: ' + res.error.message, 'error')
         return
       }
-      await Promise.all([this.refreshBookmarks(), this.refreshDownloads()])
+      await Promise.all([this.refreshBookmarks(), this.refreshDownloads(), this.refreshHistory()])
     },
 
     async openStore(storeId: string) {
@@ -572,7 +842,7 @@ export const useWorkspaceStore = defineStore('workspace', {
           // 主进程同时会写 last_active_at，这里先本地更新，侧栏/卡片的「最近使用」无需等刷新
           const store = this.stores.find(item => item.id === storeId)
           if (store) store.lastActiveAt = Date.now()
-          await Promise.all([this.refreshBookmarks(), this.refreshDownloads()])
+          await Promise.all([this.refreshBookmarks(), this.refreshDownloads(), this.refreshHistory()])
         } else {
           this.toast('打开店铺浏览器失败: ' + res.error.message, 'error')
         }
@@ -647,6 +917,41 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (!res.ok) this.toast('固定标签页失败: ' + res.error.message, 'error')
     },
 
+    /** 编辑书签（标题/网址/所属文件夹）；成功后重新拉一次列表，保证顺序与分组一致 */
+    async updateBookmark(bookmarkId: string, patch: { title?: string; url?: string; folderId?: string | null }) {
+      const res = await window.shopilot.bookmark.update({ bookmarkId, ...patch })
+      if (!res.ok) { this.toast('保存收藏失败: ' + res.error.message, 'error'); return }
+      await this.refreshBookmarks()
+    },
+
+    async createBookmarkFolder(name: string) {
+      const sid = this.displayedStoreId || undefined
+      const res = await window.shopilot.bookmark.folderCreate({ ...(sid ? { storeId: sid } : {}), name })
+      if (!res.ok) { this.toast('新建文件夹失败: ' + res.error.message, 'error'); return }
+      await this.refreshBookmarks()
+    },
+
+    async renameBookmarkFolder(folderId: string, name: string) {
+      const res = await window.shopilot.bookmark.folderRename(folderId, name)
+      if (!res.ok || !res.data.renamed) { this.toast('重命名文件夹失败', 'error'); return }
+      await this.refreshBookmarks()
+    },
+
+    /** 删除文件夹：里面的收藏会回到根级，不连带删除 */
+    async deleteBookmarkFolder(folderId: string) {
+      const res = await window.shopilot.bookmark.folderDelete(folderId)
+      if (!res.ok) { this.toast('删除文件夹失败: ' + res.error.message, 'error'); return }
+      await this.refreshBookmarks()
+      this.toast('文件夹已删除，里面的收藏回到根级', 'info')
+    },
+
+    /** 标签页静音（Chrome 的标签音频静音）：只影响该标签页的页面音频，不持久化 */
+    async setTabMuted(tabId: string, muted: boolean) {
+      if (!this.displayedStoreId) return
+      const res = await window.shopilot.browser.tab.setMuted(this.displayedStoreId, tabId, muted)
+      if (!res.ok) this.toast('设置标签静音失败: ' + res.error.message, 'error')
+    },
+
     /** 标签页重排：按传入顺序写 orderIndex（未传入的由主进程排在后面） */
     async reorderTabs(orderedTabIds: string[]) {
       if (!this.displayedStoreId) return
@@ -696,7 +1001,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     /**
-     * 设置店铺的营业执照（发票中心 / 新建店铺共用）。
+     * 设置店铺的营业执照（店铺管理与新建店铺共用）。
      * 把主进程的**字段级**校验消息带回来（如信用代码位数不对），界面才能说清是哪儿填错了；
      * 失败时**不**改本地列表：主体归属错一个公司就是开错票，宁可让人重试。
      */

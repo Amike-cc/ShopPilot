@@ -12,7 +12,6 @@ import * as ProxyManager from '../browser/proxy-manager'
 import * as BackupManager from '../services/backup-manager'
 import * as ShopSessionManager from '../browser/shop-session-manager'
 import * as TaskRunner from '../tasks/task-runner'
-import { runWithSalesMetricsSchedulerHeld } from '../sales-metrics/sales-metrics-scheduler'
 import { emitToRenderer } from '../browser/window-manager'
 import { randomUUID } from 'crypto'
 import { z } from 'zod'
@@ -62,7 +61,6 @@ function sessionStatusError(errObj: any, requestId: string): IPCResult {
 function backupError(errObj: any, requestId: string): IPCResult {
   const msg = String(errObj?.message || errObj)
   if (msg.includes('BACKUP_RESTORE_BUSY')) return err(ERROR_CODES.INVALID_ARGUMENT.code, '已有恢复操作正在进行，请稍候再试', requestId)
-  if (msg.includes('SALES_METRICS_BUSY')) return err(ERROR_CODES.INVALID_ARGUMENT.code, '经营数据正在采集，请等本轮采集结束后再恢复备份', requestId)
   if (msg.includes('BACKUP_PATH_UNSAFE')) return err(ERROR_CODES.INVALID_ARGUMENT.code, '备份路径不安全，已拒绝操作', requestId)
   if (msg.includes('BACKUP_CHECKSUM_FAILED')) return err(ERROR_CODES.BACKUP_CHECKSUM_FAILED.code, ERROR_CODES.BACKUP_CHECKSUM_FAILED.message, requestId)
   if (msg.includes('BACKUP_NOT_FOUND')) return err(ERROR_CODES.BACKUP_CHECKSUM_FAILED.code, '备份不存在或文件缺失', requestId)
@@ -231,9 +229,7 @@ export function registerProxyAndBackupHandlers(): void {
       if (TaskRunner.listLiveRuns().length > 0) {
         return err('BACKUP_RESTORE_BUSY', '有任务正在运行，请先停止该任务或等它结束后再恢复备份', requestId)
       }
-      // 经营采集同样不能在换库瞬间进行；换库结束后调度器必须回到原来的运行状态
-      // （此前在这里 stopSalesMetricsScheduler() 之后从不重启，恢复备份后采集一直停摆）。
-      return ok(await runWithSalesMetricsSchedulerHeld(() => BackupManager.restoreBackup(input.backupId)), requestId)
+      return ok(await BackupManager.restoreBackup(input.backupId), requestId)
     } catch (e: any) {
       return backupError(e, requestId)
     }

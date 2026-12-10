@@ -170,7 +170,7 @@ async function main() {
     check('平台入口页展示四个平台首页、输入可用', entryShape.rows === 4 && entryShape.groups[0] && entryShape.names.join(',') === '拼多多,微信小店,快手小店,抖店' && !entryShape.disabled, JSON.stringify(entryShape))
     await openSettings('ai')
     const aiShape = await cdp.eval(`return {cards:[...document.querySelectorAll('.ai-config-card')].map(x=>x.dataset.test), endpoint:document.querySelector('[data-test="ai-endpoint"]')?.value, keyType:document.querySelector('[data-test="ai-key"]')?.type, overflow:document.querySelector('[data-test="settings-ai"]')?.scrollWidth>document.querySelector('[data-test="settings-ai"]')?.clientWidth+1}`)
-    check('AI 配置页以两张独立卡片加载', aiShape.cards.join(',') === 'text-ai-config,image-ai-config' && aiShape.keyType === 'password' && aiShape.overflow === false, JSON.stringify(aiShape))
+    check('AI 配置页以文本卡片加载', aiShape.cards.join(',') === 'text-ai-config' && aiShape.keyType === 'password' && aiShape.overflow === false, JSON.stringify(aiShape))
 
     const textEndpoint = `${fixtureBase}/v1`
     await setInput('[data-test="ai-endpoint"]', textEndpoint)
@@ -196,7 +196,7 @@ async function main() {
     fixture.setChatFailure(true)
     await clickAndWait('[data-test="ai-test"]')
     const failedTextTest = await cdp.eval(`return {message:document.querySelector('[data-test="ai-msg"]')?.textContent||'',summary:document.querySelector('[data-test="ai-config-summary"] strong')?.textContent.trim()||'',textStatus:document.querySelector('[data-test="ai-config-summary"] .ai-summary-status em')?.textContent.trim()||''}`)
-    check('文本接口失败时摘要只表示配置完整度', /连接失败/.test(failedTextTest.message) && failedTextTest.summary === '已完成 1/2 套 AI 配置' && failedTextTest.textStatus === '已配置', JSON.stringify(failedTextTest))
+    check('文本接口失败时摘要只表示配置完整度', /连接失败/.test(failedTextTest.message) && failedTextTest.summary === '文本 AI 配置完整' && failedTextTest.textStatus === '已配置', JSON.stringify(failedTextTest))
     fixture.setChatFailure(false)
     await cdp.eval(`document.querySelector('[data-test="ai-key-clear"]')?.click(); await new Promise(r=>setTimeout(r,300)); document.querySelector('[data-test="ai-key-clear-confirm"]')?.click(); await new Promise(r=>setTimeout(r,500)); return true`)
     const textCleared = await cdp.eval(`return (await window.shopilot.ai.configGet()).data.hasKey`)
@@ -210,22 +210,6 @@ async function main() {
     const badTimeout = await cdp.eval(`return document.querySelector('[data-test="ai-msg"]')?.textContent||''`)
     check('文本 AI 拒绝超时范围错误并不发起保存', /超时值无效/.test(badTimeout), badTimeout)
 
-    await setInput('[data-test="image-ai-endpoint"]', `${fixtureBase}/v1/images/generations`)
-    await setInput('[data-test="image-ai-model"]', 'fixture-image')
-    // 生图超时输入框单位是秒（60000ms → 60 秒）；旧脚本按毫秒填 60000 会被判越界。
-    await setInput('[data-test="image-ai-config"] input[type="number"]', '60')
-    await setInput('[data-test="image-ai-config"] input[type="password"]', 'fixture-image-key')
-    await clickAndWait('[data-test="image-ai-save"]')
-    const imageConfig = await cdp.eval(`return await window.shopilot.ai.configGet()`)
-    check('生图 AI 独立保存端点、模型和 Key', imageConfig.ok && imageConfig.data.imageEndpoint === `${fixtureBase}/v1/images/generations` && imageConfig.data.hasImageKey === true && imageConfig.data.endpoint === textEndpoint, JSON.stringify(imageConfig.data))
-    await clickAndWait('[data-test="image-ai-models-btn"]')
-    const imageModels = await cdp.eval(`return {options:[...document.querySelectorAll('[data-test="image-ai-config"] .image-model-picker option')].map(x=>x.value), msg:document.querySelector('[data-test="image-ai-config"] .settings-note.ok')?.textContent||''}`)
-    check('生图 AI 获取模型列表', imageModels.options.includes('fixture-image') && /已获取/.test(imageModels.msg), JSON.stringify(imageModels))
-    await clickAndWait('[data-test="image-ai-test"]')
-    const imageMsg = await cdp.eval(`return document.querySelector('[data-test="image-ai-config"] .settings-note.ok')?.textContent||''`)
-    check('生图 AI 只读测试连接成功', /生图接口可用/.test(imageMsg), imageMsg)
-    await cdp.eval(`document.querySelector('[data-test="image-ai-clear-key"]')?.click(); await new Promise(r=>setTimeout(r,300)); document.querySelector('[data-test="image-ai-clear-key-confirm"]')?.click(); await new Promise(r=>setTimeout(r,450)); return true`)
-    check('生图 AI Key 可清除', (await cdp.eval(`return (await window.shopilot.ai.configGet()).data.hasImageKey`)) === false)
     check('AI fixture 请求覆盖模型列表和文本测试', fixture.stats().modelsRequests >= 2 && fixture.stats().chatRequests >= 2, JSON.stringify(fixture.stats()))
 
     // AI 卡片里未保存的草稿会触发切页确认（阻塞式弹窗）；先显式放弃草稿。

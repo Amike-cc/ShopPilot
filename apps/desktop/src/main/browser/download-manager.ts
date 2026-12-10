@@ -3,11 +3,12 @@
  * §5.9 downloads 表
  */
 
+import type Database from 'better-sqlite3'
 import { getDatabase } from '../db/database'
 import { BrowserWindow, shell, type DownloadItem } from 'electron'
 import { existsSync } from 'fs'
 import { EVENT_CHANNELS } from '@shared/contracts/ipc'
-import { isTerminalDownloadState } from '@shared/browser-tools'
+import { DOWNLOAD_STATE_GROUPS, isTerminalDownloadState, type DownloadStateGroup } from '@shared/browser-tools'
 
 /** 店铺级进行中下载计数。数据库状态用于历史展示，内存计数用于生命周期回收门禁。 */
 const activeDownloadsByStore = new Map<string, number>()
@@ -112,6 +113,89 @@ export function listDownloads(storeId: string, limit?: number): Download[] {
   }))
 }
 
+
+export interface DownloadWithStore extends Download {
+  /** LEFT JOIN：店铺被彻底删除后记录仍在（历史下载不该凭空消失），此时为 null */
+  storeName: string | null
+  storePlatform: string | null
+}
+
+export interface DownloadQuery {
+  storeId?: string
+  group?: DownloadStateGroup
+  /** 关键词：同时匹配文件名与来源页地址 */
+  query?: string
+  limit?: number
+}
+
+/**
+ * 全店铺下载记录（下载全局视图）。
+ *
+ * 与 listDownloads 的区别：那个是"当前店铺最近 N 条"，给工具栏浮层用；
+ * 这个跨店并按状态/关键词筛，给右侧栏的下载面板用。
+ */
+export function listAllDownloads(filter: DownloadQuery = {}, database: Database.Database = getDatabase()): DownloadWithStore[] {
+  const db = database
+  const clauses: string[] = []
+  const params: Array<string | number> = []
+  if (filter.storeId) { clauses.push('d.store_id = ?'); params.push(filter.storeId) }
+  if (filter.group) {
+    const states = DOWNLOAD_STATE_GROUPS[filter.group]
+    if (!states.length) return []
+    clauses.push(`d.state IN (${states.map(() => '?').join(',')})`)
+    params.push(...states)
+  }
+  const keyword = String(filter.query ?? '').trim()
+  if (keyword) {
+    clauses.push("(d.file_name LIKE ? OR IFNULL(d.page_url, '') LIKE ?)")
+    params.push(`%${keyword}%`, `%${keyword}%`)
+  }
+  const limit = Math.min(500, Math.max(1, Math.floor(Number(filter.limit ?? 200)) || 200))
+  const where = clauses.length ? 'WHERE ' + clauses.join(' AND ') : ''
+  const rows = db.prepare(`
+    SELECT d.*, s.name AS store_name, s.platform AS store_platform
+    FROM downloads d LEFT JOIN stores s ON s.id = d.store_id
+    ${where}
+    ORDER BY d.created_at DESC
+    LIMIT ?
+  `).all(...params, limit) as Array<Record<string, unknown>>
+  return rows.map(row => ({
+    id: String(row.id),
+    storeId: String(row.store_id),
+    pageUrl: row.page_url == null ? null : String(row.page_url),
+    fileName: String(row.file_name),
+    filePath: String(row.file_path),
+    sizeBytes: row.size_bytes == null ? null : Number(row.size_bytes),
+    state: String(row.state),
+    createdAt: Number(row.created_at) || 0,
+    completedAt: row.completed_at == null ? null : Number(row.completed_at),
+    storeName: row.store_name == null ? null : String(row.store_name),
+    storePlatform: row.store_platform == null ? null : String(row.store_platform)
+  }))
+}
+
+/**
+ * 清空下载记录（不删文件），默认只清"已结束"的。
+ *
+ * 为什么绝不清进行中的：记录一删，面板上就再也没有入口去暂停/取消那个 DownloadItem，
+ * 文件会继续落盘而用户以为已经被取消。
+ */
+export function clearDownloadRecords(filter: { storeId?: string; group?: DownloadStateGroup } = {}, database: Database.Database = getDatabase()): number {
+  if (filter.group === 'active') return 0
+  const db = database
+  const clauses: string[] = []
+  const params: string[] = []
+  if (filter.storeId) { clauses.push('store_id = ?'); params.push(filter.storeId) }
+  const states = filter.group ? [...DOWNLOAD_STATE_GROUPS[filter.group]] : [...DOWNLOAD_STATE_GROUPS.done, ...DOWNLOAD_STATE_GROUPS.failed]
+  if (!states.length) return 0
+  clauses.push(`state IN (${states.map(() => '?').join(',')})`)
+  params.push(...states)
+  const where = clauses.join(' AND ')
+  const rows = db.prepare(`SELECT id FROM downloads WHERE ${where}`).all(...params) as Array<{ id: string }>
+  const info = db.prepare(`DELETE FROM downloads WHERE ${where}`).run(...params)
+  for (const row of rows) finishActiveDownload(String(row.id))
+  return Number(info.changes) || 0
+}
 /**
  * 在文件夹中显示下载文件 - §6.2
  * @returns 'shown' | 'missing' | 'not-found'：文件已被移动/删除时如实回报，

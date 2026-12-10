@@ -57,6 +57,7 @@
           >
             <span v-if="tab.isPinned" class="browser-tab-pin" aria-hidden="true">●</span>
             <span v-if="tab.loading" class="browser-tab-spinner" aria-hidden="true"></span>
+            <span v-if="tab.muted" class="browser-tab-muted" title="已静音" aria-label="已静音"><AppIcon name="volume-off" :size="12" /></span>
             <span class="chrome-tab-favicon" :style="{ background: store ? platformColor(store.platform) : '#6d4aff' }">{{ store ? store.name.slice(0, 1) : 'S' }}</span>
             <span class="browser-tab-title" :title="tab.title || tab.url">{{ tab.title || '新标签页' }}</span>
             <span class="browser-tab-close" title="关闭标签页" @click.stop="ws.closeTab(tab.id)"><AppIcon name="close" :size="12" /></span>
@@ -211,6 +212,14 @@
           </span>
           <span v-if="!appActive" class="csp-secure"><AppIcon name="lock" :size="12" />独立会话</span>
         </div>
+        <div class="csp-conn" :class="connection.kind" data-test="site-connection">
+          <AppIcon :name="connection.secure ? 'lock' : (connection.kind === 'insecure' ? 'alert' : 'info')" :size="14" />
+          <span class="csp-conn-copy">
+            <b data-test="site-connection-label">{{ connection.label }}</b>
+            <small>{{ connection.detail }}</small>
+          </span>
+          <span v-if="connectionHost" class="csp-conn-host" :title="connection.origin || ''">{{ connectionHost }}</span>
+        </div>
         <dl class="csp-grid">
           <template v-if="!appActive && store">
             <dt>会话分区</dt><dd :title="`persist:store_${store.id}`">persist:store_{{ store.id.slice(0, 12) }}…</dd>
@@ -222,10 +231,46 @@
             <dt>说明</dt><dd>应用页签与店铺页面共享同一窗口，不访问第三方站点</dd>
           </template>
         </dl>
+        <template v-if="!appActive && store">
+          <div class="csp-sec" data-test="site-permissions">
+            <div class="csp-sec-head">
+              <span>本站权限</span>
+              <span v-if="originPermissions.length" class="csp-sec-count">{{ originPermissions.length }} 条</span>
+            </div>
+            <div v-if="ws.sitePermissionsLoading && !originPermissions.length" class="csp-sec-empty">正在读取权限记录…</div>
+            <div v-else-if="!originPermissions.length" class="csp-sec-empty" data-test="site-permissions-empty">本站没有权限记录。摄像头/麦克风会先弹窗询问，允许并记住后才记在这里。</div>
+            <ul v-else class="csp-perm-list">
+              <li v-for="row in originPermissions" :key="row.permission" class="csp-perm" data-test="site-permission-row">
+                <span class="csp-perm-name">{{ sitePermissionLabel(row.permission) }}</span>
+                <span class="csp-perm-badge" :class="row.decision">{{ sitePermissionDecisionLabel(row.decision) }}</span>
+                <button type="button" class="csp-perm-remove" :title="`移除「${sitePermissionLabel(row.permission)}」记录，下次访问会重新询问`" data-test="site-permission-remove" @click="removeSitePermission(row.permission)">移除</button>
+              </li>
+            </ul>
+            <div v-if="foreignPermissionCount" class="csp-sec-note">
+              另有 {{ foreignPermissionCount }} 条记录属于其它站点。
+              <button type="button" class="csp-link" data-test="site-permission-remove-all" @click="removeAllSitePermissions">全部移除</button>
+            </div>
+          </div>
+          <div class="csp-sec" data-test="site-data">
+            <div class="csp-sec-head"><span>本站数据</span></div>
+            <template v-if="clearDataConfirm">
+              <div class="csp-sec-note warn">清除后本站需要重新登录，页面上的本地状态也会丢失。</div>
+              <div class="csp-sec-btns">
+                <button type="button" class="csp-action danger" :disabled="clearingSiteData" data-test="site-clear-data-confirm" @click="confirmClearSiteData">{{ clearingSiteData ? '正在清除…' : '确认清除' }}</button>
+                <button type="button" class="csp-action" @click="clearDataConfirm = false">取消</button>
+              </div>
+            </template>
+            <template v-else>
+              <div class="csp-sec-btns">
+                <button type="button" class="csp-action" :disabled="!connection.origin" data-test="site-clear-data" @click="clearDataConfirm = true">{{ connectionHost ? `清除 ${connectionHost} 的数据…` : '清除本站数据（当前页没有站点）' }}</button>
+              </div>
+              <div class="csp-sec-note">Cookie、本地存储与缓存。权限记录不会随之删除。</div>
+            </template>
+          </div>
+        </template>
         <div class="csp-actions">
           <button v-if="!appActive" type="button" class="csp-action" @click="siteInfoOpen = false; openPanel('env')">环境与代理</button>
           <button v-if="!appActive" type="button" class="csp-action" @click="siteInfoOpen = false; emit('open-store-manager')">店铺管理</button>
-          <button v-if="!appActive" type="button" class="csp-action" @click="siteInfoOpen = false; emit('open-settings', 'security')">站点安全</button>
           <button type="button" class="csp-action" @click="siteInfoOpen = false">关闭</button>
         </div>
       </div>
@@ -275,8 +320,8 @@
                 <button
                   type="button"
                   class="cdb-main"
-                  :title="download.state === 'completed' ? `打开：${download.fileName || '未命名文件'}` : `在文件夹中显示：${download.fileName || '未命名文件'}`"
-                  @click="download.state === 'completed' ? openDownload(download.id) : showInFolder(download.id)"
+                  :title="download.state !== 'completed' ? `在文件夹中显示：${download.fileName || '未命名文件'}` : (isPdfDownload(download) ? `在应用内预览：${download.fileName || '未命名文件'}` : `打开：${download.fileName || '未命名文件'}`)"
+                  @click="openDownloadEntry(download)"
                 >
                   <span class="cdb-copy">
                     <strong :title="download.fileName">{{ download.fileName || '未命名文件' }}</strong>
@@ -292,12 +337,14 @@
                 </span>
                 <span v-else class="cdb-actions">
                   <button type="button" class="cdb-icon-action" data-test="download-bubble-folder" title="在文件夹中显示" aria-label="在文件夹中显示" @click="showInFolder(download.id)"><AppIcon name="folder" :size="14" /></button>
+                  <button v-if="download.state === 'completed' && isPdfDownload(download)" type="button" class="cdb-icon-action" data-test="download-preview-pdf" title="在应用内预览 PDF" aria-label="在应用内预览 PDF" @click="previewDownload(download)"><AppIcon name="file" :size="14" /></button>
                   <button v-if="download.state === 'completed'" type="button" class="cdb-icon-action" data-test="download-bubble-open" title="打开文件" aria-label="打开文件" @click="openDownload(download.id)"><AppIcon name="external" :size="14" /></button>
                 </span>
               </div>
             </div>
-            <footer v-if="latestCompletedDownload" class="cdb-foot">
-              <button type="button" @click="showInFolder(String(latestCompletedDownload?.id || ''))"><AppIcon name="folder" :size="13" />打开所在文件夹</button>
+            <footer class="cdb-foot">
+              <button type="button" data-test="downloads-open-panel" @click="openDownloadsPanel"><AppIcon name="download" :size="13" />查看全部下载</button>
+              <button v-if="latestCompletedDownload" type="button" @click="showInFolder(String(latestCompletedDownload?.id || ''))"><AppIcon name="folder" :size="13" />打开所在文件夹</button>
             </footer>
           </section>
         </div>
@@ -382,6 +429,9 @@
       <button type="button" class="browser-find-btn close" title="关闭（Esc）" aria-label="关闭查找" @click="closeFind">×</button>
     </div>
 
+    <!-- 页面加载进度：Chrome 在标签上转圈，这里再给一条内容区顶部的细进度条（长页面加载时有"还在动"的反馈） -->
+    <div v-if="pageLoading" class="browser-load-progress" data-test="browser-load-progress" role="progressbar" aria-label="页面加载中"></div>
+
     <div class="dashboard-browser-body">
       <div class="dashboard-browser-main">
         <div v-if="appActive" class="chrome-app-host" data-test="chrome-app-host">
@@ -400,7 +450,10 @@
             :data-tab-id="item.tabId"
             :aria-label="`${item.storeName} · ${item.tabTitle || '新标签页'}`"
             allowpopups
+            allowfullscreen
             @did-attach="handleWebviewAttach(item)"
+            @did-start-loading="onWebviewLoading(item, true)"
+            @did-stop-loading="onWebviewLoading(item, false)"
             @dom-ready="onWebviewDomReady(item)"
             @found-in-page="onFoundInPage"
             @did-fail-load="handleWebviewFailure(item, $event)"
@@ -463,17 +516,83 @@
           <div class="confirm-actions"><button type="button" class="confirm-allow" data-test="confirm-allow" @click="confirmRun(confirmation.runId, true)">允许</button><button type="button" class="confirm-deny" data-test="confirm-deny" @click="confirmRun(confirmation.runId, false)">拒绝</button></div>
         </div>
 
-        <div v-if="panel === 'bookmarks'" class="dashboard-browser-panel-body">
-          <div class="browser-panel-heading"><strong>收藏</strong><button type="button" @click="ws.refreshBookmarks()"><AppIcon name="refresh" :size="12" />刷新</button></div>
+        <div v-if="panel === 'bookmarks'" class="dashboard-browser-panel-body" data-test="bookmarks-panel">
+          <div class="browser-panel-heading">
+            <strong>收藏</strong>
+            <span class="history-head-actions">
+              <button type="button" data-test="bookmarks-open-page" @click="emit('navigate-app', 'bookmarks')">全部收藏</button>
+              <button type="button" data-test="bookmark-folder-new" @click="folderCreating = !folderCreating">新建文件夹</button>
+              <button type="button" @click="ws.refreshBookmarks()"><AppIcon name="refresh" :size="12" />刷新</button>
+            </span>
+          </div>
+          <div v-if="folderCreating" class="bookmark-folder-form" data-test="bookmark-folder-form">
+            <input v-model="folderNameDraft" maxlength="80" placeholder="文件夹名称" data-test="bookmark-folder-name" @keydown.enter.prevent="submitCreateFolder" />
+            <button type="button" class="mini-btn primary" data-test="bookmark-folder-save" :disabled="!folderNameDraft.trim()" @click="submitCreateFolder">保存</button>
+            <button type="button" class="mini-btn" @click="cancelCreateFolder">取消</button>
+          </div>
           <div v-if="entryRoutes.length" class="env-sec" data-test="entry-routes">
             <div class="env-h"><PlatformIcon :name="displayedPlatformName" :size="14" /><span class="entry-routes-title">{{ displayedPlatformName }} · 平台入口</span></div>
             <button v-for="route in entryRoutes" :key="route.url" type="button" class="browser-panel-row entry-route" data-test="entry-route" @click="ws.navigate(route.url)"><span class="browser-panel-row-copy"><strong class="row-main">{{ route.title }}</strong><small>{{ shortUrl(route.url) }}</small></span><span class="browser-panel-row-action"><AppIcon name="chevron-right" :size="14" /></span></button>
             <div class="env-note">平台入口由内置适配器提供，页面改版可能调整地址；失效可直接在下方自建收藏。</div>
           </div>
-          <div v-if="!ws.bookmarks.length" class="browser-panel-empty"><img class="browser-state-art" :src="bookmarksArt" alt="暂无收藏" /><span>暂无收藏</span></div>
-          <button v-for="bookmark in ws.bookmarks" :key="bookmark.id" type="button" class="browser-panel-row" @click="ws.navigate(bookmark.url)">
-            <span class="browser-panel-row-copy"><strong>{{ bookmark.title || bookmark.url }}</strong><small>{{ shortUrl(bookmark.url) }}</small></span>
-            <span class="browser-panel-row-action" title="删除收藏" @click.stop="removeBookmark(bookmark.id)"><img :src="deleteIcon" alt="" /></span>
+          <div v-if="!ws.bookmarks.length && !ws.bookmarkFolders.length" class="browser-panel-empty"><img class="browser-state-art" :src="bookmarksArt" alt="暂无收藏" /><span>暂无收藏</span></div>
+
+          <div v-for="group in bookmarkGroups" :key="group.id || 'root'" class="bookmark-group">
+            <div v-if="group.folder" class="bookmark-folder-head" data-test="bookmark-folder">
+              <AppIcon name="folder" :size="13" />
+              <template v-if="renamingFolderId === group.folder.id">
+                <input v-model="folderRenameDraft" maxlength="80" class="bookmark-folder-rename" data-test="bookmark-folder-rename-input" @keydown.enter.prevent="submitRenameFolder(group.folder.id)" />
+                <button type="button" class="mini-btn primary" data-test="bookmark-folder-rename-save" @click="submitRenameFolder(group.folder.id)">保存</button>
+                <button type="button" class="mini-btn" @click="renamingFolderId = null">取消</button>
+              </template>
+              <template v-else>
+                <strong>{{ group.folder.name }}</strong>
+                <span class="bookmark-folder-count">{{ group.items.length }}</span>
+                <span class="bookmark-folder-actions">
+                  <button type="button" data-test="bookmark-folder-rename" @click.stop="startRenameFolder(group.folder)">重命名</button>
+                  <button type="button" class="danger" data-test="bookmark-folder-delete" @click.stop="ws.deleteBookmarkFolder(group.folder.id)">删除</button>
+                </span>
+              </template>
+            </div>
+            <div v-if="group.folder && !group.items.length" class="env-note">空文件夹</div>
+            <template v-for="bookmark in group.items" :key="bookmark.id">
+              <div v-if="editingBookmarkId === bookmark.id" class="bookmark-edit" data-test="bookmark-edit-form">
+                <input v-model="bookmarkEditTitle" maxlength="300" placeholder="标题" data-test="bookmark-edit-title" />
+                <input v-model="bookmarkEditUrl" spellcheck="false" placeholder="网址（http/https）" data-test="bookmark-edit-url" />
+                <select v-model="bookmarkEditFolder" data-test="bookmark-edit-folder">
+                  <option value="">（根级）</option>
+                  <option v-for="folder in ws.bookmarkFolders" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
+                </select>
+                <div class="bookmark-edit-actions">
+                  <button type="button" class="mini-btn primary" data-test="bookmark-edit-save" @click="saveBookmarkEdit(bookmark)">保存</button>
+                  <button type="button" class="mini-btn" data-test="bookmark-edit-cancel" @click="editingBookmarkId = null">取消</button>
+                </div>
+              </div>
+              <div v-else class="browser-panel-row bookmark-row" data-test="bookmark-row" role="button" tabindex="0" @click="ws.navigate(bookmark.url)" @keydown.enter.prevent="ws.navigate(bookmark.url)">
+                <span class="browser-panel-row-copy"><strong>{{ bookmark.title || bookmark.url }}</strong><small>{{ shortUrl(bookmark.url) }}</small></span>
+                <span class="browser-panel-row-action" title="编辑收藏" @click.stop="startEditBookmark(bookmark)"><AppIcon name="settings" :size="13" /></span>
+                <span class="browser-panel-row-action danger" title="删除收藏" @click.stop="removeBookmark(bookmark.id)"><AppIcon name="close" :size="12" /></span>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <div v-else-if="panel === 'history'" class="dashboard-browser-panel-body panel-body history-body" data-test="history-panel">
+          <div class="browser-panel-heading">
+            <strong>历史</strong>
+            <span class="history-head-actions">
+              <button type="button" data-test="history-clear" :disabled="!ws.history.length" @click="ws.clearHistory()">清空</button>
+              <button type="button" @click="ws.refreshHistory()"><AppIcon name="refresh" :size="12" />刷新</button>
+            </span>
+          </div>
+          <input v-model="historyQuery" class="history-search" data-test="history-search" type="search" placeholder="搜索标题或网址" aria-label="搜索浏览历史" />
+          <div v-if="!filteredHistory.length" class="browser-panel-empty" data-test="history-empty"><span>{{ historyQuery ? '没有匹配的记录' : '暂无浏览记录' }}</span></div>
+          <button v-for="item in filteredHistory" :key="item.id" type="button" class="browser-panel-row" data-test="history-row" @click="ws.navigate(item.url)">
+            <span class="browser-panel-row-copy">
+              <strong>{{ item.title || item.url }}</strong>
+              <small>{{ shortUrl(item.url) }} · {{ formatHistoryTime(item.visitedAt) }}<template v-if="item.visitCount > 1"> · {{ item.visitCount }} 次</template></small>
+            </span>
+            <span class="browser-panel-row-action danger" title="删除这条记录" @click.stop="ws.removeHistory(item.id)"><AppIcon name="close" :size="12" /></span>
           </button>
         </div>
 
@@ -581,6 +700,7 @@
       <button type="button" role="menuitem" data-test="tabs-menu-close" @click="closeTabFromMenu">关闭标签页</button>
       <button type="button" role="menuitem" data-test="tabs-menu-duplicate" :disabled="!menuTarget || !menuTarget.url || menuTarget.url === 'about:blank'" @click="duplicateTabFromMenu">复制标签页</button>
       <button type="button" role="menuitem" data-test="tabs-menu-toggle-pin" :disabled="!menuTarget" @click="togglePinFromMenu">{{ pinMenuLabelText }}</button>
+      <button type="button" role="menuitem" data-test="tabs-menu-toggle-mute" :disabled="!menuTarget" @click="toggleMuteFromMenu">{{ menuTarget?.muted ? '取消静音' : '静音标签页' }}</button>
       <button type="button" role="menuitem" data-test="tabs-menu-close-others" :disabled="!menuOtherCount && !menuOtherIncludesPinned" @click="requestCloseOthers()">
         关闭其他标签页<span class="tabs-menu-count">{{ menuOtherIncludesPinned ? visibleTabs.length - 1 : menuOtherCount }}</span>
       </button>
@@ -618,6 +738,8 @@
         </div>
       </div>
     </div>
+
+    <PdfPreviewOverlay v-if="pdfPreview" :file-name="pdfPreview.fileName" :data="pdfPreview.data" @close="pdfPreview = null" />
   </section>
 </template>
 
@@ -625,6 +747,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import AgentDrawer from '../agent/AgentDrawer.vue'
+import PdfPreviewOverlay from './PdfPreviewOverlay.vue'
 import bookmarksArt from '../../assets/ui/browser/bookmarks.png'
 import networkArt from '../../assets/ui/browser/network.png'
 import securityLockIcon from '../../assets/generated/ui-icons/security-lock-gen.png'
@@ -647,12 +770,13 @@ import { BROWSER_VIEW_STATE_SENTENCE, classifyLoadFailure } from '@shared/view-s
 import { looksLikePlaceholderStoreName } from '@shared/store-name'
 import { platformHomeUrl } from '@shared/constants/platforms'
 // 页面内工具的口径（缩放档位 / 下载状态 / 查找计数）与主进程、单测同源
-import { canControlDownload, downloadStateLabel, formatFindProgress } from '@shared/browser-tools'
+import { canControlDownload, describeBrowserConnection, downloadStateLabel, formatFindProgress, formatHistoryTime, isPdfFileName, sitePermissionDecisionLabel, sitePermissionLabel } from '@shared/browser-tools'
 import { useBrowserTabs } from './use-browser-tabs'
 import type { TabInfo } from '../../env'
 
 import { useStoreWebviews, type OpenWebviewEntry, type ViewDiagnostic } from './use-store-webviews'
 import { resolveBrowserAddress } from './browser-address'
+import { resolveSearchEngine } from '@shared/search-engines'
 import { mergeWebviewOrder } from './webview-order'
 import { storeStatusLabel } from '@shared/enums/store-status'
 const emit = defineEmits<{
@@ -693,7 +817,7 @@ function onAddressFocus(event: FocusEvent): void {
 }
 interface OmniSuggestion {
   key: string
-  kind: 'store' | 'bookmark' | 'app' | 'url' | 'search'
+  kind: 'store' | 'bookmark' | 'history' | 'app' | 'url' | 'search'
   kindLabel: string
   label: string
   hint: string
@@ -710,14 +834,14 @@ const suggestions = computed<OmniSuggestion[]>(() => {
   const matches = (text: string): boolean => !lower || text.toLowerCase().includes(lower)
 
   if (query) {
-    const resolved = resolveBrowserAddress(query)
+    const resolved = resolveBrowserAddress(query, ws.searchEngine)
     if (resolved.kind === 'navigate' || resolved.kind === 'search') {
       list.push({
         key: `url:${resolved.url}`,
         kind: resolved.kind === 'search' ? 'search' : 'url',
         kindLabel: resolved.kind === 'search' ? '搜索' : '打开',
         label: resolved.kind === 'search' ? `搜索“${query}”` : resolved.url,
-        hint: resolved.kind === 'search' ? '在浏览器中搜索' : '在当前标签页打开',
+        hint: resolved.kind === 'search' ? `用${searchEngineLabel.value}搜索` : '在当前标签页打开',
         iconText: resolved.kind === 'search' ? '⌕' : '↗',
         color: resolved.kind === 'search' ? '#e8f0fe' : '#e6f4ea',
         url: resolved.url
@@ -753,6 +877,21 @@ const suggestions = computed<OmniSuggestion[]>(() => {
     })
   }
 
+  // 历史建议：只取最近 40 条参与匹配（够用且不让长历史拖慢输入）
+  for (const item of ws.history.slice(0, 40)) {
+    if (!matches(`${item.title || ''} ${item.url}`)) continue
+    list.push({
+      key: `history:${item.id}`,
+      kind: 'history',
+      kindLabel: '历史',
+      label: String(item.title || item.url),
+      hint: shortUrl(item.url),
+      iconText: '↺',
+      color: '#f1f3f4',
+      url: item.url
+    })
+  }
+
   for (const app of props.appTabs || []) {
     if (!matches(app.label)) continue
     list.push({
@@ -777,13 +916,63 @@ function runSuggestion(item: OmniSuggestion): void {
   void ws.navigate(item.url)
 }
 
-/** 站点信息弹层（点地址栏前的锁/平台图标）：会话分区、登录态、代理出口。 */
+/** 站点信息弹层（点地址栏前的锁/平台图标）：会话分区、登录态、代理出口、站点安全。 */
 const siteInfoOpen = ref(false)
 function toggleSiteInfo(): void {
   siteInfoOpen.value = !siteInfoOpen.value
   suggestionsOpen.value = false
-  if (siteInfoOpen.value) void refreshEnvironment()
+  clearDataConfirm.value = false
+  if (!siteInfoOpen.value) return
+  void refreshEnvironment()
+  // 权限记录只在打开面板时读：它很少变，没必要跟着每次导航刷新
+  void ws.refreshSitePermissions()
 }
+
+/* ---------------- 站点安全：连接协议 / 本站权限 / 清除本站数据 ---------------- */
+// 协议判断与主进程、单测同源（只讲协议事实，不猜证书主体）
+const connection = computed(() => describeBrowserConnection(props.appActive ? 'shopilot://workbench' : (ws.activeTab?.url || '')))
+const connectionHost = computed(() => {
+  const origin = connection.value.origin
+  if (!origin) return ''
+  try { return new URL(origin).host } catch { return origin }
+})
+/** 本站权限：只列当前 origin 的记录（同店不同站点是不同身份，混在一起会误删） */
+const originPermissions = computed(() => {
+  const origin = connection.value.origin
+  if (!origin) return []
+  return ws.sitePermissions.filter(row => row.origin === origin)
+})
+const foreignPermissionCount = computed(() => {
+  const origin = connection.value.origin
+  return ws.sitePermissions.filter(row => row.origin !== origin).length
+})
+const clearDataConfirm = ref(false)
+const clearingSiteData = ref(false)
+
+async function removeSitePermission(permission: string): Promise<void> {
+  const origin = connection.value.origin
+  if (!origin) return
+  const removed = await ws.forgetSitePermission({ origin, permission })
+  ws.toast(removed ? '已移除该权限记录，下次访问会重新询问' : '没有可移除的权限记录', removed ? 'success' : 'info')
+}
+async function removeAllSitePermissions(): Promise<void> {
+  const removed = await ws.forgetSitePermission({})
+  ws.toast(removed ? `已移除 ${removed} 条站点权限记录` : '没有可移除的权限记录', removed ? 'success' : 'info')
+}
+async function confirmClearSiteData(): Promise<void> {
+  const origin = connection.value.origin
+  if (!origin || clearingSiteData.value) return
+  clearingSiteData.value = true
+  const done = await ws.clearOriginData(origin)
+  clearingSiteData.value = false
+  clearDataConfirm.value = false
+  if (done) ws.toast(`已清除 ${connectionHost.value || origin} 的 Cookie、本地存储与缓存`, 'success')
+}
+// 切店铺后弹层可能还开着：旧店的记录不能留在新店的面板上
+watch(() => ws.displayedStoreId, () => {
+  clearDataConfirm.value = false
+  if (siteInfoOpen.value) void ws.refreshSitePermissions()
+})
 const siteProxyLabel = computed(() => {
   if (!store.value) return '—'
   if (!proxyBindId.value) return '直连'
@@ -803,7 +992,27 @@ function toggleDownloadBubble(): void {
   suggestionsOpen.value = false
   void ws.refreshDownloads()
 }
-function downloadPercent(download: { id?: string; state?: string }): number {
+/** PDF 走应用内预览（Chromium 内置查看器），其它类型仍交给系统默认程序 */
+function isPdfDownload(download: { fileName?: string }): boolean {
+  return isPdfFileName(download?.fileName)
+}
+/** 点下载条目：未完成 → 在文件夹中显示；PDF → 应用内预览；其它 → 系统打开 */
+function openDownloadEntry(download: { id?: string; state?: string; fileName?: string }): void {
+  if (download.state !== 'completed') { showInFolder(String(download.id || '')); return }
+  if (isPdfDownload(download)) { previewDownload(download); return }
+  openDownload(String(download.id || ''))
+}
+/** 应用内 PDF 预览：字节由主进程校验后取回，交给 PdfPreviewOverlay 用 pdfjs 自渲染 */
+const pdfPreview = ref<{ fileName: string; data: string } | null>(null)
+async function previewDownload(download: { id?: string }): Promise<void> {
+  const payload = await ws.readPdfPreview({ downloadId: String(download.id || '') })
+  if (payload) pdfPreview.value = payload
+}
+/** 下载浮层 → 「下载」页签：浮层只放最近 10 条，全量列表在内部页（chrome://downloads 同思路） */
+function openDownloadsPanel(): void {
+  downloadBubbleOpen.value = false
+  emit('navigate-app', 'downloads')
+}function downloadPercent(download: { id?: string; state?: string }): number {
   const progress = ws.downloadProgress[String(download.id || '')]
   if (progress && progress.totalBytes > 0) {
     return Math.min(100, Math.max(0, Math.round((progress.receivedBytes / progress.totalBytes) * 100)))
@@ -834,7 +1043,10 @@ async function chooseStore(storeId: string): Promise<void> {
 }
 function closeStoreMenuAnd(action: 'open-store-manager' | 'add-store'): void {
   storeMenuOpen.value = false
-  emit(action)
+  // defineEmits 的重载按事件名逐个声明，联合类型匹配不到单个重载（vue-tsc 会报错）；
+  // 这里显式分支，保证每个调用点都是字面量事件名。
+  if (action === 'add-store') emit('add-store')
+  else emit('open-store-manager')
 }
 /** 当前店铺内新开一个普通标签页（+ 默认打开 Chrome 新标签页，这个入口保留旧的高频动作）。 */
 function newStoreTab(): void {
@@ -870,7 +1082,7 @@ function onStoreMenuOutside(event: MouseEvent): void {
   if (!target?.closest('.chrome-tab-list-wrap')) tabListOpen.value = false
 }
 /** 点店铺页签时必须离开应用页签：否则 tab 激活了但内容区还停留在应用页。 */
-function onStoreTabClick(tab: { id: string }, event: MouseEvent): void {
+function onStoreTabClick(tab: TabInfo, event: MouseEvent): void {
   emit('navigate-browser')
   onTabClick(tab, event)
 }
@@ -903,6 +1115,7 @@ const {
   duplicateTabFromMenu,
   reopenClosedFromMenu,
   togglePinFromMenu,
+  toggleMuteFromMenu,
   onTabDragStart,
   onTabDrop,
   onTabDragEnd,
@@ -1020,6 +1233,14 @@ watch([() => ws.activeTab?.id, () => props.appActive, () => props.activeApp], ()
 })
 
 const store = computed(() => ws.stores.find(item => item.id === ws.displayedStoreId) || null)
+/** 当前活动 webview 自己上报的加载状态（webview 事件不经过主进程，最可靠） */
+const webviewLoading = ref(false)
+function onWebviewLoading(item: { storeId: string; tabId: string }, loading: boolean): void {
+  if (item.storeId !== ws.displayedStoreId || item.tabId !== ws.activeTab?.id) return
+  webviewLoading.value = loading
+}
+/** 当前店铺页在加载（应用页不显示进度条） */
+const pageLoading = computed(() => !props.appActive && (webviewLoading.value || ws.activeTab?.loading === true))
 
 // ---------- 浏览器常用动作：地址栏聚焦 / 收藏当前页 / 标签切换 ----------
 const urlInput = ref<HTMLInputElement | null>(null)
@@ -1056,6 +1277,16 @@ async function bookmarkCurrent(): Promise<void> {
   await ws.refreshBookmarks()
   ws.toast('已收藏当前页', 'success')
 }
+/** 打印当前标签页：系统打印对话框由主进程弹出，失败时如实提示而不是静默 */
+function printActiveTab(): void {
+  const storeId = ws.displayedStoreId
+  const tab = ws.activeTab
+  if (!storeId || !tab) { ws.toast('没有可打印的页面', 'info'); return }
+  void window.shopilot.browser.print(storeId, tab.id).then(result => {
+    if (!result.ok) ws.toast('打印失败：' + result.error.message, 'error')
+  }).catch(error => ws.toast('打印失败：' + String(error?.message || error), 'error'))
+}
+
 function switchTabByOffset(delta: number): void {
   const tabs = ws.displayedTabs
   if (tabs.length < 2) return
@@ -1088,11 +1319,83 @@ const homeUrl = computed(() => store.value
   // 优先级：用户在设置中心按平台覆盖 → 平台档案声明的具体首页（如抖店 trade/dashboard）→ 店铺后台地址
   ? platformHomeUrls.value[store.value.platform] || platformHomeUrl(store.value.platform) || store.value.adminUrl || ''
   : '')
-type PanelKey = 'bookmarks' | 'env'
+type PanelKey = 'bookmarks' | 'history' | 'env'
 const panel = ref<PanelKey>('bookmarks')
 const panelOpen = ref(false)
+/* ---------------- 收藏：分组、行内编辑、文件夹 ---------------- */
+const folderCreating = ref(false)
+const folderNameDraft = ref('')
+const renamingFolderId = ref<string | null>(null)
+const folderRenameDraft = ref('')
+const editingBookmarkId = ref<string | null>(null)
+const bookmarkEditTitle = ref('')
+const bookmarkEditUrl = ref('')
+/** 编辑表单里的文件夹（空串 = 根级） */
+const bookmarkEditFolder = ref('')
+
+/** 分组渲染：根级在前，随后按文件夹顺序；空文件夹也显示（否则删不掉、看不出里面有没有东西） */
+const bookmarkGroups = computed(() => {
+  const list: Array<{ id: string | null; folder: any | null; items: any[] }> = [
+    { id: null, folder: null, items: ws.bookmarks.filter((item: any) => !item.folderId) }
+  ]
+  for (const folder of ws.bookmarkFolders) {
+    list.push({ id: folder.id, folder, items: ws.bookmarks.filter((item: any) => item.folderId === folder.id) })
+  }
+  return list
+})
+
+function cancelCreateFolder(): void {
+  folderCreating.value = false
+  folderNameDraft.value = ''
+}
+
+async function submitCreateFolder(): Promise<void> {
+  const name = folderNameDraft.value.trim()
+  if (!name) return
+  await ws.createBookmarkFolder(name)
+  cancelCreateFolder()
+}
+
+function startRenameFolder(folder: { id: string; name: string }): void {
+  renamingFolderId.value = folder.id
+  folderRenameDraft.value = folder.name
+}
+
+async function submitRenameFolder(folderId: string): Promise<void> {
+  const name = folderRenameDraft.value.trim()
+  if (!name) return
+  await ws.renameBookmarkFolder(folderId, name)
+  renamingFolderId.value = null
+}
+
+function startEditBookmark(bookmark: { id: string; title?: string; url?: string; folderId?: string | null }): void {
+  editingBookmarkId.value = bookmark.id
+  bookmarkEditTitle.value = bookmark.title || ''
+  bookmarkEditUrl.value = bookmark.url || ''
+  bookmarkEditFolder.value = bookmark.folderId || ''
+}
+
+async function saveBookmarkEdit(bookmark: { id: string }): Promise<void> {
+  await ws.updateBookmark(bookmark.id, {
+    title: bookmarkEditTitle.value.trim(),
+    url: bookmarkEditUrl.value.trim(),
+    folderId: bookmarkEditFolder.value || null
+  })
+  editingBookmarkId.value = null
+}
+
+/** 当前搜索引擎的展示名（地址栏建议里的"用百度搜索"） */
+const searchEngineLabel = computed(() => resolveSearchEngine(ws.searchEngine).label)
+/** 历史面板的本地过滤（只过滤已加载的最近 200 条，不发 IPC） */
+const historyQuery = ref('')
+const filteredHistory = computed(() => {
+  const q = historyQuery.value.trim().toLowerCase()
+  if (!q) return ws.history
+  return ws.history.filter(item => String(item.title || '').toLowerCase().includes(q) || String(item.url).toLowerCase().includes(q))
+})
 const panelItems: Array<{ key: PanelKey; label: string; icon: string }> = [
   { key: 'bookmarks', label: '收藏', icon: 'star' },
+  { key: 'history', label: '历史', icon: 'history' },
   { key: 'env', label: '环境', icon: 'network' }
 ]
 
@@ -1360,6 +1663,13 @@ function onBrowserShortcut(payload: { storeId?: string; action?: string; index?:
 
 function onWindowKeydown(event: KeyboardEvent): void {
   if (!props.active) return
+  // F11：窗口全屏（Chrome 同键位）。焦点在店铺页面里时由主进程 guest 的 before-input-event 处理，
+  // 这里覆盖"焦点在地址栏/标签栏/侧栏"的情况——两条路互斥，不会同一次按键切两次。
+  if (event.key === 'F11') {
+    event.preventDefault()
+    void window.shopilot.windowChrome.toggleFullScreen()
+    return
+  }
   if (!(event.ctrlKey || event.metaKey)) {
     // Esc 只在查找条开着时收口，避免抢走地址栏/对话框自己的 Esc 语义
     if (event.key === 'Escape' && findOpen.value) { event.preventDefault(); closeFind() }
@@ -1367,6 +1677,10 @@ function onWindowKeydown(event: KeyboardEvent): void {
   }
   const key = event.key.toLowerCase()
   if (key === 'f') { event.preventDefault(); openFind(); return }
+  // Ctrl+P：打印当前页（与 Chrome 同键位）。不带 shift/alt，避免与"另存为/无痕"类习惯冲突。
+  if (key === 'p' && !event.shiftKey && !event.altKey) { event.preventDefault(); printActiveTab(); return }
+  // Ctrl+K：定位地址栏（与 Chrome 一致；Ctrl+L 也保留）
+  if (key === 'k' && !event.shiftKey && !event.altKey) { event.preventDefault(); focusAddress(); return }
 }
 
 // 换店/换标签：查找必须收口（否则计数与高亮指向另一个页面）
@@ -1595,7 +1909,7 @@ async function refreshEntryRoutes() {
 }
 function submitUrl() {
   suggestionsOpen.value = false
-  const resolved = resolveBrowserAddress(urlDraft.value)
+  const resolved = resolveBrowserAddress(urlDraft.value, ws.searchEngine)
   if (resolved.kind === 'empty') return
   if (resolved.kind === 'invalid') { ws.toast(resolved.reason, 'info'); return }
   // 应用页签里输入地址：交给外壳切回浏览器页并导航，不在应用页上硬开 webview
@@ -1619,6 +1933,7 @@ async function refreshPlatformHomeUrls() {
 function selectPanel(next: PanelKey) {
   panel.value = next
   if (next === 'bookmarks') void ws.refreshBookmarks()
+  if (next === 'history') void ws.refreshHistory()
   if (next === 'bookmarks') void refreshEntryRoutes()
   if (next === 'env') void refreshEnvironment()
 }
@@ -2111,7 +2426,7 @@ watch(() => ws.activeTab?.url, value => {
 }, { immediate: true })
 // 应用页签激活时地址栏显示 shopilot://；切回浏览器页恢复当前 tab URL
 watch([() => props.appActive, () => props.activeApp], ([appActive, app]) => {
-  if (appActive) urlDraft.value = `shopilot://${app || 'overview'}`
+  if (appActive) urlDraft.value = `shopilot://${app || 'newtab'}`
   else urlDraft.value = ws.activeTab?.url && ws.activeTab.url !== 'about:blank' ? ws.activeTab.url : ''
 }, { immediate: true })
 watch(() => confirmations.value.length, count => { if (count > 0) panelOpen.value = true })
@@ -2215,6 +2530,33 @@ onBeforeUnmount(() => {
 .browser-tab-spinner { width: 9px; height: 9px; flex: 0 0 auto; border: 1px solid rgba(150, 137, 255, .28); border-top-color: #b99aff; border-radius: 50%; animation: dashboard-browser-spin .8s linear infinite; }
 /* 固定标签：一键"关闭其他/全部"会跳过它，必须让用户在标签上就看得出来 */
 .browser-tab-pin { flex: 0 0 auto; font-size: 8px; line-height: 1; color: #8b5cf6; }
+/* 静音标记：与固定标记同尺寸占位，标题不会被挤到两行 */
+/* 内容区顶部加载进度：不确定时长，用两段滑动的条表示"还在动"（与 Chrome 的不确定进度一致） */
+/* 收藏：分组标题与行内编辑表单 */
+.bookmark-group { display: flex; flex-direction: column; }
+.bookmark-folder-head { display: flex; align-items: center; gap: 6px; margin: 8px 0 2px; padding: 0 2px; color: var(--dash-text-soft); font-size: 11px; }
+.bookmark-folder-head strong { font-weight: 600; }
+.bookmark-folder-count { color: var(--dash-text-muted); font-size: 10px; }
+.bookmark-folder-actions { display: flex; gap: 4px; margin-left: auto; }
+.bookmark-folder-actions button { padding: 0 5px; height: 18px; border: 0; border-radius: 5px; background: transparent; color: var(--dash-text-muted); font-size: 10px; cursor: pointer; }
+.bookmark-folder-actions button:hover { background: #f2f4f8; color: var(--dash-text); }
+.bookmark-folder-actions button.danger:hover { color: #d92d20; }
+.bookmark-folder-rename { width: 90px; height: 20px; padding: 0 6px; border: 1px solid var(--dash-border); border-radius: 6px; font-size: 11px; }
+.bookmark-folder-form { display: flex; align-items: center; gap: 6px; margin: 6px 0 8px; }
+.bookmark-folder-form input { min-width: 0; flex: 1; height: 26px; padding: 0 8px; border: 1px solid var(--dash-border); border-radius: 8px; font-size: 12px; }
+.bookmark-row { cursor: pointer; }
+.bookmark-edit { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 6px; padding: 8px; border: 1px solid #d9ccff; border-radius: 8px; background: #faf8ff; }
+.bookmark-edit input, .bookmark-edit select { width: 100%; height: 26px; padding: 0 8px; border: 1px solid var(--dash-border); border-radius: 7px; background: #fff; font-size: 12px; }
+.bookmark-edit-actions { display: flex; justify-content: flex-end; gap: 6px; }
+/* 历史面板：搜索框与标题行同一密度 */
+.history-head-actions { display: flex; align-items: center; gap: 6px; }
+.history-search { width: 100%; height: 28px; margin: 6px 0 8px; padding: 0 9px; border: 1px solid var(--dash-border); border-radius: 8px; background: #fff; font-size: 12px; }
+.history-search:focus { border-color: #8b5cf6; outline: none; }
+.browser-load-progress { position: relative; height: 2px; background: rgba(109, 74, 255, .12); overflow: hidden; }
+.browser-load-progress::after { content: ''; position: absolute; inset: 0; width: 40%; background: #6d4aff; animation: browser-load-slide 1.1s ease-in-out infinite; }
+@keyframes browser-load-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+.browser-tab-muted { display: grid; flex: 0 0 auto; place-items: center; color: #5f6368; }
+.browser-tab-muted .ui-icon { opacity: .8; }
 .dashboard-browser-tab.multi-selected { border-color: #8b5cf6; background: #f1ebff; color: #4c1d95; }
 .dashboard-browser-tab.multi-selected.active { background: #ffffff; }
 /* 拖拽重排：被拖项淡出即可，落点按左右半在 JS 里算（见 tab-bar-actions.ts） */
@@ -2328,7 +2670,12 @@ onBeforeUnmount(() => {
 .browser-panel-row-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .browser-panel-row-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 600; }
 .browser-panel-row-copy small { overflow: hidden; color: var(--dash-text-muted); text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
-.browser-panel-row-action { display:grid;place-items:center; flex: 0 0 auto; border: 0; background: transparent; color: var(--dash-text-muted); cursor: pointer; }.browser-panel-row-action .ui-icon { color:var(--dash-text-muted); }
+/* 行内删除图标：delete.png 是生成的大图（512px），必须显式限尺寸，否则会把整行撑成一张红叉大图 */
+.browser-panel-row-action { display:grid;place-items:center; flex: 0 0 auto; width: 22px; height: 22px; border: 0; background: transparent; color: var(--dash-text-muted); cursor: pointer; }
+.browser-panel-row-action img { width: 14px; height: 14px; object-fit: contain; opacity: .72; }
+.browser-panel-row-action:hover img { opacity: 1; }
+.browser-panel-row-action.danger:hover { color: #d92d20; }
+.browser-panel-row-action .ui-icon { color:var(--dash-text-muted); }
 .browser-panel-row-action:hover { color: var(--dash-text); }
 
 /* ---- 页面内查找条 ---- */
@@ -2853,6 +3200,8 @@ onBeforeUnmount(() => {
   left: 0;
   z-index: 90;
   width: 336px;
+  max-height: min(74vh, 580px);
+  overflow-y: auto;
   padding: 12px;
   border: 1px solid #dadce0;
   border-radius: 10px;
@@ -2862,14 +3211,42 @@ onBeforeUnmount(() => {
 .csp-head { display: flex; align-items: center; gap: 9px; }
 .csp-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .csp-copy b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #202124; font-size: 12.5px; }
-.csp-copy small { color: #5f6368; font-size: 10.5px; }
-.csp-secure { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; color: #188038; font-size: 10px; }
+.csp-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #5f6368; font-size: 10.5px; }
+.csp-secure { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; white-space: nowrap; color: #188038; font-size: 10px; }
 .csp-grid { margin: 10px 0; padding: 9px 0; border-top: 1px solid #e8eaed; border-bottom: 1px solid #e8eaed; display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 6px 10px; font-size: 11px; }
 .csp-grid dt { color: #5f6368; }
 .csp-grid dd { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #202124; }
 .csp-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .csp-action { height: 28px; padding: 0 10px; border: 1px solid #dadce0; border-radius: 6px; background: #fff; color: #3c4043; font: inherit; font-size: 11px; cursor: pointer; }
 .csp-action:hover { background: rgba(60, 64, 67, .06); }
+/* 站点安全：连接协议徽标（绿=加密 / 黄=明文 / 灰=不适用） */
+.csp-conn { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 9px; border-radius: 7px; background: #f1f3f4; color: #5f6368; }
+.csp-conn.secure { background: #e6f4ea; color: #188038; }
+.csp-conn.insecure { background: #fef7e0; color: #a8610b; }
+.csp-conn-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.csp-conn-copy b { font-size: 11.5px; font-weight: 600; }
+.csp-conn-copy small { color: #5f6368; font-size: 10.5px; line-height: 1.45; }
+.csp-conn-host { flex: 0 0 auto; max-width: 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #5f6368; font-size: 10.5px; }
+.csp-sec { margin-top: 11px; }
+.csp-sec-head { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; color: #202124; font-size: 11.5px; font-weight: 600; }
+.csp-sec-count { color: #5f6368; font-weight: 400; font-size: 10.5px; }
+.csp-sec-empty { color: #5f6368; font-size: 10.5px; line-height: 1.5; }
+.csp-perm-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
+.csp-perm { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.csp-perm-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #202124; }
+.csp-perm-badge { flex: 0 0 auto; padding: 1px 6px; border-radius: 9px; font-size: 10px; }
+.csp-perm-badge.allow { background: #e6f4ea; color: #188038; }
+.csp-perm-badge.block { background: #fce8e6; color: #c5221f; }
+.csp-perm-remove { flex: 0 0 auto; padding: 0 2px; border: 0; background: transparent; color: #5f6368; font: inherit; font-size: 10.5px; cursor: pointer; }
+.csp-perm-remove:hover { color: #c5221f; text-decoration: underline; }
+.csp-sec-note { margin-top: 4px; color: #5f6368; font-size: 10.5px; line-height: 1.5; }
+.csp-sec-note.warn { color: #a8610b; }
+.csp-sec-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.csp-link { padding: 0 2px; border: 0; background: transparent; color: #1a73e8; font: inherit; font-size: 10.5px; cursor: pointer; }
+.csp-link:hover { text-decoration: underline; }
+.csp-action.danger { border-color: #f3b3ae; color: #c5221f; }
+.csp-action.danger:hover { background: #fce8e6; }
+.csp-action:disabled { opacity: .6; cursor: not-allowed; }
 .chrome-count-badge {
   position: absolute;
   top: 3px;

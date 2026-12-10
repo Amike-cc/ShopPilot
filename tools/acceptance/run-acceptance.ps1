@@ -85,16 +85,12 @@ Run-Step 'store-isolation' 'node tools/acceptance/store-isolation-cdp-verify.js'
 # Renderer entries over CDP: store grouping, session check, and deletion guard for the
 # removed AI image studio: 10 assertions, ports 9390/9391 (SHOPILOT_ENTRIES_CDP_PORT / _SITE_PORT).
 Run-Step 'renderer-entries' 'node tools/acceptance/renderer-entries-cdp-verify.js'
-# Asset library (AI tool): import via file input, search/tag/edit, use as chat-image reference,
-# delete, AI-source filter, persistence. Ports 9416 (SHOPILOT_ASSETS_CDP_PORT).
-Run-Step 'asset-library' 'node tools/acceptance/asset-library-cdp-verify.js'
 # 浏览器扩展：安装/启停/重载/删除、Chrome 工具栏扩展菜单与管理页、本地加载（验收构建）。
 Run-Step 'extensions' 'node tools/acceptance/extensions-cdp-verify.js'
 Run-Step 'm4-full' 'node tools/acceptance/m4-runner.js'
 # AI suites (2026-11-29 audit): these were package.json-only aliases; without them the
 # full pipeline never exercised the AI config / assistant / tool-settings UI.
 Run-Step 'ai-config' 'node tools/acceptance/ai-config-cdp-verify.js'
-Run-Step 'ai-tool-settings' 'node tools/acceptance/ai-tool-settings-cdp-verify.js'
 Run-Step 'assistant' 'node tools/acceptance/assistant-cdp-verify.js'
 # Agent suites were previously manual-only (audit P2-G): they cover the Job state machine,
 # tool/skill/plugin gates, memory governance and the packaged app, so they belong here.

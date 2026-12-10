@@ -605,10 +605,6 @@ async function main() {
   check('审计含 store.purge', actions.includes('store.purge'))
   check('审计含 profile.lock', actions.includes('profile.lock'))
 
-  // ---------- overview ----------
-  const stats = await cdp.evaluate(`return await window.shopilot.overview.stats();`)
-  check('overview:stats 返回统计', stats.ok && typeof stats.data.totalStores === 'number', JSON.stringify(stats.data))
-
   // ---------- 右侧栏收起/展开（用户要求"右侧边栏可以收起"） ----------
   // 用本地站点建一个店铺页，这样能读到店铺页自身的 innerWidth —— 它就是原生 WebContentsView 的真实宽度，
   // 用来证明"收起右栏后中栏（原生视图）真的变宽了"，而不是只有 HTML 布局在变。

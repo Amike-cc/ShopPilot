@@ -6,6 +6,8 @@ const runtime = vi.hoisted(() => ({
 }))
 
 vi.mock('../../apps/desktop/src/main/services/agent-runtime', () => runtime)
+// 体检服务会拉起本机 SQLite（Electron ABI）；这个文件只测对话，不加载它。
+vi.mock('../../apps/desktop/src/main/services/store-health/service', () => ({ runStoreHealthCheck: vi.fn() }))
 
 import { generateAgentChat } from '../../apps/desktop/src/main/services/agent-chat-service'
 
@@ -27,7 +29,8 @@ describe('plain Agent conversation service', () => {
     expect(agentId).toBe('root-ceo')
     expect(request.system).toContain('AI 电商助手')
     expect(request.system).toContain('电商运营顾问')
-    expect(request.system).toContain('没有查看或操作店铺')
+    expect(request.system).toContain('只读全店体检')
+    expect(request.system).toContain('没有查看页面')
     expect(request.system).toContain('不输出 JSON、工具调用、操作计划或执行状态')
     expect(request).not.toHaveProperty('tools')
     expect(request).not.toHaveProperty('imageDataUrl')
@@ -69,7 +72,7 @@ describe('plain Agent conversation service', () => {
 
   it('does not send direct store-operation commands to a model, but still points to manual steps', async () => {
     const result = await generateAgentChat({ message: '帮我查看当前店铺的商品状态' })
-    expect(result.text).toContain('只提供文字建议')
+    expect(result.text).toContain('只能给文字建议')
     expect(result.text).toContain('手动步骤')
     expect(runtime.chatCompleteForAgent).not.toHaveBeenCalled()
   })

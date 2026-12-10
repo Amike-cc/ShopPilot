@@ -68,14 +68,7 @@ const ws = useWorkspaceStore()
 const stores = computed(() => ws.stores.filter(store => store.status !== 'archived').slice(0, 4))
 
 const allApps = [
-  { key: 'overview', label: '经营总览', icon: 'home' },
-  { key: 'analytics', label: '数据分析', icon: 'chart' },
-  { key: 'invoices', label: '发票中心', icon: 'receipt', module: 'invoices' },
-  { key: 'tax', label: '涉税信息', icon: 'percent', module: 'tax' },
   { key: 'assistant', label: 'AI 助手', icon: 'sparkles', module: 'ai-assistant', violet: true },
-  { key: 'chat-image', label: '对话生图', icon: 'image', module: 'ai-chat-image', violet: true },
-  { key: 'product-main', label: '商品主图', icon: 'box', module: 'ai-product-main', violet: true },
-  { key: 'assets', label: '素材库', icon: 'folder', module: 'ai-assets' },
   { key: 'apps', label: '应用商城', icon: 'grid' },
   { key: 'settings', label: '设置中心', icon: 'settings' }
 ]

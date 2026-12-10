@@ -26,8 +26,9 @@ import { assertSafeExportPath } from './diagnostics'
 import { candidateStorageOrigins } from '@shared/session-storage'
 import { collectStoreLocalStorage, restoreStoreLocalStorage } from './session-storage'
 import { getEntryRoutes } from '../browser/bookmark-manager'
-import { packSession, unpackSession, SessionPackageError, type SessionCookieEntry } from './session-package'
+import { cookieSetDetailsFromPackage, packSession, unpackSession, SessionPackageError, type SessionCookieEntry } from './session-package'
 import { waitForStoreSessionReady } from '../browser/session-manager'
+import { clearStoreSessionSnapshot } from './session-persistence'
 
 export type { SessionCookieEntry } from './session-package'
 
@@ -35,16 +36,44 @@ export type { SessionCookieEntry } from './session-package'
 const SESSION_PACKAGE_EXTS = ['.shopilot', '.json']
 
 /**
- * 凭据类读写（导出 Cookie / 导入覆盖 Cookie）前先让 Session 完成一次恢复。
- *
- * 1) 导出：会话级 Cookie 不落盘，只在加密快照里；不先恢复就 `cookies.get()` 会漏掉它们。
- * 2) 导入：后面的 localStorage 阶段会 `waitForStoreSessionReady`，而它就附带
- *    `restoreStoreSession` —— 若等到写入新 Cookie 之后才恢复，旧快照会把刚导入的
- *    Cookie 再覆盖回去（2026-12-07 逐帧审查 P1）。
- *
- * 代理不可用不应该阻断纯本地的 Cookie 读写：尽力而为，后台页阶段仍会如实回报错误。
+ * 导入中断时尽力还原导入前的 Cookie：先清掉半成品再逐条写回。
+ * 单条失败不影响其它条；返回成功恢复的条数。绝不向调用方抛出。
  */
-async function settleSessionBeforeCredentialIO(storeId: string): Promise<void> {
+async function restoreCookieBackup(session: Electron.Session, cookies: Electron.Cookie[]): Promise<number> {
+  if (!cookies.length) return 0
+  try { await session.clearStorageData({ storages: ['cookies'] }) } catch { /* 清不掉也继续写回 */ }
+  let restored = 0
+  for (const c of cookies) {
+    try {
+      const domain = String(c.domain || '')
+      // 与 restoreSession / 导入同一口径：host-only 不传 domain，避免作用域被放宽
+      const hostOnly = typeof c.hostOnly === 'boolean' ? c.hostOnly : !domain.startsWith('.')
+      await session.cookies.set({
+        url: `${c.secure ? 'https' : 'http'}://${domain.replace(/^\./, '')}${c.path || '/'}`,
+        name: c.name,
+        value: c.value,
+        path: c.path || '/',
+        ...(hostOnly ? {} : { domain }),
+        secure: !!c.secure,
+        httpOnly: !!c.httpOnly,
+        expirationDate: c.expirationDate ?? undefined,
+        sameSite: (c.sameSite as Electron.CookiesSetDetails['sameSite']) || undefined
+      })
+      restored++
+    } catch { /* 单条失败不影响其它 */ }
+  }
+  return restored
+}
+
+/**
+ * 导出 Cookie 前先让 Session 完成一次快照恢复：会话级 Cookie 不落盘、只在加密快照里，
+ * 不先恢复就 `cookies.get()` 会漏掉它们。代理不可用不该阻断纯本地读取，尽力而为即可。
+ *
+ * 导入方向不能“先恢复”：`restoreStoreSession` 会把快照里的旧 Cookie 无条件写回分区，
+ * 若发生在导入写入新 Cookie 之后（localStorage 阶段的 wait 会顺带触发），登录态就被覆盖了。
+ * 因此导入在清空 Cookie 后、写入新 Cookie 前作废旧快照，见 `importSessionPackage`。
+ */
+async function restoreSnapshotBeforeExport(storeId: string): Promise<void> {
   try {
     await waitForStoreSessionReady(storeId)
   } catch { /* best-effort：存储阶段会按 PAGE_NOT_READY 如实回报 */ }
@@ -74,13 +103,15 @@ export async function exportSessionPackage(
 
   const ses = storeSession(storeId)
   // 先恢复快照，否则导出包会漏掉只存在于快照里的会话级 Cookie
-  await settleSessionBeforeCredentialIO(storeId)
+  await restoreSnapshotBeforeExport(storeId)
   const raw = await ses.cookies.get({})
-  const cookies: SessionCookieEntry[] = raw.map((c: any) => ({
-    name: c.name, domain: c.domain, path: c.path, value: c.value,
+  const cookies: SessionCookieEntry[] = raw.map((c) => ({
+    name: c.name, domain: c.domain ?? '', path: c.path ?? '/', value: c.value,
     secure: !!c.secure, httpOnly: !!c.httpOnly,
     expirationDate: c.expirationDate ?? null,
-    sameSite: c.sameSite ?? null
+    sameSite: c.sameSite ?? null,
+    // 必须携带显式标志：domain 是否带前导点不足以可靠区分 host-only
+    hostOnly: typeof c.hostOnly === 'boolean' ? c.hostOnly : undefined
   }))
 
   // §6.3 人工确认（导出即凭据外带，属高风险动作）
@@ -224,6 +255,12 @@ export async function importSessionPackage(
     } catch { return null }
   })()
 
+  // 导入是"先清空再覆盖"的不可逆动作：清空后记下回滚现场，后续任一步抛出时由外层
+  // catch 尽力还原，避免"没导入成功、原登录态也没了"。
+  let sessionForRollback: Electron.Session | null = null
+  let cookieBackup: Electron.Cookie[] = []
+  let clearedForRollback = false
+
   try {
     const password = await askPassword({ title: '输入导入包密码', detail: `来源：「${headMeta?.srcStoreName ?? '未知'}」（${basename(filePath)}）` })
     if (!password) throw new Error('SESSION_CANCELLED: 未输入密码')
@@ -260,21 +297,24 @@ export async function importSessionPackage(
     if (!confirmed) throw new Error('SESSION_CANCELLED: 用户取消了导入')
 
     const ses = storeSession(storeId)
-    // 必须在写入导入 Cookie 之前完成旧快照恢复：localStorage 阶段的 waitForStoreSessionReady
-    // 会触发 restoreStoreSession，若发生在新 Cookie 之后，旧 Cookie 会覆盖导入结果。
-    await settleSessionBeforeCredentialIO(storeId)
+    // 清空之前先留一份现场；cookies.get 失败时宁可空备份也不阻断导入。
+    sessionForRollback = ses
+    cookieBackup = await ses.cookies.get({}).catch(() => [])
     await ses.clearStorageData({ storages: ['cookies'] })
+    clearedForRollback = true
+    // 旧 Cookie 清掉后立刻作废旧快照：localStorage 阶段的 waitForStoreSessionReady 会触发
+    // restoreStoreSession，若快照还在，它会把导入前的旧 Cookie 灌回分区覆盖新登录态。
+    // 只调“先恢复”不够——恢复失败后阶段重试成功时仍会晚于新 Cookie（2026-12-07 逐帧审查 P1）。
+    // 放在 clear 成功之后：clear 若抛错，旧快照还留着，不会凭空丢会话。
+    clearStoreSessionSnapshot(storeId)
     let imported = 0
     let failed = 0
     for (const c of payload.cookies) {
       try {
-        const url = `${c.secure ? 'https' : 'http'}://${c.domain.replace(/^\./, '')}${c.path || '/'}`
-        await ses.cookies.set({
-          url, name: c.name, value: c.value, domain: c.domain, path: c.path || '/',
-          secure: c.secure, httpOnly: c.httpOnly,
-          expirationDate: c.expirationDate ?? undefined,
-          sameSite: (c.sameSite as any) || undefined
-        })
+        // host-only（不带前导点）不能传 domain：Electron 会把它写成对子域生效的域 Cookie，
+        // 登录凭据作用域因此被悄悄放宽（与 restoreSession 同一口径）。
+        const details = cookieSetDetailsFromPackage(c)
+        await ses.cookies.set({ ...details, sameSite: details.sameSite as Electron.CookiesSetDetails['sameSite'] })
         imported++
       } catch { failed++ }
     }
@@ -326,6 +366,14 @@ export async function importSessionPackage(
       storageFailedOrigins: storageRestore.failedOrigins.length
     }
   } catch (e: any) {
+    if (clearedForRollback && sessionForRollback) {
+      const restored = await restoreCookieBackup(sessionForRollback, cookieBackup)
+      writeAudit('session.import', 'failure', {
+        storeId,
+        requestId: JSON.stringify({ reason: 'import-aborted', restored, backup: cookieBackup.length })
+      })
+      throw invalid(`导入中断，已尝试恢复原有 Cookie（${restored}/${cookieBackup.length} 条）；请确认店铺登录状态后重试`)
+    }
     if (String(e?.message).startsWith('SESSION_') || String(e?.message).startsWith('STORE_NOT_FOUND')) throw e
     throw invalid(`包解析失败（${String(e?.message || e).slice(0, 80)}）`)
   }

@@ -3,38 +3,17 @@
  */
 
 import { familyHandle } from './family-handle'
-import { IpcMainInvokeEvent, BrowserWindow, dialog, app } from 'electron'
-import { writeFileSync } from 'fs'
-import { join } from 'path'
+import { IpcMainInvokeEvent, BrowserWindow } from 'electron'
 import { IPC_CHANNELS } from '@shared/contracts/ipc'
 import type { IPCResult } from '@shared/contracts/ipc'
 import { ERROR_CODES } from '@shared/errors/error-codes'
 import * as ProfileManager from '../stores/profile-manager'
-import * as StoreManager from '../stores/store-manager'
-import * as TaskStore from '../tasks/task-store'
 import { verifyStoreFingerprint } from '../browser/fingerprint-injector'
 import { setStoreWarmCacheLimit, setTabKeepAliveLimit } from '../browser/window-manager'
 import { getDatabase } from '../db/database'
 import { writeAudit, queryAudit } from '../services/audit-logger'
 import { auditQueryFilterSchema } from '@shared/schemas/audit'
 import { logMain } from '../services/logger'
-import {
-  overviewStatsSummary,
-  overviewInvoiceCenter,
-  overviewTaxReport,
-  applyEntityToStores,
-  overviewDatacenterSummary,
-  overviewAnalyticsSummary,
-  collectionHistory,
-  // 发票导出与发票中心共用同一份待开票取数（2026-09-26 审计 P2：helper 已搬进 services，
-  // 方向变成单向的 ipc → services，不再有 overview-service ⇄ ipc 的循环 import）
-  collectInvoiceRows
-} from '../services/overview-service'
-import { INVOICE_COLUMNS } from '@shared/constants/invoice'
-import { buildInvoiceCsv, ensureCsvExtension, invoiceCsvRows } from '@shared/invoice-csv'
-import { buildAnalyticsCsv } from '@shared/analytics-csv'
-import { ANALYTICS_PERIOD_FILTERS, ANALYTICS_PERIOD_LABELS, type AnalyticsPeriodFilter } from '@shared/contracts/analytics'
-import { filterRowsByLicenseKey, licenseScopeLabel } from '@shared/store-license'
 import { randomUUID } from 'crypto'
 import { z } from 'zod'
 import { ipcOk as success, ipcFail as error } from './envelope'
@@ -59,14 +38,6 @@ const profileCopyInputSchema = z.object({
   sourceStoreId: profileStoreIdSchema,
   targetStoreIds: z.array(profileStoreIdSchema).max(200)
 }).strict()
-const analyticsInputSchema = z.object({
-  periodType: z.enum(ANALYTICS_PERIOD_FILTERS).optional()
-}).strict()
-const analyticsExportInputSchema = z.object({
-  periodType: z.enum(ANALYTICS_PERIOD_FILTERS).optional(),
-  platform: z.string().trim().max(100).optional()
-}).strict()
-
 
 function generateRequestId(): string {
   return randomUUID()
@@ -235,222 +206,6 @@ export function registerProfileAndMiscHandlers(): void {
     }
   })
 
-  // overview:stats - 工作台概览（计算在 services/overview-service.ts）
-  handle(IPC_CHANNELS.OVERVIEW_STATS, async (): Promise<IPCResult> => {
-    const requestId = generateRequestId()
-    try {
-      return success(overviewStatsSummary(), requestId)
-    } catch (err: any) {
-      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
-    }
-  })
-
-  // overview:invoiceCenter - 发票中心（计算在 services/overview-service.ts）
-  handle(IPC_CHANNELS.OVERVIEW_INVOICE_CENTER, async (): Promise<IPCResult> => {
-    const requestId = generateRequestId()
-    try {
-      return success(overviewInvoiceCenter(), requestId)
-    } catch (err: any) {
-      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
-    }
-  })
-
-  // overview:taxReport - 涉税信息报送（只读；计算在 services/overview-service.ts）
-  // 返回体里带平台自己的用途限制（不得作为税务申报依据），界面与数据同屏显示
-  handle(IPC_CHANNELS.OVERVIEW_TAX_REPORT, async (): Promise<IPCResult> => {
-    const requestId = generateRequestId()
-    try {
-      return success(overviewTaxReport(), requestId)
-    } catch (err: any) {
-      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
-    }
-  })
-
-  /**
-   * overview:invoiceExport - 把当前待开票清单导出为 **CSV**（弹保存框；只落本地文件，不上传）。
-   *
-   * 为什么用 CSV 而不是 xlsx：不引依赖、Excel/WPS 都能直接打开、用户可自己再加工。
-   * 带 UTF-8 BOM——否则 Excel 打开中文会乱码（实测过）。
-   *
-   * `licenseKey`：**导出跟随屏上的营业执照筛选**（2026-10-14 加）。导出的表是给代账按主体分账用的，
-   * 用户在发票中心点了某个主体再导出，拿到的就必须只有那个主体的行——否则 A 公司的清单里
-   * 会混进别家的单号/金额/税号（文件自带营业执照/信用代码两列，混了就是交叉泄露）。
-   * 归属规则与屏上同源：shared/store-license 的 groupStoresByLicense（"没填代码但同名"的店要并进有代码的主体）。
-   */
-  handle(IPC_CHANNELS.OVERVIEW_INVOICE_EXPORT, async (_e: IpcMainInvokeEvent, input: { licenseKey?: unknown }): Promise<IPCResult> => {
-    const requestId = generateRequestId()
-    try {
-      const rawKey = input?.licenseKey
-      if (rawKey !== undefined && rawKey !== null && typeof rawKey !== 'string') {
-        return error(ERROR_CODES.INVALID_ARGUMENT.code, '导出范围不合法（licenseKey 必须是字符串）', requestId)
-      }
-      const licenseKey = typeof rawKey === 'string' ? rawKey.trim().slice(0, 200) : ''
-      const rows = filterRowsByLicenseKey(collectInvoiceRows(), licenseKey)
-      // 行组装与转义都在 shared/invoice-csv.ts（纯函数、有单测）：导出的表是拿去报税/给代账的，
-      // 必须带「营业执照 / 统一社会信用代码」两列——代账按主体分账，光有店铺名他们得再问一遍。
-      const dataRows = invoiceCsvRows(rows, INVOICE_COLUMNS)
-      if (!dataRows.length) {
-        return error(ERROR_CODES.INVALID_ARGUMENT.code, licenseKey
-          ? '当前主体下没有可导出的待开票数据（换个主体，或先点「采集发票数据」）'
-          : '当前没有可导出的待开票数据（先点「采集发票数据」）', requestId)
-      }
-      // 文件名带上主体：一个主体一份文件，代账不会拿错；主体名里的路径非法字符要洗掉。
-      // 标签算法在 shared（含"只填了信用代码的主体"这种情况），纯函数、有单测。
-      const scopeLabel = licenseScopeLabel(rows, licenseKey)
-      const fileTag = String(scopeLabel).replace(/[\\/:*?"<>|\s]+/g, '').slice(0, 40)
-      const csv = buildInvoiceCsv(dataRows)
-      const stamp = new Date().toISOString().slice(0, 10)
-      const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0]
-      const res = await dialog.showSaveDialog(win, {
-        title: scopeLabel ? `导出发票中心待开票清单（${scopeLabel}）` : '导出发票中心待开票清单',
-        defaultPath: join(app.getPath('documents'), `待开票清单-${fileTag ? `${fileTag}-` : ''}${stamp}.csv`),
-        filters: [{ name: 'CSV 表格', extensions: ['csv'] }]
-      })
-      if (res.canceled || !res.filePath) return success({ canceled: true }, requestId)
-      // C6（2026-10-15 审查）：保存框不强制扩展名——用户可能得到 `报表` 或 `报表.txt` 里装着 CSV。
-      // 统一补成 `.csv`（已有 .csv 后缀不动），写盘与返回都用补过名的路径。
-      const filePath = ensureCsvExtension(res.filePath)
-      try {
-        writeFileSync(filePath, csv, 'utf8')
-      } catch (writeErr: any) {
-        // 写盘失败以前只回错误、不留审计——失败的导出尝试同样要可查（C6）
-        writeAudit('invoice.export', 'failure', {
-          // request_id 会在审计中心展示；不要把 Node 的绝对路径/用户名写进可见审计记录。
-          requestId: JSON.stringify({ rows: dataRows.length, scope: licenseKey || 'all', stage: 'write', errorCode: String(writeErr?.code || 'WRITE_FAILED').slice(0, 40) })
-        })
-        return error(ERROR_CODES.INTERNAL_ERROR.code, '写入文件失败，请检查保存位置和文件权限后重试', requestId)
-      }
-      // B2：把"待开票 / 无需操作"两个数都写进审计与提示——文件名与界面合计都叫"待开票"，
-      // 而 CSV 里同时含已提交的流水（pending:false），只说总数会让人对不上账。
-      const pendingRows = dataRows.filter(row => row['是否待办'] === '待开票').length
-      writeAudit('invoice.export', 'success', {
-        requestId: JSON.stringify({ rows: dataRows.length, pendingRows, scope: licenseKey || 'all', scopeLabel: scopeLabel || null })
-      })
-      return success({ path: filePath, rows: dataRows.length, pendingRows, scope: licenseKey || null, scopeLabel: scopeLabel || '全部主体' }, requestId)
-    } catch (err: any) {
-      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
-    }
-  })
-
-  // overview:entityApply - 主体写回店铺营业执照（计算与写入在 services/overview-service.ts）
-  handle(IPC_CHANNELS.OVERVIEW_ENTITY_APPLY, async (): Promise<IPCResult> => {
-    const requestId = generateRequestId()
-    try {
-      return success(applyEntityToStores(), requestId)
-    } catch (err: any) {
-      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
-    }
-  })
-
-  // overview:datacenter - 数据中心（计算在 services/overview-service.ts）
-  handle(IPC_CHANNELS.OVERVIEW_DATACENTER, async (): Promise<IPCResult> => {
-    const requestId = generateRequestId()
-    try {
-      return success(overviewDatacenterSummary(), requestId)
-    } catch (err: any) {
-      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
-    }
-  })
-
-  /**
-   * overview:analytics - 数据分析页的经营指标。
-   * 聚合在 overview-service 里完成；这里只做入参校验，不把 SQL/口径散到 IPC 层。
-   */
-  handle(IPC_CHANNELS.OVERVIEW_ANALYTICS, async (_e: IpcMainInvokeEvent, input: { periodType?: string }): Promise<IPCResult> => {
-    const requestId = generateRequestId()
-    const parsed = analyticsInputSchema.safeParse(input ?? {})
-    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '经营指标周期不合法', requestId)
-    try {
-      return success(overviewAnalyticsSummary((parsed.data.periodType || 'ALL') as AnalyticsPeriodFilter), requestId)
-    } catch (err: unknown) {
-      return error(ERROR_CODES.INTERNAL_ERROR.code, String((err as Error)?.message || err), requestId)
-    }
-  })
-
-  /**
-   * overview:analyticsExport - 经营指标 CSV。
-   *
-   * 与发票导出同一套保存框/补扩展名逻辑；数据直接取聚合结果，**不在导出时重新查一次库**，
-   * 否则用户可能拿到与屏上不同的一组数字（尤其是自动采集刚写下一轮时）。
-   */
-  handle(IPC_CHANNELS.OVERVIEW_ANALYTICS_EXPORT, async (_e: IpcMainInvokeEvent, input: { periodType?: string; platform?: string }): Promise<IPCResult> => {
-    const requestId = generateRequestId()
-    const parsed = analyticsExportInputSchema.safeParse(input ?? {})
-    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '导出范围不合法', requestId)
-    try {
-      const periodType = (parsed.data.periodType || 'ALL') as AnalyticsPeriodFilter
-      const platform = parsed.data.platform || ''
-      const summary = overviewAnalyticsSummary(periodType)
-      const { csv, rows } = buildAnalyticsCsv(summary, platform || undefined)
-      if (!rows || !summary.rows.some(row => row.source !== 'NONE' && (!platform || row.platform === platform))) {
-        return error(ERROR_CODES.INVALID_ARGUMENT.code, '当前范围没有可导出的经营指标（先到店铺浏览器采集，或切换周期）', requestId)
-      }
-      const periodLabel = ANALYTICS_PERIOD_LABELS[periodType] || periodType
-      const fileTag = String(platform || periodLabel).replace(/[\\/:*?"<>|\s]+/g, '').slice(0, 40)
-      const stamp = new Date().toISOString().slice(0, 10)
-      const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0]
-      const res = await dialog.showSaveDialog(win, {
-        title: '导出经营指标',
-        defaultPath: join(app.getPath('documents'), `经营指标-${fileTag}-${stamp}.csv`),
-        filters: [{ name: 'CSV 表格', extensions: ['csv'] }]
-      })
-      if (res.canceled || !res.filePath) return success({ canceled: true }, requestId)
-      const filePath = ensureCsvExtension(res.filePath)
-      try {
-        writeFileSync(filePath, '\uFEFF' + csv, 'utf8')
-      } catch (writeErr: unknown) {
-        writeAudit('analytics.export', 'failure', {
-          requestId: JSON.stringify({ periodType, platform: platform || null, stage: 'write', errorCode: String((writeErr as NodeJS.ErrnoException)?.code || 'WRITE_FAILED').slice(0, 40) })
-        })
-        return error(ERROR_CODES.INTERNAL_ERROR.code, '写入文件失败，请检查保存位置和文件权限后重试', requestId)
-      }
-      writeAudit('analytics.export', 'success', {
-        requestId: JSON.stringify({ periodType, platform: platform || null, rows })
-      })
-      return success({ path: filePath, rows, periodType, platform: platform || null }, requestId)
-    } catch (err: unknown) {
-      return error(ERROR_CODES.INTERNAL_ERROR.code, String((err as Error)?.message || err), requestId)
-    }
-  })
-
-  // overview:collectionHistory - 发票/涉税后台采集最近运行记录（只读）。
-  handle(IPC_CHANNELS.OVERVIEW_COLLECTION_HISTORY, async (_e: IpcMainInvokeEvent, input: { domain?: string; limit?: number }): Promise<IPCResult> => {
-    const requestId = generateRequestId()
-    if (input?.domain !== 'invoice' && input?.domain !== 'tax') {
-      return error(ERROR_CODES.INVALID_ARGUMENT.code, '采集域不合法', requestId)
-    }
-    try {
-      return success(collectionHistory(input.domain, Number(input.limit) || 20), requestId)
-    } catch (err: unknown) {
-      return error(ERROR_CODES.INTERNAL_ERROR.code, String((err as Error)?.message || err), requestId)
-    }
-  })
-
-  /**
-   * overview:manualMetric - 手动录入经营指标。
-   * 存在的理由：个别平台（实测拼多多）把数字用**反抓取字体的私有区码位**渲染，DOM 与接口
-   * 里都不是数字字符，自动读取必须持续对抗平台的反自动化措施——本应用不做这种绕过，
-   * 改为让用户自己看页面录入。录入值同样落 store_snapshots（source_run_id 留空 = 手动来源），
-   * 界面会明确标注"手动"，绝不与自动采集的数字混淆。
-   */
-  handle(IPC_CHANNELS.OVERVIEW_MANUAL_METRIC, async (_e: IpcMainInvokeEvent, input: { storeId: string; metric: string; value: number }): Promise<IPCResult> => {
-    const requestId = generateRequestId()
-    try {
-      const storeId = String(input?.storeId || '')
-      const metric = String(input?.metric || '')
-      const value = Number(input?.value)
-      const store = storeId ? StoreManager.getStore(storeId) : null
-      if (!store) return error(ERROR_CODES.STORE_NOT_FOUND.code, '店铺不存在或已删除', requestId)
-      if (!/^biz\.[a-zA-Z]+$/.test(metric)) return error(ERROR_CODES.INVALID_ARGUMENT.code, '指标名不合法（仅允许 biz.* 经营指标）', requestId)
-      if (!Number.isFinite(value) || value < 0 || value > 1e12) return error(ERROR_CODES.INVALID_ARGUMENT.code, '指标值不合法（需为 0 ～ 1e12 的数字）', requestId)
-      TaskStore.insertSnapshot(storeId, metric, value, null)
-      writeAudit('task.create', 'success', { storeId, requestId: JSON.stringify({ kind: 'manual_metric', metric, value }) })
-      return success({ storeId, metric, value, manual: true }, requestId)
-    } catch (err: any) {
-      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
-    }
-  })
-
   // settings:get / settings:set
   handle(IPC_CHANNELS.SETTINGS_GET, async (_e: IpcMainInvokeEvent, input: { key: string }): Promise<IPCResult> => {
     const requestId = generateRequestId()
@@ -516,6 +271,20 @@ export function registerProfileAndMiscHandlers(): void {
       if (err?.name === 'ZodError') {
         return error(ERROR_CODES.INVALID_ARGUMENT.code, String(err.issues?.[0]?.message || '查询条件不合法'), requestId)
       }
+      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
+    }
+  })
+
+  // window:toggleFullScreen - F11（焦点在应用界面时由渲染层发起；焦点在店铺页面里走 guest 的快捷键）
+  handle(IPC_CHANNELS.WINDOW_TOGGLE_FULLSCREEN, async (e: IpcMainInvokeEvent): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    try {
+      const win = BrowserWindow.fromWebContents(e.sender)
+      if (!win || win.isDestroyed()) return error(ERROR_CODES.INTERNAL_ERROR.code, 'Window not available', requestId)
+      const next = !win.isFullScreen()
+      win.setFullScreen(next)
+      return success({ fullScreen: next }, requestId)
+    } catch (err: any) {
       return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
     }
   })

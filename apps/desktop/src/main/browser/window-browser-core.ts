@@ -16,6 +16,8 @@ import { registerFingerprintTarget, setFingerprintTargetActive, unregisterFinger
 import { buildStoreContextMenu, runStoreMenuAction, toStoreMenuInput, toElectronMenuTemplate } from './store-context-menu'
 import type { StoreContextMenuParams, StoreMenuDeps } from './store-context-menu'
 import { buildElementProbeScript, formatElementProbe } from './element-probe'
+import { printTab, savePdfFromWebContents, saveTabPdf } from './tab-print'
+import { recordVisit, updateHistoryTitle } from '../services/browsing-history'
 import type { ElementProbeResult } from './element-probe'
 import { buildElementPickerScript, describePickResult } from './element-picker'
 import type { ElementPickResult, PickMode } from './element-picker'
@@ -327,6 +329,7 @@ function tabSnapshot(tab: Tab, keepAliveIds: Set<string>) {
     url: tab.url,
     title: tab.title,
     isPinned: tab.isPinned,
+    muted: tab.muted === true,
     orderIndex: tab.orderIndex,
     loading,
     // 前进/后退按钮的真实可用性：没有 guest、或处于历史边界时界面应置灰
@@ -378,6 +381,10 @@ function emitTabs(storeId: string): void {
 export function openStoreBrowser(storeId: string, opts: { display?: boolean; source?: 'renderer' | 'main' } = {}): void {
   if (!hostWindow || hostWindow.isDestroyed()) {
     throw new Error('Host window not available')
+  }
+  // 已归档店铺不能打开：归档=退出日常使用，界面动作与任务派单都不该再把它拉起来（P1）
+  if (getStore(storeId)?.status === StoreStatus.ARCHIVED) {
+    throw new Error('STORE_ARCHIVED: 店铺已归档，请先在「店铺管理」里恢复后再打开')
   }
 
   // 由 ShopSessionManager 统一校验店铺并建立/复用底层 Session；
@@ -746,6 +753,7 @@ export function createTab(storeId: string, url?: string, opts: { activate?: bool
     url: safeUrl,
     title: '新标签页',
     isPinned: false,
+    muted: false,
     orderIndex: state.tabs.size,
     guestAttached: false,
     internal: opts.internal === true
@@ -906,6 +914,13 @@ function attachGuestWebContents(tab: Tab, wc: Electron.WebContents): void {
     try { emit(EVENT_CHANNELS.BROWSER_GUEST_FOCUSED, { storeId: tab.storeId, tabId: tab.id }) } catch { /* ignore */ }
   })
   applyBackgroundThrottling(tab)
+  // 静音是标签页状态而不是页面状态：guest 重挂（休眠唤醒/切页重建）后必须按 tab.muted 重新套用，
+  // 否则"我明明静音了，切回来又开始响"。
+  try { wc.setAudioMuted(tab.muted === true) } catch { /* ignore */ }
+  // 页面请求全屏（直播 / 视频）：<webview> 需要宿主窗口配合，否则全屏请求会被静默忽略。
+  // 离开时按事件恢复；不记忆用户原来的窗口状态——与 Chrome 一致（全屏是一次性的进入/退出）。
+  wc.on('enter-html-full-screen', () => { try { toggleHostWindowFullscreen(true) } catch { /* ignore */ } })
+  wc.on('leave-html-full-screen', () => { try { toggleHostWindowFullscreen(false) } catch { /* ignore */ } })
 
   wc.setWindowOpenHandler(({ url: targetUrl, disposition }) => {
     // 页面里 target=_blank 的链接、window.open、以及外站"在新标签页打开"都走这里。
@@ -933,6 +948,10 @@ function attachGuestWebContents(tab: Tab, wc: Electron.WebContents): void {
   })
   wc.on('page-title-updated', (_e, title) => {
     tab.title = title
+    // 标题晚于导航到达：只补标题，不增加访问次数（采集专用页不进历史）
+    if (!tab.internal) {
+      try { updateHistoryTitle({ storeId: tab.storeId, url: wc.getURL(), title }) } catch { /* 历史失败不影响页面 */ }
+    }
     saveTabToDatabase(tab)
     emitTabs(tab.storeId)
   })
@@ -941,6 +960,8 @@ function attachGuestWebContents(tab: Tab, wc: Electron.WebContents): void {
     openUrl: (u) => { try { createTab(tab.storeId, assertNavigableUrl(u)) } catch { /* ignore */ } },
     copyText: (t) => clipboard.writeText(t),
     probeElement: (pt) => { void probeElementAt(wc, pt) },
+    print: () => { const r = printTab(tab.storeId, tab.id); if (!r.requested) logMain('warn', `[browser:print] 右键打印失败 store=${tab.storeId} tab=${tab.id} reason=${r.reason || ''}`) },
+    savePdf: () => { void saveTabPdf(tab.storeId, tab.id).catch(err => logMain('warn', `[browser:savePdf] 右键导出失败 store=${tab.storeId} tab=${tab.id}: ${String((err as Error)?.message || err).slice(0, 160)}`)) },
     openStandalone: () => { try { openStandaloneWindow(tab.storeId, tab.id) } catch { /* ignore */ } }
   }))
   attachStoreReloadShortcuts(wc)
@@ -955,12 +976,19 @@ function attachGuestWebContents(tab: Tab, wc: Electron.WebContents): void {
       tab.url = newUrl
       saveTabToDatabase(tab)
     }
+    // 浏览历史：只记用户看得到的店铺页（采集专用页/后台工作页不进历史）
+    if (!tab.internal && !tab.worker) {
+      try { recordVisit({ storeId: tab.storeId, url: newUrl, title: tab.title }) } catch { /* 历史失败不影响导航 */ }
+    }
     emitTabs(tab.storeId)
     scheduleLoginDetection(tab.storeId)
   })
   wc.on('did-navigate-in-page', (_e, newUrl, isMainFrame) => {
     if (!isMainFrame) return
     tab.url = newUrl
+    if (!tab.internal && !tab.worker) {
+      try { recordVisit({ storeId: tab.storeId, url: newUrl, title: tab.title }) } catch { /* 历史失败不影响导航 */ }
+    }
     emitTabs(tab.storeId)
     const now = Date.now()
     const last = inPageSaveAt.get(tab.id) || 0
@@ -1618,7 +1646,18 @@ function attachBrowserToolShortcuts(wc: Electron.WebContents, storeId: string, t
       if (key === 'arrowright') { emitShortcut('forward'); return }
     }
 
+    // F11：窗口全屏（Chrome 同键位）。不带 Ctrl，所以放在 mod 判断之前。
+    if (key === 'f11') { event.preventDefault(); toggleHostWindowFullscreen(); return }
+
     if (!mod) return
+
+    // Ctrl+P：打印当前页。对话框由 Electron 直接弹，不经过渲染层——焦点在页面里时也立刻生效。
+    if (!input.shift && !input.alt && (code === 'KeyP' || key === 'p')) {
+      event.preventDefault()
+      const printed = printTab(storeId, tabId)
+      if (!printed.requested) logMain('warn', `[browser:print] 快捷键打印失败 store=${storeId} tab=${tabId} reason=${printed.reason || ''}`)
+      return
+    }
 
     // Ctrl+Shift+T：恢复最近关闭的标签页（浏览器通行快捷键）
     if (input.shift && !input.alt && (code === 'KeyT' || key === 't')) { emitShortcut('reopen-tab'); return }
@@ -1627,6 +1666,8 @@ function attachBrowserToolShortcuts(wc: Electron.WebContents, storeId: string, t
     if (!input.shift && !input.alt) {
       if (code === 'KeyT' || key === 't') { emitShortcut('new-tab'); return }
       if (code === 'KeyL' || key === 'l') { emitShortcut('focus-address'); return }
+      // Ctrl+K 与 Ctrl+L 同义：Chrome 两者都能定位地址栏
+      if (code === 'KeyK' || key === 'k') { emitShortcut('focus-address'); return }
       if (code === 'KeyD' || key === 'd') { emitShortcut('bookmark'); return }
       const digit = /^Digit([1-9])$/.exec(code) || /^([1-9])$/.exec(key)
       if (digit) { emitShortcut('activate-tab', Number(digit[1]) - 1); return }
@@ -1654,6 +1695,26 @@ function attachBrowserToolShortcuts(wc: Electron.WebContents, storeId: string, t
 /**
  * 导航控制（地址栏 前进/后退/刷新/停止/硬刷新）
  */
+/** 标签页静音（Chrome 的标签音频静音）：只作用于该 guest，并立刻广播给标签栏。 */
+export function setTabMuted(storeId: string, tabId: string, muted: boolean): void {
+  const state = browserStates.get(storeId)
+  const tab = state?.tabs.get(tabId)
+  if (!tab) throw new Error('Tab not found')
+  tab.muted = muted
+  try {
+    if (tab.webContents && !tab.webContents.isDestroyed()) tab.webContents.setAudioMuted(muted)
+  } catch { /* guest 正在销毁：状态仍然记下，重挂时会按 tab.muted 重新套用 */ }
+  emitTabs(storeId)
+}
+
+/** 窗口全屏（F11 与页面 HTML5 全屏共用）：force 缺省 = 切换。返回切换后的状态。 */
+export function toggleHostWindowFullscreen(force?: boolean): boolean {
+  if (!hostWindow || hostWindow.isDestroyed()) return false
+  const next = typeof force === 'boolean' ? force : !hostWindow.isFullScreen()
+  try { hostWindow.setFullScreen(next) } catch { return hostWindow.isFullScreen() }
+  return next
+}
+
 export function tabNavigationControl(storeId: string, tabId: string, action: 'back' | 'forward' | 'reload' | 'stop' | 'hard-reload'): void {
   const state = browserStates.get(storeId)
   const tab = state?.tabs.get(tabId)
@@ -1666,6 +1727,15 @@ export function tabNavigationControl(storeId: string, tabId: string, action: 'ba
   // 停止只在真的在加载时调用：否则给用户一种"点了没反应"的错觉
   if (action === 'stop' && wc.isLoading()) wc.stop()
   if (action === 'hard-reload') wc.reloadIgnoringCache()
+}
+
+/** 独立窗口的「另存为 PDF」：与标签页同一套保存对话框与命名规则 */
+async function saveStandalonePdf(win: BrowserWindow): Promise<void> {
+  try {
+    await savePdfFromWebContents(win.webContents)
+  } catch (err) {
+    logMain('warn', `[browser:savePdf] 独立窗口导出失败: ${String((err as Error)?.message || err).slice(0, 160)}`)
+  }
 }
 
 /** 在独立窗口打开当前页（F-BROWSER-004 / §14 逃生入口） */
@@ -1732,6 +1802,9 @@ export function openStandaloneWindow(storeId: string, tabId?: string): void {
     openUrl: (u) => { try { win.loadURL(assertNavigableUrl(u)).catch(() => { /* 错误由页面呈现 */ }) } catch { /* ignore */ } },
     copyText: (t) => clipboard.writeText(t),
     probeElement: (pt) => { void probeElementAt(win.webContents, pt) },
+    // 独立窗口没有标签 id：打印/导出直接作用在这个窗口的 WebContents 上（同一套 Electron API）
+    print: () => { try { win.webContents.print({ printBackground: true, silent: false }) } catch (err) { logMain('warn', `[browser:print] 独立窗口打印失败: ${String((err as Error)?.message || err).slice(0, 160)}`) } },
+    savePdf: () => { void saveStandalonePdf(win) },
     openStandalone: () => { /* 已在独立窗口，无需再用 */ }
   }), { isStandalone: true })
   attachStoreReloadShortcuts(win.webContents)

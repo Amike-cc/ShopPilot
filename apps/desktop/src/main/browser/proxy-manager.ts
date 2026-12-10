@@ -13,8 +13,9 @@ import { saveProxyCredentials, deleteProxyCredentials, credentialRefs, getProxyC
 import { reconfigureProxy } from '../browser/session-manager'
 import { writeAudit } from '../services/audit-logger'
 import { acceptanceHooksEnabled } from '../services/acceptance-gate'
-import { sameProxyEndpoint } from '@shared/proxy-scope'
+import { normalizeProxyEndpointHost, sameProxyEndpoint } from '@shared/proxy-scope'
 import { isValidProxyHost, normalizeProxyHost } from './proxy-host'
+import { socks5ConnectReplyLength } from './proxy-socks5'
 
 export type ProxyType = 'http' | 'https' | 'socks5'
 
@@ -176,7 +177,20 @@ export async function updateProxy(
    * "搬"到新主机，后续 407 自动注入时发给新主机。这里在地址变化时强制清空旧凭据，
    * 只保留本次 patch 里显式提供的那一半（另一半为空，不会把旧密码带过去）。
    */
-  const endpointChanged = merged.type !== existing.type || merged.host !== existing.host || merged.port !== existing.port
+  // 比较口径必须与同文件的出口冲突检查（findProxyEndpointConflict）和
+  // @shared/proxy-scope 的 sameProxyEndpoint **完全一致**（统一用 normalizeProxyEndpointHost）。
+  //
+  // 旧实现用 normalizeProxyHost（不忽略大小写），而那两处忽略大小写，于是同一个 host
+  // 会被判出两种结论：这里判"换了出口"→清掉已保存的代理凭据；冲突检查又判"同一出口"
+  // → 若该代理已绑定给某店铺，更新会被当成与该店铺冲突而直接拒绝。
+  // 触发路径：库里存的是用户手输的大小写（如 Proxy.Example.com），表单里改成
+  // proxy.example.com —— DNS 大小写不敏感，明明是同一台机器（2026-12-08 修复）。
+  //
+  // existing.host 还可能是旧版本存下的带方括号 IPv6；normalizeProxyEndpointHost
+  // 同时去空白/方括号并忽略大小写，这两种历史数据都能正确识别为"未换出口"。
+  const endpointChanged = merged.type !== existing.type
+    || normalizeProxyEndpointHost(merged.host) !== normalizeProxyEndpointHost(existing.host)
+    || merged.port !== existing.port
   if (endpointChanged) {
     // 修改出口同样受严格隔离约束：A 绑 h:443 时，把 B 的代理记录改成 h:443 也必须拒绝。
     const conflict = findProxyEndpointConflict(merged.host, merged.port, { excludeProxyId: proxyId })
@@ -272,6 +286,10 @@ export interface ProxyCheckResult {
 }
 
 const DEFAULT_PROXY_ECHO_URL = 'https://api.ipify.org?format=json'
+/** 体检响应体上限：恶意代理可用持续流绕过空闲超时，必须按总量截断。 */
+const MAX_PROXY_BODY_BYTES = 256 * 1024
+/** 握手应答缓冲上限（CONNECT 头 / SOCKS5 应答）：防止对端只发数据不给分隔符。 */
+const MAX_PROXY_HANDSHAKE_BYTES = 64 * 1024
 
 function proxyAuthHeader(credentials?: { username?: string; password?: string }): string | undefined {
   if (!credentials?.username) return undefined
@@ -317,7 +335,13 @@ function requestOverConnectedSocket(socket: Socket | TLSSocket, target: URL, tim
         agent: false
       }, res => {
         const chunks: Buffer[] = []
-        res.on('data', chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
+        let received = 0
+        res.on('data', chunk => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+          received += buf.length
+          if (received > MAX_PROXY_BODY_BYTES) { req.destroy(new Error('PROXY_RESPONSE_TOO_LARGE')); return }
+          chunks.push(buf)
+        })
         res.on('end', () => finish(undefined, { status: res.statusCode || 0, body: Buffer.concat(chunks).toString('utf8').slice(0, 64 * 1024) }))
         res.on('error', error => finish(error))
       })
@@ -343,8 +367,15 @@ function connectHttpProxy(draft: ProxyDraft, target: URL, timeoutMs: number, cre
         agent: false
       }, res => {
         const chunks: Buffer[] = []
-        res.on('data', chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
+        let received = 0
+        res.on('data', chunk => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+          received += buf.length
+          if (received > MAX_PROXY_BODY_BYTES) { req.destroy(new Error('PROXY_RESPONSE_TOO_LARGE')); return }
+          chunks.push(buf)
+        })
         res.on('end', () => resolve({ status: res.statusCode || 0, body: Buffer.concat(chunks).toString('utf8').slice(0, 64 * 1024) }))
+        res.on('error', reject)
       })
       req.setTimeout(timeoutMs, () => req.destroy(new Error('PROXY_TIMEOUT')))
       req.on('error', reject)
@@ -369,6 +400,7 @@ function connectHttpProxy(draft: ProxyDraft, target: URL, timeoutMs: number, cre
     let buffer = Buffer.alloc(0)
     const onData = (chunk: Buffer): void => {
       buffer = Buffer.concat([buffer, chunk])
+      if (buffer.length > MAX_PROXY_HANDSHAKE_BYTES) { raw.destroy(); reject(new Error('PROXY_INVALID')); return }
       const end = buffer.indexOf('\r\n\r\n')
       if (end < 0) return
       raw.off('data', onData)
@@ -398,6 +430,7 @@ function connectSocks5Proxy(draft: ProxyDraft, target: URL, timeoutMs: number, c
     }
     raw.on('data', (chunk: Buffer) => {
       buffer = Buffer.concat([buffer, chunk])
+      if (buffer.length > MAX_PROXY_HANDSHAKE_BYTES) { raw.destroy(); reject(new Error('PROXY_INVALID')); return }
       try {
         if (stage === 'greeting') {
           const head = consume(2); if (!head) return
@@ -422,11 +455,13 @@ function connectSocks5Proxy(draft: ProxyDraft, target: URL, timeoutMs: number, c
           raw.write(Buffer.concat([Buffer.from([5, 1, 0, 3, host.length]), host, Buffer.from([port >> 8, port & 255])]))
           return
         }
-        const head = consume(4); if (!head) return
-        if (head[0] !== 5 || head[1] !== 0) throw new Error('PROXY_SOCKS5_CONNECT_FAILED')
-        const addressLength = head[3] === 1 ? 4 : head[3] === 4 ? 16 : buffer[0]
-        const skip = head[3] === 3 ? 1 + addressLength + 2 : addressLength + 2
-        if (!consume(skip)) return
+        // 应答可能拆包：必须等“头 + 地址 + 端口”全部到齐再转发请求，
+        // 否则域名长度字节未到时会把请求写进尚未读完的应答（旧实现 skip=NaN 直接放行）。
+        const total = socks5ConnectReplyLength(buffer)
+        if (total === null) return
+        if (total < 0) throw new Error('PROXY_SOCKS5_INVALID')
+        if (buffer.length < total) return
+        buffer = buffer.subarray(total)
         raw.removeAllListeners('data')
         requestOverConnectedSocket(raw, target, timeoutMs).then(resolve, reject)
       } catch (error) { raw.destroy(); reject(error) }
@@ -509,17 +544,20 @@ function findProxyEndpointConflict(
   port: number,
   options: { excludeProxyId?: string; excludeStoreId?: string } = {}
 ): { name?: string; status?: string; deletedAt?: number | null } | undefined {
-  const where = ["sp.mode = 'bound'", 'lower(p.host) = lower(?)', 'p.port = ?']
-  const args: Array<string | number> = [host, port]
+  // 先按端口缩小范围，host 在 JS 里按统一口径比较：SQL 的 lower(host)=lower(?)
+  // 对旧版带方括号/空白的 IPv6 记录会漏判，等于给“换条记录复用出口”留了后门。
+  const where = ["sp.mode = 'bound'", 'p.port = ?']
+  const args: Array<string | number> = [port]
   if (options.excludeProxyId) { where.push('sp.proxy_id <> ?'); args.push(options.excludeProxyId) }
   if (options.excludeStoreId) { where.push('sp.store_id <> ?'); args.push(options.excludeStoreId) }
-  const row = getDatabase().prepare(`
-    SELECT s.name AS name, s.status AS status, s.deleted_at AS deleted_at FROM store_proxies sp
+  const rows = getDatabase().prepare(`
+    SELECT p.host AS host, s.name AS name, s.status AS status, s.deleted_at AS deleted_at FROM store_proxies sp
     JOIN proxies p ON p.id = sp.proxy_id
     LEFT JOIN stores s ON s.id = sp.store_id
     WHERE ${where.join(' AND ')}
-    LIMIT 1
-  `).get(...args) as { name?: string; status?: string; deleted_at?: number | null } | undefined
+  `).all(...args) as Array<{ host?: string; name?: string; status?: string; deleted_at?: number | null }>
+  const target = normalizeProxyEndpointHost(host)
+  const row = rows.find(item => normalizeProxyEndpointHost(item.host) === target)
   return row ? { name: row.name, status: row.status, deletedAt: row.deleted_at } : undefined
 }
 

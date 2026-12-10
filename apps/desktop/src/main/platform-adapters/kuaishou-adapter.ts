@@ -1,6 +1,6 @@
 import type { PlatformDef } from '@shared/constants/platforms'
 import { businessProfileFor } from '@shared/constants/business'
-import { SalesMetricsDomAdapter } from './sales-metrics-dom-adapter'
+import { DomPlatformAdapter } from './dom-platform-adapter'
 
 const KUAISHOU_LEGACY_HOST = 's.kwaixiaodian.com'
 const KUAISHOU_SYT_HOST = 'syt.kwaixiaodian.com'
@@ -23,12 +23,12 @@ const KUAISHOU_SYT_HOST = 'syt.kwaixiaodian.com'
  * 采集锚点：生意通 → 商品 → 商品总览（实测 2026-09-13），一页覆盖五个指标；
  * 页面默认周期是「昨日」，档案统一点「近7日」，因此落库周期是 LAST_7_DAYS 而不是 TODAY。
  */
-export class KuaishouAdapter extends SalesMetricsDomAdapter {
+export class KuaishouAdapter extends DomPlatformAdapter {
   constructor(platform: PlatformDef) {
     super(platform, {
       profile: businessProfileFor(platform.name),
       probe: { hosts: [KUAISHOU_SYT_HOST, KUAISHOU_LEGACY_HOST] },
-      adapterVersion: 'kuaishou-sales-v1'
+      adapterVersion: 'kuaishou-dom-v1'
     })
   }
 }

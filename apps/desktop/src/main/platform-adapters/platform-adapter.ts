@@ -5,23 +5,6 @@ import type {
   PlatformLoginResult,
   PlatformLoginStatus
 } from '@shared/contracts/platform-adapter'
-import type {
-  SalesMetricsCollectionResult,
-  SalesMetricsEvidenceCheck,
-  SalesMetricsPeriodType
-} from '@shared/contracts/sales-metrics'
-
-/**
- * 采集拒停的原因码：Adapter 用它表达"再重试也不会好"，Main 据此停机等待用户。
- * 这些码会一路传到运行记录、计划和前端状态卡，所以必须是稳定的大写码。
- */
-export const SALES_METRICS_STOP_REASON_CODES = [
-  'LOGIN_REQUIRED',
-  'VERIFY_REQUIRED',
-  'PERMISSION_DENIED',
-  'PAGE_CHANGED'
-] as const
-export type SalesMetricsStopReasonCode = typeof SALES_METRICS_STOP_REASON_CODES[number]
 
 /** Main 进程内部上下文；严禁把它序列化或返回给 Renderer。 */
 export interface PlatformAdapterContext {
@@ -35,10 +18,7 @@ export interface PlatformAdapterContext {
 
 export interface PlatformAdapter {
   readonly adapterName: string
-  /**
-   * Adapter 版本。页面改版后旧解析器必须作废，所以版本号会随每次运行写进
-   * `sales_metrics.adapter_version` 与运行记录，用来回答"这行数据是哪版解析器写的"。
-   */
+  /** Adapter 版本：登录判据变更时递增，用来回答"这次判定是哪版逻辑做的"。 */
   readonly adapterVersion: string
   readonly platform: string
   supports(platform: string): boolean
@@ -46,36 +26,9 @@ export interface PlatformAdapter {
   detectLoginStatus(context: PlatformAdapterContext): Promise<PlatformLoginResult>
 }
 
-/** 只由已声明 salesMetrics=true 的平台实现；能力未验证时仍可安全返回 DATA_SOURCE_NOT_VERIFIED。 */
-export interface SalesMetricsCapableAdapter extends PlatformAdapter {
-  /**
-   * 该平台页面**固定住的**统计周期。
-   *
-   * 为什么需要：页面默认周期各平台不同，档案里的周期控件会把口径切成不同长度
-   * （实测快手商品总览默认"昨日"、微信首页默认"今天"，两者档案都统一切成"近7日/近7天"）。
-   * 自动采集必须按这个周期落库，否则就是把 7 天的数字标成今天。
-   */
-  getPreferredPeriodType?(): SalesMetricsPeriodType
-  collectSalesMetrics(
-    context: PlatformAdapterContext,
-    options: { periodType: SalesMetricsPeriodType; periodStart?: number; periodEnd?: number; timeoutMs: number }
-  ): Promise<SalesMetricsCollectionResult & { storeMetrics?: import('@shared/contracts/sales-metrics').SalesMetrics[] }>
-  /**
-   * 证据自检：本次拿到的字段是否真的由该来源产生。
-   *
-   * Main 用它把"Adapter 自称成功"降级：`SUCCEEDED` 但证据不通过 → `PARTIAL`，
-   * 字段与页面结构对不上 → `PAGE_CHANGED`。没有这一步，页面改版后旧选择器
-   * 匹配到别的数字也会被当成成功写库。
-   */
-  verifyEvidence(
-    result: SalesMetricsCollectionResult & { storeMetrics?: import('@shared/contracts/sales-metrics').SalesMetrics[] },
-    context: PlatformAdapterContext
-  ): SalesMetricsEvidenceCheck
-}
-
 export const LOGIN_DETECTION_ONLY_CAPABILITIES: Readonly<PlatformAdapterCapabilities> = Object.freeze({
   loginDetection: true,
-  // 保留旧诊断字段，当前产品不再提供订单管理能力。
+  // 保留旧诊断字段，当前产品不再提供订单/经营数据能力。
   orders: false,
   salesMetrics: false,
   productSalesMetrics: false,

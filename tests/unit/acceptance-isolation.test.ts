@@ -120,10 +120,6 @@ describe('每个会启动被测应用的脚本都自带隔离', () => {
    * 或走 appArgs/childEnv 统一启动器；只看 SHOPPILOT_ACCEPTANCE 不算数——那只是钩子开关。
    */
   const REAL_DATA_PROBES = new Set([
-    'tools/acceptance/sales-metrics-real-probe.js',
-    'tools/acceptance/sales-metrics-anchor-probe.js',
-    'tools/acceptance/sales-metrics-soak.js',
-    'tools/acceptance/sales-metrics-db-inspect.js',
     'tools/acceptance/m0-db-verify.js',
     'tools/acceptance/cleanup-agent-fixture.js'
   ])

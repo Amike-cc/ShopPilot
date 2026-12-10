@@ -16,6 +16,21 @@ export function containsControlCharacter(value: string): boolean {
 }
 
 /**
+ * 非 Google Chrome 的 Chromium 派生浏览器（UA 里同样带 `Chrome/<版本>`）。
+ * 引擎是 Chromium/Electron，无法真实模拟它们的 UA-CH brands 与专有特性。
+ *
+ * 这份名单被 **校验**（profile-validation）与 **注入**（fingerprint-injector）
+ * 共用：两处各写一份正则，迟早会出现“校验放行、注入拒绝”的自相矛盾。
+ */
+export function isNonChromeBrowserUa(ua: string): boolean {
+  // 名单必须覆盖"UA 里同样带 Chrome/<版本> 与 Safari/<版本>、但 UA-CH brands 不是
+  // Google Chrome"的 Chromium 派生浏览器：只挡 Edge/Opera/iOS 会漏掉 Vivaldi、
+  // Yandex、三星、UC、Whale、Electron 等，校验放行后注入层却伪造 Google Chrome
+  // 的 brands / 高熵值——一次 UA-CH 比对就能看出自相矛盾（2026-12-08 审查补充）。
+  return /(?:Edg|EdgA|EdgiOS|OPR|OPT|CriOS|FxiOS|Brave|Vivaldi|YaBrowser|SamsungBrowser|UCBrowser|Whale|Electron|DuckDuckGo|Qwant|Maxthon)\//i.test(ua)
+}
+
+/**
  * 只接受桌面 Chrome/Chromium UA。
  *
  * 引擎就是 Chromium/Electron；报 Edge/Opera/iOS Chrome 的同时，UA-CH brands、
@@ -26,7 +41,7 @@ export function isValidProfileUserAgent(value: unknown): value is string {
   if (typeof value !== 'string' || containsControlCharacter(value)) return false
   const ua = value.trim()
   if (ua.length < 16 || ua.length > 512 || !/^Mozilla\/5\.0 \([^)]{1,240}\)/.test(ua)) return false
-  if (/(?:Edg|EdgA|EdgiOS|OPR|OPT|CriOS|FxiOS|Brave)\//i.test(ua)) return false
+  if (isNonChromeBrowserUa(ua)) return false
   return /Chrome\/\d+\.\d+\.\d+\.\d+/.test(ua) && /Safari\/\d+(?:\.\d+)+/.test(ua)
 }
 

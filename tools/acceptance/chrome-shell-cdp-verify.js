@@ -191,8 +191,8 @@ async function main() {
     const keepAlive = await ui.eval(`
       const before = document.querySelector('[data-test="dashboard-browser-viewport"] webview')?.getWebContentsId?.() || 0
       const tabs = [...document.querySelectorAll('.chrome-app-tab')]
-      const overview = tabs.find(tab => (tab.textContent || '').includes('经营总览'))
-      overview?.click()
+      const newTab = tabs.find(tab => (tab.textContent || '').includes('新标签页'))
+      newTab?.click()
       await new Promise(r => setTimeout(r, 500))
       const hidden = getComputedStyle(document.querySelector('[data-test="dashboard-browser-viewport"]')).display === 'none'
       const appHost = !!document.querySelector('[data-test="chrome-app-host"]')

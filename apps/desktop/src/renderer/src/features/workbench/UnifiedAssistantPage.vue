@@ -4,7 +4,7 @@
       <div>
         <span class="dashboard-eyebrow">WORKSPACE / AI ASSISTANT</span>
         <h1>AI 电商助手</h1>
-        <p>按经营诊断、商品文案、客服话术、活动策划、数据分析等场景给出可执行建议；可显式带入店铺名称与平台作为背景。助手只提供文字建议，不读取平台数据，也不执行任何操作。</p>
+        <p>按经营诊断、商品文案、客服话术、活动策划、数据分析等场景给出可执行建议；可显式带入店铺名称与平台作为背景。助手还可以做「只读全店体检」：读本机已保存的店铺、浏览器环境、任务、客服检查与 Agent 记录，生成带证据的报告；不打开店铺页面、不读取平台后台、不执行任何写操作。</p>
       </div>
       <AiToolSettings title="AI 电商助手 · 模型设置" :sections="['text']" @closed="agent.refreshAiConfigured()" />
     </header>

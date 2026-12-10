@@ -24,7 +24,7 @@
 │  services/   日志/审计/应用锁/safeStorage/备份/诊断/密码框/验收门禁/记忆/AI/客服监控        │
 │  ipc/        20 个 handler 模块，按域注册 ipcMain.handle                                    │
 │  db/         database.ts（WAL/外键/连接）+ migrations.ts（版本化迁移）                      │
-│  platform-adapters/ products/ sales-metrics/ orders/  平台档案与业务域                      │
+│  platform-adapters/ products/ orders/  平台档案与业务域                                  │
 └───────────┬──────────────────────────────────────────────────────────┬────────────────────┘
             │ ipcMain.handle / webContents.send                        │ 同一 Session（partition）
 ┌───────────▼───────────────────┐                       ┌──────────────▼────────────────────┐
@@ -174,7 +174,7 @@
 ```
 ├── apps/desktop/
 │   ├── src/main/          # 主进程：browser/ db/ ipc/ stores/ tasks/ services/ products/
-│   │                      #   sales-metrics/ orders/ platform-adapters/
+│   │                      #   orders/ platform-adapters/
 │   ├── src/preload/       # 白名单 API（contextIsolation + sandbox）
 │   ├── src/renderer/      # 单屏 Vue 工作台：app/ components/ features/ assets/
 │   ├── resources/         # 随包资源（窗口图标、pw-dialog preload 等）

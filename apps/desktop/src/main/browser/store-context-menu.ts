@@ -22,6 +22,8 @@ export type StoreMenuId =
   | 'forward'
   | 'reload'
   | 'hardReload'
+  | 'print'
+  | 'savePdf'
   | 'cut'
   | 'copy'
   | 'paste'
@@ -79,7 +81,11 @@ export function buildStoreContextMenu(input: StoreMenuInput): StoreMenuItem[] {
     { id: 'forward', label: '前进', enabled: input.canGoForward },
     { type: 'separator' },
     { id: 'reload', label: '重新加载' },
-    { id: 'hardReload', label: '强制重新加载（不使用缓存）' }
+    { id: 'hardReload', label: '强制重新加载（不使用缓存）' },
+    // 打印/另存为 PDF：与 Chrome 的「打印…」同语义（系统对话框），不写文件到未知位置
+    { type: 'separator' },
+    { id: 'print', label: '打印…' },
+    { id: 'savePdf', label: '另存为 PDF…' }
   ]
 
   if (input.linkUrl) {
@@ -143,6 +149,10 @@ export interface StoreMenuDeps {
    * 不 await、不关心结果——菜单弹出期间阻塞主进程反而会让菜单卡住。
    */
   probeElement(point: { x: number; y: number }): void
+  /** 打印当前页（系统打印对话框） */
+  print(): void
+  /** 另存为 PDF（保存对话框 + printToPDF） */
+  savePdf(): void
   /** 在独立窗口打开当前标签页（独立窗口场景传空实现） */
   openStandalone(): void
 }
@@ -158,6 +168,8 @@ export function runStoreMenuAction(
     case 'forward': return deps.wc.goForward()
     case 'reload': return deps.wc.reload()
     case 'hardReload': return deps.wc.reloadIgnoringCache()
+    case 'print': return deps.print()
+    case 'savePdf': return deps.savePdf()
     case 'cut': return deps.wc.cut()
     case 'copy': return deps.wc.copy()
     case 'paste': return deps.wc.paste()

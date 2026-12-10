@@ -25,7 +25,8 @@ export const STORE_STATUS_LABEL: Readonly<Record<string, string>> = {
   [StoreStatus.NEEDS_LOGIN]: '登录失效',
   [StoreStatus.PROXY_ERROR]: '代理异常',
   [StoreStatus.OFFLINE]: '离线',
-  [StoreStatus.INCOMPLETE]: '离线',
+  // 新建但没配完的店显示「未配置」：以前与真正离线同文案，用户分不清"没配好"和"掉线了"（P2-4）
+  [StoreStatus.INCOMPLETE]: '未配置',
   [StoreStatus.ARCHIVED]: '已归档'
 }
 

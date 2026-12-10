@@ -6,8 +6,10 @@ import {
   clampWarmStoreLimit,
   downloadStateLabel,
   formatFindProgress,
+  formatHistoryTime,
   isDownloadActiveState,
   isTerminalDownloadState,
+  pdfFileName,
   tabKeepAliveLimitLabel,
   warmStoreLimitLabel
 } from '@shared/browser-tools'
@@ -94,5 +96,48 @@ describe('同店标签页保活档位', () => {
     expect(tabKeepAliveLimitLabel(1)).toBe('1 个/店 · 约 110MB')
     expect(tabKeepAliveLimitLabel(3)).toBe('3 个/店 · 约 330MB')
     expect(tabKeepAliveLimitLabel(99)).toBe('6 个/店 · 约 660MB')
+  })
+})
+
+describe('另存为 PDF 的默认文件名', () => {
+  it('用页面标题 + 当天日期，后缀固定 .pdf', () => {
+    const name = pdfFileName('抖店 · 商品管理', Date.UTC(2026, 11, 10, 4, 0, 0))
+    expect(name).toContain('抖店 · 商品管理')
+    expect(name.endsWith('.pdf')).toBe(true)
+  })
+
+  it('页面标题里的 Windows 非法字符被替换，不产生非法路径', () => {
+    const name = pdfFileName('a/b\\c:d*e?f"g<h>i|j', Date.UTC(2026, 0, 2))
+    expect(name).not.toMatch(/[\\/:*?"<>|]/)
+    expect(name.endsWith('.pdf')).toBe(true)
+  })
+
+  it('空标题/纯空白退化为「页面」；结尾点与空格被去掉', () => {
+    expect(pdfFileName('   ')).toMatch(/^页面-\d{4}-\d{2}-\d{2}\.pdf$/)
+    expect(pdfFileName('订单...')).toMatch(/^订单-\d{4}-\d{2}-\d{2}\.pdf$/)
+  })
+
+  it('超长标题被截断，文件名不会无限增长', () => {
+    const name = pdfFileName('长'.repeat(400))
+    expect(name.length).toBeLessThanOrEqual(120)
+  })
+})
+
+describe('浏览历史时间文案', () => {
+  const now = new Date(2026, 11, 10, 15, 30).getTime()
+
+  it('今天只给时间（HH:mm）', () => {
+    expect(formatHistoryTime(new Date(2026, 11, 10, 9, 5).getTime(), now)).toBe('09:05')
+    expect(formatHistoryTime(new Date(2026, 11, 10, 0, 0).getTime(), now)).toBe('00:00')
+  })
+
+  it('昨天带「昨天」前缀（含跨零点的边界）', () => {
+    expect(formatHistoryTime(new Date(2026, 11, 9, 23, 59).getTime(), now)).toBe('昨天 23:59')
+    expect(formatHistoryTime(new Date(2026, 11, 9, 0, 0).getTime(), now)).toBe('昨天 00:00')
+  })
+
+  it('同年给「月-日」，跨年给完整日期', () => {
+    expect(formatHistoryTime(new Date(2026, 0, 2, 8, 7).getTime(), now)).toBe('01-02 08:07')
+    expect(formatHistoryTime(new Date(2025, 11, 31, 22, 0).getTime(), now)).toBe('2025-12-31 22:00')
   })
 })

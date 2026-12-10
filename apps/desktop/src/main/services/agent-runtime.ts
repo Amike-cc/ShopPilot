@@ -766,7 +766,7 @@ async function requestChatCompletion(profile: any, key: string, opts: { system: 
       try {
         response = await fetch(String(profile.endpoint), {
           method: 'POST',
-          headers: buildChatRequestHeaders(key),
+          headers: buildChatRequestHeaders(key, String(profile.endpoint)),
           body: JSON.stringify(buildChatRequestBody({
             model: profile.model,
             system: compactedSystem.text,
@@ -833,7 +833,7 @@ export async function testModelProfile(profileId: string, actorAgentId: string):
   }
   try {
     // 健康检查：固定问一句 JSON，温度 0、输出 32 token（走同一个请求体构造点）
-    const healthHeaders = buildChatRequestHeaders(key)
+    const healthHeaders = buildChatRequestHeaders(key, String(profile.endpoint))
     const healthBody = JSON.stringify(buildChatRequestBody({
       model: profile.model,
       system: '只回复 JSON：{"ok":true}',
@@ -1029,7 +1029,7 @@ async function executeModelJob(row: any, actorAgentId: string): Promise<any> {
         try {
           response = await fetch(String(config.endpoint ?? profile.endpoint), {
             method: 'POST',
-            headers: buildChatRequestHeaders(key),
+            headers: buildChatRequestHeaders(key, String(config.endpoint ?? profile.endpoint)),
             body: JSON.stringify(buildChatRequestBody({
               model: String(config.model ?? profile.model),
               system: modelSystemPrompt,

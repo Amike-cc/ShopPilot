@@ -152,8 +152,6 @@ const manifest = {
   dbSchemaVersion: readDbSchemaVersion(),
   acceptanceSuites: [
     'node tools/acceptance/store-drag-local-verify.js（10 项：店铺拖动状态、插入线、数据库顺序、刷新后持久化）',
-    'node tools/acceptance/invoice-license-local-verify.js（营业执照归组/筛选/校验/CSV 字段/刷新恢复，按主体行显示、逐店获取结果、导出跟随主体筛选并由主进程按 key 复核。⚠ 使用直接写入的发票快照，采集链路由 sales-metrics/collection-history 套件另行覆盖）',
-    'node tools/acceptance/tax-report-real-verify.mjs（21 项：涉税信息报送分区、平台用途限制同屏展示、真机采集后报送期落屏（快手 readTable / 抖店 readTable / 微信小店 **readApi**）、三段收入拆成金额、**按主体统计**与按店铺两种视图。⚠ 需登录态的三家店铺，非隔离环境，故不计入本版复跑门槛）',
     'node tools/acceptance/m3-runner.js（任务引擎、副作用步骤白名单/门禁/恢复、AI 配置与生成、调度、任务列表 UI、重复启动拒绝）',
     'node tools/acceptance/m1-runner.js（含 DOM <webview> 真实嵌入与重载重注册、跨店分区隔离、设置页签、左右栏收起、回收站徽标、国内四平台目录与平台入口链路）',
     'pnpm test:customer-service-switch（两家临时店铺：同店工作台/客服共享分区与 Cookie 同步、跨店隔离、单店挂载、客服恶意导航拦截、工作台导航放行、店铺切换与返回工作台）',
@@ -161,11 +159,8 @@ const manifest = {
     'node tools/acceptance/sec-runner.js（44 项，含弹层遮挡与行内删除按钮守卫）',
     'node tools/acceptance/m4-runner.js（13 阶段检查：解包态 19 项含主进程对话真实点击 / 单实例互斥 / 安装 / 升级 / 卸载）',
     'node tools/acceptance/custom-task-local-verify.js（54 项：自定义任务编排、真实仿真页读值/点击/截图哈希、拾取遮罩与失败码）',
-    'node tools/acceptance/ai-config-cdp-verify.js（23 项：文本/生图配置、预设与秒级超时、Key 显隐、未保存保护（页签/浮层/侧栏）、模型筛选、真实打到本机假端点的测试连接）',
-    'node tools/acceptance/ai-tool-settings-cdp-verify.js（13 项：功能内设置浮层只含该工具配置、保存落库、浮层未保存保护、只读测试、真实 mock 生图）',
+    'node tools/acceptance/ai-config-cdp-verify.js（文本 AI 配置、预设与秒级超时、Key 显隐、未保存保护（页签/浮层/侧栏）、模型筛选、真实打到本机假端点的测试连接）',
     'node tools/acceptance/assistant-cdp-verify.js（AI 电商助手：场景/店铺背景/富文本/请求边界/失败重试/清空对话）',
-    'node tools/acceptance/chat-image-cdp-verify.js（对话生图：多参考图 multipart、草稿恢复、取消、自动入库、会话恢复）',
-    'node tools/acceptance/product-main-image-cdp-verify.js（商品主图：实拍图上传/风格/比例/张数、mock 出图、重试、取消、自动入库、恢复）',
     'node tools/release/update-runner.js（更新链路 16 项：本地 feed 覆盖 / 检查 / SHA-512 下载校验 / pending 落盘 / 审计 / stable+beta 双通道 / 故障如实报错 / 重启自动检查）',
     `pnpm test（${testSummary}）`
   ],

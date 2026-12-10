@@ -11,6 +11,11 @@ import { ERROR_CODES } from '@shared/errors/error-codes'
 import * as WindowManager from '../browser/window-manager'
 import * as StoreManager from '../stores/store-manager'
 import { readStoreNameFromTab } from '../browser/store-name-reader'
+import { printTab, saveTabPdf } from '../browser/tab-print'
+import { readPdfPreview } from '../browser/pdf-preview'
+import { resolvePermissionDecision } from '../browser/permission-broker'
+import { clearSitePermissions, listSitePermissions, normalizeOrigin } from '../services/site-permissions'
+import { clearHistory, deleteHistory, listHistory } from '../services/browsing-history'
 import { clearStoreData, cleanStorePartition, listStorePartitionUsage } from '../browser/session-manager'
 import { randomUUID } from 'crypto'
 import { ipcOk as success, ipcFail as error, ipcErrFromUnknown } from './envelope'
@@ -21,6 +26,7 @@ import { writeFile } from 'fs/promises'
 import { join } from 'path'
 import {
   browserCaptureSchema,
+  browserPreviewPdfSchema,
   browserClearDataSchema,
   browserDisplaySchema,
   browserNavigateSchema,
@@ -34,6 +40,15 @@ import {
   browserTabCreateSchema,
   browserTabInputSchema,
   browserTabPinnedSchema,
+  browserTabMutedSchema,
+  sitePermissionListSchema,
+  sitePermissionForgetSchema,
+  browserPrintSchema,
+  browserSavePdfSchema,
+  permissionRespondSchema,
+  historyListSchema,
+  historyDeleteSchema,
+  historyClearSchema,
   browserTabsCloseManySchema,
   browserTabReorderSchema,
   browserViewsObscuredSchema,
@@ -66,6 +81,10 @@ function browserError(err: any, requestId: string): IPCResult {
   }
   if (msg.includes('BROWSER_NOT_READY')) {
     return error('BROWSER_NOT_READY', msg.replace(/^BROWSER_NOT_READY:\s*/, '') || '店铺标签页尚未就绪', requestId)
+  }
+  // 归档店不能打开浏览器：给出可识别的码，别让界面收到 INTERNAL_ERROR + 前缀（P1 修复的收尾）
+  if (msg.includes('STORE_ARCHIVED')) {
+    return error(ERROR_CODES.STORE_ARCHIVED.code, msg.replace(/^.*STORE_ARCHIVED:\s*/, '') || ERROR_CODES.STORE_ARCHIVED.message, requestId)
   }
   if (msg.includes('IPC_FORBIDDEN')) {
     return error(ERROR_CODES.IPC_FORBIDDEN.code, '不允许注册该店铺页面', requestId)
@@ -222,6 +241,141 @@ export function registerBrowserHandlers(): void {
     }
   })
   
+  // history:list —— 浏览历史（按店铺/关键词过滤；只读）
+  handle(IPC_CHANNELS.HISTORY_LIST, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = historyListSchema.safeParse(input ?? {})
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '历史查询参数不合法', requestId)
+    try { return success({ items: listHistory(parsed.data) }, requestId) } catch (err: any) { return browserError(err, requestId) }
+  })
+
+  // history:delete —— 删除单条历史
+  handle(IPC_CHANNELS.HISTORY_DELETE, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = historyDeleteSchema.safeParse(input)
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '历史删除参数不合法', requestId)
+    try { return success({ deleted: deleteHistory(parsed.data.id) }, requestId) } catch (err: any) { return browserError(err, requestId) }
+  })
+
+  // history:clear —— 清空（按店铺；不带 storeId 时清全部）
+  handle(IPC_CHANNELS.HISTORY_CLEAR, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = historyClearSchema.safeParse(input ?? {})
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '历史清空参数不合法', requestId)
+    try {
+      const cleared = clearHistory(parsed.data.storeId)
+      writeAudit('browser.historyClear', 'success', { storeId: parsed.data.storeId, requestId: JSON.stringify({ cleared }) })
+      return success({ cleared }, requestId)
+    } catch (err: any) { return browserError(err, requestId) }
+  })
+
+  // permission:respond —— 渲染层答复站点权限询问（允许/阻止 + 是否记住）
+  handle(IPC_CHANNELS.PERMISSION_RESPOND, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = permissionRespondSchema.safeParse(input)
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '权限答复参数不合法', requestId)
+    try {
+      // accepted=false：请求已超时/已答复过（重放或页面已关），按"没有可答复的询问"如实回报
+      const accepted = resolvePermissionDecision(parsed.data.requestId, parsed.data.allow, parsed.data.remember === true)
+      return success({ accepted }, requestId)
+    } catch (err: any) {
+      return browserError(err, requestId)
+    }
+  })
+
+
+
+/** PDF 预览失败的原因码 → 用户能看懂的一句话（原因不明确时如实报原码，不编造） */
+const PDF_PREVIEW_REASON_TEXT: Record<string, string> = {
+  'not-found': '找不到这条下载记录',
+  'not-ready': '文件还没下载完成，稍后再试',
+  'not-pdf': '只有 PDF 文件能在应用内预览',
+  'missing': '文件已被移动或删除',
+  'not-authorized': '只能预览应用自己下载或导出的 PDF',
+  'too-large': '文件太大，请用系统阅读器打开'
+}
+  // permission:list —— 站点安全面板列出本店铺已记住的权限（只读，不投影到界面之外的任何地方）
+  handle(IPC_CHANNELS.PERMISSION_LIST, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = sitePermissionListSchema.safeParse(input)
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '权限列表参数不合法', requestId)
+    try { return success({ items: listSitePermissions(parsed.data.storeId) }, requestId) } catch (err: any) { return browserError(err, requestId) }
+  })
+
+  // permission:forget —— 移除已记住的权限（origin / 单条）；清掉的记录必须能被用户感知，因此写审计
+  handle(IPC_CHANNELS.PERMISSION_FORGET, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = sitePermissionForgetSchema.safeParse(input)
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '权限移除参数不合法', requestId)
+    try {
+      // schema 已保证 origin 是 http/https；这里再用同一份 normalizeOrigin 收成 origin 形态，
+      // 避免调用方传了带路径的 URL 而"删 0 条"。
+      // 归一失败必须直接报错：把 null 当 undefined 往下传会变成"清空整店"，那是最坏的结果。
+      const origin = parsed.data.origin ? (normalizeOrigin(parsed.data.origin) ?? undefined) : undefined
+      if (parsed.data.origin && !origin) return error(ERROR_CODES.INVALID_ARGUMENT.code, '权限移除的 origin 不合法', requestId)
+      const removed = clearSitePermissions(parsed.data.storeId, origin, parsed.data.permission)
+      writeAudit('browser.permissionForget', 'success', { storeId: parsed.data.storeId, requestId: JSON.stringify({ origin: parsed.data.origin, permission: parsed.data.permission, removed }) })
+      return success({ removed }, requestId)
+    } catch (err: any) {
+      return browserError(err, requestId)
+    }
+  })
+  // browser:previewPdf —— 本地 PDF 预览（白名单校验后把字节交给渲染层，用 pdfjs 自渲染）
+  handle(IPC_CHANNELS.BROWSER_PREVIEW_PDF, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = browserPreviewPdfSchema.safeParse(input)
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '预览 PDF 参数不合法', requestId)
+    try {
+      return success(readPdfPreview(parsed.data), requestId)
+    } catch (err: any) {
+      const raw = String(err?.message || err || '')
+      const reason = raw.startsWith('PDF_PREVIEW_INVALID: ') ? raw.slice('PDF_PREVIEW_INVALID: '.length).trim() : ''
+      if (reason) return error(ERROR_CODES.INVALID_ARGUMENT.code, PDF_PREVIEW_REASON_TEXT[reason] || `无法预览（${reason}）`, requestId)
+      return browserError(err, requestId)
+    }
+  })
+  // browser:tab:setMuted —— 标签页静音（Chrome 的标签音频静音）
+  handle(IPC_CHANNELS.BROWSER_TAB_SET_MUTED, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = browserTabMutedSchema.safeParse(input)
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '标签页静音参数不合法', requestId)
+    try {
+      WindowManager.setTabMuted(parsed.data.storeId, parsed.data.tabId, parsed.data.muted)
+      return success({ storeId: parsed.data.storeId, tabId: parsed.data.tabId, muted: parsed.data.muted }, requestId)
+    } catch (err: any) {
+      return browserError(err, requestId)
+    }
+  })
+
+  // browser:print —— 打印当前标签页（系统打印对话框；不阻塞 IPC）
+  handle(IPC_CHANNELS.BROWSER_PRINT, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = browserPrintSchema.safeParse(input)
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '打印参数不合法', requestId)
+    try {
+      const result = printTab(parsed.data.storeId, parsed.data.tabId)
+      if (!result.requested) return browserError(new Error('BROWSER_NOT_READY: 页面尚未就绪，无法打印（请稍后重试）'), requestId)
+      return success(result, requestId)
+    } catch (err: any) {
+      return browserError(err, requestId)
+    }
+  })
+
+  // browser:savePdf —— 另存为 PDF（保存对话框 + printToPDF；成功与落盘由主进程回报）
+  handle(IPC_CHANNELS.BROWSER_SAVE_PDF, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = browserSavePdfSchema.safeParse(input)
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, 'PDF 导出参数不合法', requestId)
+    try {
+      const result = await saveTabPdf(parsed.data.storeId, parsed.data.tabId, parsed.data.filePath)
+      if (result.canceled) return success({ canceled: true }, requestId)
+      writeAudit('browser.exportPdf', 'success', { storeId: parsed.data.storeId, requestId: JSON.stringify({ bytes: result.bytes }) })
+      return success(result, requestId)
+    } catch (err: any) {
+      return browserError(err, requestId)
+    }
+  })
+
   // browser:tab:reorder
   handle(IPC_CHANNELS.BROWSER_TAB_REORDER, async (_event: IpcMainInvokeEvent, input: { storeId: string, orderedTabIds: string[] }): Promise<IPCResult> => {
     const requestId = generateRequestId()
@@ -335,7 +489,7 @@ export function registerBrowserHandlers(): void {
       // worker / 采集专用页对渲染层标签栏不可见——这里是与 emitTabs/browser:state 同口径的
       // 第四个出口，漏过滤会让渲染层拿到 tabId 再借 tab:close/navigate 伤害后台任务
       const tabs = WindowManager.getStoreTabs(parsed.data.storeId).filter(t => t.worker !== true && t.internal !== true).map(t => ({
-        id: t.id, url: t.url, title: t.title, isPinned: t.isPinned, orderIndex: t.orderIndex,
+        id: t.id, url: t.url, title: t.title, isPinned: t.isPinned, muted: t.muted === true, orderIndex: t.orderIndex,
         guestAttached: t.guestAttached === true && !!t.webContents && !t.webContents.isDestroyed()
       }))
       return success({ tabs }, requestId)
@@ -355,7 +509,9 @@ export function registerBrowserHandlers(): void {
           storeId,
           activeTabId: WindowManager.getActiveTabId(storeId),
           tabs: WindowManager.getStoreTabs(storeId).filter(t => t.worker !== true).map(t => ({
-            id: t.id, url: t.url, title: t.title, isPinned: t.isPinned, orderIndex: t.orderIndex,
+            // muted 必须带上：渲染层重载后要靠它恢复静音图标；
+            // tab:list 一直有，state 漏了会让"静音着但图标消失"，用户以为没静音
+            id: t.id, url: t.url, title: t.title, isPinned: t.isPinned, muted: t.muted === true, orderIndex: t.orderIndex,
             keepAlive: keepAliveIds.has(t.id),
             ...tabRuntimeState(t),
             guestAttached: t.guestAttached === true && !!t.webContents && !t.webContents.isDestroyed(),

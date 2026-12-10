@@ -28,7 +28,8 @@ describe('店铺严格隔离（2026-11-30）', () => {
   })
 
   it('同 host/port 的重复代理记录也不能绕过隔离；改代理地址同样要校验', () => {
-    expect(PROXY).toContain('lower(p.host) = lower(?)')
+    // host 改为统一口径归一化后比较：旧版带方括号/空白的 IPv6 记录不能靠 SQL lower() 漏判
+    expect(PROXY).toContain('normalizeProxyEndpointHost')
     expect(PROXY).toContain('p.port = ?')
     expect(PROXY).toContain('JOIN proxies p ON p.id = sp.proxy_id')
     const update = PROXY.match(/export async function updateProxy[\s\S]*?\n\}/)

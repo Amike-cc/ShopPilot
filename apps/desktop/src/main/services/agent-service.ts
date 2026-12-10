@@ -35,7 +35,7 @@ import { AGENT_TOOL_CATALOG, buildToolWhitelistText, isSkillStepAllowed, skillSt
 import type { AgentPlugin, AgentSkill, AgentSkillStep } from '@shared/schemas/agent'
 import { chatCompleteForAgent, delegateAgentTask, approveAgentJob, getAgentJob, getAgentContextBudget, listAgents, listRecentAgentJobSummaries, cancelAgentJob as cancelAgentJobRecord, resumeAgentJob as resumeAgentJobRecord, reviewAgentJobResult as reviewAgentJobResultRecord, addJobFeedback as addJobFeedbackRecord, qualityMetrics as qualityMetricsRecord, qualityReviewSummary as qualityReviewSummaryRecord } from './agent-runtime'
 import { buildApprovedMemoryContext, learnFromConversation, recallMemories, writeMemory, rebuildMemoryIndex as rebuildMemoryIndexRecord, createMemorySnapshot as createMemorySnapshotRecord } from './agent-memory'
-import { overviewStatsSummary, overviewDatacenterSummary, overviewInvoiceCenter, applyEntityToStores } from './overview-service'
+import { applyEntityForAgent, applyEntityToStores } from './store-entity-service'
 import { writeAudit, auditRequestId } from './audit-logger'
 import { ROOT_AGENT_ID } from '@shared/schemas/agent-domain'
 import { EVENT_CHANNELS } from '@shared/contracts/ipc'
@@ -43,11 +43,6 @@ import { observeCurrentPage } from './agent-observer'
 import { AGENT_SYSTEM_PROMPT, parseAgentPlanProposal, validateAgentPlan } from './agent-planner'
 import { listStores, listTrashStores, getStore, createStore, updateStore, restoreStore, deleteStorePermanent, purgeStore } from '../stores/store-manager'
 import * as BackupManager from './backup-manager'
-import { runWithSalesMetricsSchedulerHeld } from '../sales-metrics/sales-metrics-scheduler'
-import { buildInvoiceCollectSteps } from '@shared/invoice-steps'
-import { invoiceProfileFor, isPendingSection } from '@shared/constants/invoice'
-import { buildBusinessCollectSteps } from '@shared/business-steps'
-import { businessProfileFor } from '@shared/constants/business'
 import { buildEntityCollectSteps } from '@shared/entity-steps'
 import { entityProfileFor } from '@shared/constants/entity'
 import { listBookmarks, createBookmark, deleteBookmark } from '../browser/bookmark-manager'
@@ -73,7 +68,6 @@ import * as TaskStore from '../tasks/task-store'
 import * as TaskRunner from '../tasks/task-runner'
 import { isAppLocked } from './security-manager'
 import type { AgentSoftwareActionResult, AgentSoftwareResultStatus } from '@shared/contracts/agent-software'
-import { commerceInsightServiceFor } from './commerce-insight-service'
 import { commerceGrowthServiceFor } from './commerce-growth-service'
 import { commerceActionLedgerFor } from './commerce-action-ledger'
 
@@ -98,10 +92,6 @@ const startCommerceActionLedger = (action: AgentSoftwareAction): void => {
 
 export function collectionDispatchResult(actionType: AgentSoftwareAction['type'], stores: number, jobs: number): AgentSoftwareActionResult {
   const labels: Record<string, [string, string]> = {
-    collectInvoices: ['INVOICE_JOB_DISPATCHED', '已派发发票采集 Job；不会自动付款或开票'],
-    invoiceCollect: ['INVOICE_JOB_DISPATCHED', '已派发只读发票采集 Job；不会自动付款或开票'],
-    collectBusiness: ['BUSINESS_JOB_DISPATCHED', '已派发经营数据采集 Job；指标来源和平台回读以 evidence 为准'],
-    businessMetricsCollect: ['BUSINESS_JOB_DISPATCHED', '已派发经营指标采集 Job；指标来源和平台回读以 evidence 为准'],
     collectEntity: ['ENTITY_JOB_DISPATCHED', '已派发主体采集 Job；冲突字段保留并等待人工处理'],
     entityCollect: ['ENTITY_JOB_DISPATCHED', '已派发主体采集 Job；冲突字段保留并等待人工处理'],
   }
@@ -192,7 +182,7 @@ const AGENT_PAGE_TASK_RE = /(读取|点击|填写|截图|页面|网页|表格|�
  * 软件功能词：命中时优先交给智能体回合（对话 + 白名单软件操作），
  * 避免“读取任务详情/采集发票”这类软件指令被误当成页面任务去观察页面。
  */
-const AGENT_SOFTWARE_FEATURE_RE = /(发票|经营数据|主体信息|营业执照|备份|回收站|子agent|子智能体|员工|团队|岗位|job|任务|记忆|面板|店铺列表|下载|书签|退款|优惠券|营销|客服|标签页|新标签|tab|导航|浏览器|刷新|后退|前进)/i
+const AGENT_SOFTWARE_FEATURE_RE = /(经营数据|主体信息|营业执照|备份|回收站|子agent|子智能体|员工|团队|岗位|job|任务|记忆|面板|店铺列表|下载|书签|退款|优惠券|营销|客服|标签页|新标签|tab|导航|浏览器|刷新|后退|前进)/i
 
 function looksLikePageTask(goal: string): boolean {
   if (AGENT_SOFTWARE_FEATURE_RE.test(goal)) return false
@@ -204,7 +194,6 @@ const AGENT_PANEL_LABEL: Record<string, string> = {
   agentTeam: 'Agent 设置',
   aiConfig: 'AI 配置',
   tasks: '任务面板',
-  invoiceCenter: '发票中心',
   dataCenter: '数据中心'
 }
 
@@ -223,7 +212,6 @@ function buildPanelPlan(goal: string): AgentSoftwarePlan | null {
     if (key === 'aiConfig') return text.includes('ai配置') || text.includes('模型配置')
     if (key === 'tasks') return text.includes('任务面板') || text.includes('任务看板')
     if (key === 'dataCenter') return text.includes('数据中心')
-    if (key === 'invoiceCenter') return text.includes('发票中心')
     if (key === 'settings') return text.includes('设置')
     return false
   })
@@ -270,14 +258,14 @@ const SOFTWARE_ACTION_LABELS: Record<AgentSoftwareAction['type'], string> = {
   deleteTask: '删除任务', runTask: '运行任务', cancelTaskRun: '取消任务运行', pauseTaskRun: '暂停任务运行', resumeTaskRun: '恢复任务运行',
   listDownloads: '查看下载列表', listBookmarks: '查看书签', createBookmark: '新建书签', deleteBookmark: '删除书签',
   listTools: '查看工具', listSkills: '查看技能', createSkill: '制作技能', runSkill: '运行技能', updateSkill: '更新技能', deleteSkill: '删除技能', createPlugin: '制作插件', listPlugins: '查看插件',
-  collectInvoices: '采集发票', collectBusiness: '采集经营数据', collectEntity: '采集主体信息',
-  businessMetricsCollect: '采集经营指标', businessMetricsCompare: '比较经营指标', commerceHealth: '检查经营健康', invoiceCollect: '采集发票记录', invoiceExport: '导出发票', entityCollect: '采集经营主体', entityApply: '回填经营主体',
+  collectEntity: '采集主体信息',
+  entityCollect: '采集经营主体', entityApply: '回填经营主体',
   contentDraft: '生成内容草稿', contentReview: '审核内容草稿', contentPublish: '发布内容', campaignPlan: '制定投放计划', couponPlan: '制定优惠券计划', adPlan: '制定广告计划', adConfirm: '确认广告投放', customerInbox: '查看客服收件箱', customerDraftReply: '生成客服草稿', customerSendReply: '发送客服回复',
   createBackup: '创建备份', restoreBackup: '恢复备份', writeMemory: '写入记忆',
   getJobDetail: '查看 Job 详情', jobFeedback: '提交 Job 反馈', reviewJobResult: '审阅 Job 结果', approveJob: '批准或驳回 Job', resumeJob: '安全恢复 Job', cancelJob: '取消 Job',
   updatePlugin: '修改插件', deletePlugin: '删除插件',
   updateTask: '修改任务',
-  overviewStats: '查看概览统计', overviewDatacenter: '查看数据中心', overviewInvoiceCenter: '查看发票中心', applyEntity: '回填店铺主体',
+  applyEntity: '回填店铺主体',
   qualityMetrics: '查看质量指标', qualityReview: '生成质量复盘', memoryRebuild: '重建记忆索引', memorySnapshot: '创建记忆快照'
 }
 
@@ -306,7 +294,7 @@ function describeSoftwareAction(action: AgentSoftwareAction): string {
   if (action.type === 'searchMemory') return `${label}「${action.query}」`
   if (action.type === 'writeMemory') return `${label}「${action.title}」`
   if (action.type === 'createBackup') return `${label}${action.label ? `「${action.label}」` : ''}`
-  if (action.type === 'collectInvoices' || action.type === 'collectBusiness' || action.type === 'collectEntity') return `${label}（${action.storeIds.length ? `${action.storeIds.length} 家店铺` : '全部支持店铺'}）`
+  if (action.type === 'collectEntity') return `${label}（${action.storeIds.length ? `${action.storeIds.length} 家店铺` : '全部支持店铺'}）`
   if (action.type === 'getJobDetail' || action.type === 'jobFeedback' || action.type === 'approveJob' || action.type === 'resumeJob' || action.type === 'cancelJob') return `${label}（${action.jobId}）`
   if (action.type === 'reviewJobResult') return `${label}（${action.resultId} → ${action.approved ? '通过' : '驳回'}）`
   if (action.type === 'updatePlugin' || action.type === 'deletePlugin') return `${label}「${action.name || action.pluginId || ''}」`
@@ -962,23 +950,6 @@ export async function generateAgentPlan(raw: unknown): Promise<
   // 多店任务：逐店打开、观察、规划并由 root-ceo 统一执行。
   const continuationRequested = /(继续|剩余|下一批|后面)/.test(normalizedGoal)
   const multiStoreGoal = looksLikeMultiStoreTask(goal) ? goal : resolveMultiStoreFollowUp(goal, history)
-  // 经营指标检查（订单数/销量/销售额/退款）：走已实测的经营数据采集，而不是读页面标题。
-  const explicitPageWords = /(当前页面|这个页面|本页|页面标题|表格|选择器)/.test(normalizedGoal)
-  if (!explicitPageWords && /(经营数据|订单数|销量|销售额|退款|gmv|营业额|数据指标)/i.test(normalizedGoal)) {
-    const messages: string[] = []
-    const jobIds: string[] = []
-    const displayed = getDisplayedStoreId()
-    await dispatchCollectJobs('business', displayed ? [displayed] : [], messages, jobIds)
-    return {
-      kind: 'chat',
-      text: messages.join('；') || '没有可采集经营指标的店铺。',
-      model: '内置经营数据调度器',
-      elapsedMs: 0,
-      executed: messages,
-      thoughts: ['用户要检查店铺经营指标（订单/销量/销售额/退款），走已实测的经营数据采集能力。'],
-      jobIds
-    }
-  }
   if (multiStoreGoal) return runMultiStorePageTasks(multiStoreGoal, history, continuationRequested ? nextMultiStoreOffset(history) : 0)
   // 对话不要求打开店铺。需要页面数据且能定位店铺时，先返回一个受控的
   // “打开/切换店铺”软件操作计划；执行后由 Renderer 用 pendingGoal 继续规划页面任务。
@@ -1107,16 +1078,6 @@ function summarizeNumbers(source: unknown, depth = 0): string {
     else if (typeof value === 'object') parts.push(`${key}={…}`)
   }
   return parts.length ? parts.join('，') : '无数据'
-}
-
-/** 概览里的表格行 → 一行 key=value（最多 8 列，只用于给模型看摘要）。 */
-function formatOverviewRow(row: unknown): string {
-  if (!row || typeof row !== 'object') return `· ${String(row ?? '').slice(0, 120)}`
-  const parts = Object.entries(row as Record<string, unknown>)
-    .filter(([, value]) => value != null && String(value).trim() !== '')
-    .slice(0, 8)
-    .map(([key, value]) => `${key}=${String(value).slice(0, 40)}`)
-  return parts.length ? `· ${parts.join('｜')}` : '· （无内容）'
 }
 
 /** applyEntity 的逐店结论（与 overview:entityApply 的 status 口径一致）。 */
@@ -1432,11 +1393,11 @@ function validateSoftwareAction(action: AgentSoftwareAction): void {
   if (action.type === 'createBookmark' && !getStore(action.storeId)) {
     softwareError('AGENT_STORE_NOT_AUTHORIZED', '目标店铺不存在或已移入回收站')
   }
-  if (['businessMetricsCompare', 'invoiceExport', 'entityApply', 'campaignPlan', 'couponPlan', 'adPlan', 'adConfirm', 'customerInbox', 'customerDraftReply', 'customerSendReply'].includes(action.type)) {
+  if (['entityApply', 'campaignPlan', 'couponPlan', 'adPlan', 'adConfirm', 'customerInbox', 'customerDraftReply', 'customerSendReply'].includes(action.type)) {
     const storeId = (action as { storeId: string }).storeId
     if (!getStore(storeId)) softwareError('AGENT_STORE_NOT_AUTHORIZED', '目标店铺不存在或已移入回收站')
   }
-  if (['businessMetricsCollect', 'commerceHealth', 'invoiceCollect', 'entityCollect'].includes(action.type)) {
+  if (action.type === 'entityCollect') {
     const storeIds = (action as { storeIds: string[] }).storeIds
     for (const storeId of storeIds) if (!getStore(storeId)) softwareError('AGENT_STORE_NOT_AUTHORIZED', '目标店铺不存在或已移入回收站')
   }
@@ -1459,8 +1420,8 @@ function validateSoftwareAction(action: AgentSoftwareAction): void {
  * 只读采集属于“用户已确认的软件功能动作”：计划卡的确认即一次性消费 Job 的人工
  * 确认门禁，Main 在派单后立刻放行；其他路径创建的 Job 仍必须单独确认。
  */
-async function dispatchCollectJobs(kind: 'invoice' | 'business' | 'entity', storeIds: string[], messages: string[], jobIds: string[] = []): Promise<void> {
-  const label = kind === 'invoice' ? '发票采集' : kind === 'business' ? '经营数据采集' : '主体信息采集'
+async function dispatchEntityCollectJobs(storeIds: string[], messages: string[], jobIds: string[] = []): Promise<void> {
+  const label = '主体信息采集'
   const requested = storeIds.map(id => getStore(id)).filter((store): store is NonNullable<typeof store> => !!store)
   if (storeIds.length && !requested.length) {
     // 显式指定的店铺全部无效（已删除/回收站）：如实说明，而不是静默"未派发"。
@@ -1468,12 +1429,7 @@ async function dispatchCollectJobs(kind: 'invoice' | 'business' | 'entity', stor
     return
   }
   const stores = storeIds.length ? requested : listStores()
-  const profileOf = (platform: string) => kind === 'invoice'
-    ? invoiceProfileFor(platform)
-    : kind === 'business'
-      ? businessProfileFor(platform)
-      : entityProfileFor(platform)
-  const supported = stores.filter(store => profileOf(store.platform) !== null)
+  const supported = stores.filter(store => entityProfileFor(store.platform) !== null)
   if (!supported.length) {
     messages.push(`没有已实测${label}锚点的店铺，未派发任务`)
     return
@@ -1482,11 +1438,7 @@ async function dispatchCollectJobs(kind: 'invoice' | 'business' | 'entity', stor
   let dispatched = 0
   const skipped: string[] = []
   for (const store of supported) {
-    const steps = kind === 'invoice'
-      ? buildInvoiceCollectSteps(invoiceProfileFor(store.platform)!)
-      : kind === 'business'
-        ? buildBusinessCollectSteps(businessProfileFor(store.platform)!)
-        : buildEntityCollectSteps(entityProfileFor(store.platform)!)
+    const steps = buildEntityCollectSteps(entityProfileFor(store.platform)!)
     const goal = `${label} · ${store.name}`
     const taskName = `${label} · ${store.platform} · 智能体`
     try {
@@ -1500,7 +1452,7 @@ async function dispatchCollectJobs(kind: 'invoice' | 'business' | 'entity', stor
         // userInitiatedCollect 是 Main 内部参数，渲染层传不进来（schema 是 strict 的）。
         requiresConfirmation: false,
         // 分钟桶幂等键：同一分钟内的重复请求防抖，之后重跑是新采集（避免旧 Job 的键永久挡住重试）。
-        idempotencyKey: `collect:${kind}:${store.id}:${Math.floor(Date.now() / 60000)}`,
+        idempotencyKey: `collect:entity:${store.id}:${Math.floor(Date.now() / 60000)}`,
         run: true,
         browserTask: { name: taskName, storeScope: store.id, steps: steps as unknown as Record<string, unknown>[] }
       }, { userInitiatedCollect: true })
@@ -1755,78 +1707,18 @@ export async function executeAgentSoftwarePlan(raw: unknown): Promise<{ plan: Ag
         messages.push(`已删除书签${bookmark ? `「${bookmark.title}」` : ''}`)
         break
       }
-      case 'collectInvoices':
-      case 'collectBusiness':
       case 'collectEntity':
-      {
-        const kind = step.action.type === 'collectInvoices' ? 'invoice' : step.action.type === 'collectBusiness' ? 'business' : 'entity'
+      case 'entityCollect': {
         const beforeJobs = jobIds.length
-        await dispatchCollectJobs(kind, step.action.storeIds, messages, jobIds)
+        await dispatchEntityCollectJobs(step.action.storeIds, messages, jobIds)
         const resultRecord = collectionDispatchResult(step.action.type, step.action.storeIds.length, jobIds.length - beforeJobs)
         recordCommerceActionLedger(step.action, resultRecord)
         results.push(resultRecord)
         break
       }
-      case 'businessMetricsCollect':
-        {
-        const beforeJobs = jobIds.length
-        await dispatchCollectJobs('business', step.action.storeIds, messages, jobIds)
-        {
-          const resultRecord = collectionDispatchResult(step.action.type, step.action.storeIds.length, jobIds.length - beforeJobs)
-          recordCommerceActionLedger(step.action, resultRecord)
-          results.push(resultRecord)
-        }
-        break
-        }
-      case 'invoiceCollect':
-        {
-        const beforeJobs = jobIds.length
-        await dispatchCollectJobs('invoice', step.action.storeIds, messages, jobIds)
-        {
-          const resultRecord = collectionDispatchResult(step.action.type, step.action.storeIds.length, jobIds.length - beforeJobs)
-          recordCommerceActionLedger(step.action, resultRecord)
-          results.push(resultRecord)
-        }
-        break
-        }
-      case 'entityCollect':
-        {
-        const beforeJobs = jobIds.length
-        await dispatchCollectJobs('entity', step.action.storeIds, messages, jobIds)
-        {
-          const resultRecord = collectionDispatchResult(step.action.type, step.action.storeIds.length, jobIds.length - beforeJobs)
-          recordCommerceActionLedger(step.action, resultRecord)
-          results.push(resultRecord)
-        }
-        break
-        }
       // ── 库存/价格/SKU：读取本地快照并生成字段级差异；写回只记录人工提案 ──
-      case 'businessMetricsCompare': {
-        const result = commerceInsightServiceFor(getDatabase()).compare({ storeId: step.action.storeId, period: step.action.period })
-        messages.push(`经营指标比较：${result.safeMessage}`)
-        const resultRecord = insightResultForAgent(result, step.action.type)
-        recordCommerceActionLedger(step.action, resultRecord)
-        results.push(resultRecord)
-        break
-      }
-      case 'commerceHealth': {
-        const result = commerceInsightServiceFor(getDatabase()).health(step.action.storeIds)
-        messages.push(`经营健康：${result.safeMessage}`)
-        const resultRecord = insightResultForAgent(result, step.action.type)
-        recordCommerceActionLedger(step.action, resultRecord)
-        results.push(resultRecord)
-        break
-      }
-      case 'invoiceExport': {
-        const result = commerceInsightServiceFor(getDatabase()).exportInvoices({ storeId: step.action.storeId, invoiceIds: step.action.invoiceIds, confirmed: input.confirmed === true })
-        messages.push(`发票导出：${result.safeMessage}`)
-        const resultRecord = insightResultForAgent(result, step.action.type)
-        recordCommerceActionLedger(step.action, resultRecord)
-        results.push(resultRecord)
-        break
-      }
       case 'entityApply': {
-        const result = commerceInsightServiceFor(getDatabase()).applyEntity({ storeId: step.action.storeId, confirmed: input.confirmed === true })
+        const result = applyEntityForAgent({ storeId: step.action.storeId, confirmed: input.confirmed === true })
         messages.push(`主体回填：${result.safeMessage}`)
         const resultRecord = insightResultForAgent(result, step.action.type)
         recordCommerceActionLedger(step.action, resultRecord)
@@ -1878,7 +1770,7 @@ export async function executeAgentSoftwarePlan(raw: unknown): Promise<{ plan: Ag
           }
           // 与设置页的恢复同一条规矩：换库期间停采集调度，结束后拉回来（2026-12-05 审查）
           const backupId = step.action.backupId
-          await runWithSalesMetricsSchedulerHeld(() => BackupManager.restoreBackup(backupId))
+          await BackupManager.restoreBackup(backupId)
           messages.push('已从备份恢复数据，界面数据将在刷新后更新')
         } catch (error: any) {
           softwareError(error?.code || 'AGENT_SOFTWARE_FAILED', error?.message || '恢复备份失败')
@@ -2123,32 +2015,6 @@ export async function executeAgentSoftwarePlan(raw: unknown): Promise<{ plan: Ag
       }
 
       // ── 数据中心只读汇总与主体回填 ──
-      case 'overviewStats': {
-        messages.push(`概览统计（本机数据）：${summarizeNumbers(overviewStatsSummary())}`)
-        break
-      }
-      case 'overviewDatacenter': {
-        const data = overviewDatacenterSummary()
-        const totals = (data as any)?.totals
-        messages.push([
-          `数据中心汇总（本机已有快照，不做估算）：${summarizeNumbers(data)}`,
-          totals ? `；店铺 ${totals.stores} 家（在线 ${totals.online}、归档 ${totals.archived}、回收站 ${totals.trash}），覆盖 ${totals.platforms} 个平台` : ''
-        ].join(''))
-        break
-      }
-      case 'overviewInvoiceCenter': {
-        const center = overviewInvoiceCenter()
-        const rows = Array.isArray(center.rows) ? center.rows : []
-        const head = rows.slice(0, 5).map(formatOverviewRow)
-        // P2-6（2026-10-14）：以前把"店铺行数"说成"N 条"——单位错了（rows 是**店铺**，
-        // 一条待开票记录才叫"条"）。这里按界面同一口径（pending !== false 的方向）数出真实条数。
-        const pendingCount = rows.reduce((n: number, row: any) => n + (row.sections || [])
-          .reduce((m: number, sec: any) => m + (isPendingSection(sec) ? (sec.items?.length || 0) : 0), 0), 0)
-        messages.push(rows.length
-          ? `待开票清单：${rows.length} 家店铺、共 ${pendingCount} 条待办${rows.length > head.length ? `（只读前 ${head.length} 家）` : ''}：\n${head.join('\n')}`
-          : '待开票清单为空：还没有在发票页跑过「采集发票数据」')
-        break
-      }
       case 'applyEntity': {
         const applied = applyEntityToStores()
         const rows = Array.isArray(applied.rows) ? applied.rows as any[] : []

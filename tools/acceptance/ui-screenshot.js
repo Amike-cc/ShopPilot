@@ -23,14 +23,8 @@ const OUT = path.join(ROOT, 'artifacts', 'ui-redesign', SHOT_DIR)
 const REAL_DB = path.join(process.env.APPDATA || '', 'shopilot', 'shopilot.db')
 
 const PAGES = [
-  { key: 'overview', label: '经营总览' },
   { key: 'stores', label: '店铺管理' },
-  { key: 'analytics', label: '数据分析' },
-  { key: 'invoices', label: '发票中心' },
-  { key: 'tax', label: '涉税信息' },
   { key: 'assistant', label: 'AI 电商助手' },
-  { key: 'chat-image', label: '对话生图' },
-  { key: 'assets', label: '素材库' },
   { key: 'app-center', label: '应用商城' },
   { key: 'settings', label: '设置中心', via: 'data-test' }
 ]
@@ -88,7 +82,7 @@ async function main() {
 
     // 截图用的临时库副本：把可选模块全部启用，保证发票/涉税页面也能进入评审（不触碰真实库）。
     try {
-      await client.eval(`await window.shopilot.settings.set('ui.apps.installedModules', ['invoices','tax','ai-assistant','ai-chat-image','ai-assets']); return true`)
+      await client.eval(`await window.shopilot.settings.set('ui.apps.installedModules', ['ai-assistant']); return true`)
       await client.send('Page.reload', { ignoreCache: true })
       await sleep(2200)
     } catch (err) {
@@ -114,7 +108,7 @@ async function main() {
         if (!item) return false
         item.click(); return true
       `)
-      await sleep(page.key === 'invoices' ? 1600 : 900)
+      await sleep(900)
       const shot = await client.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
       const file = path.join(OUT, `${page.key}.png`)
       fs.writeFileSync(file, Buffer.from(shot.data, 'base64'))
@@ -315,18 +309,6 @@ async function main() {
     await sleep(300)
 
     // 采集记录弹窗
-    await client.eval(`
-      const nav = [...document.querySelectorAll('.dashboard-nav-item')]
-        .find(el => (el.textContent || '').trim().includes('发票中心'))
-      nav?.click(); return true
-    `)
-    await sleep(1400)
-    await client.eval(`document.querySelector('[data-test="collection-history-open"]')?.click(); return true`)
-    await sleep(800)
-    await capture('collection-history')
-    await client.eval(`document.querySelector('[data-test="collection-history-dialog"]')?.click(); return true`)
-    await sleep(300)
-
     // 收起态左栏
     await client.eval(`document.querySelector('[data-test="sidebar-collapse"]')?.click(); return true`)
     await sleep(600)

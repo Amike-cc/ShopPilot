@@ -59,17 +59,21 @@ function makeFakeDeps() {
   const openedUrls: string[] = []
   const copiedTexts: string[] = []
   const probedPoints: Array<{ x: number; y: number }> = []
-  const box = { standaloneOpens: 0 }
+  const box = { standaloneOpens: 0, prints: 0, pdfs: 0 }
   const deps: StoreMenuDeps = {
     wc,
     openUrl: url => { openedUrls.push(url) },
     copyText: text => { copiedTexts.push(text) },
     probeElement: point => { probedPoints.push(point) },
+    print: () => { box.prints += 1 },
+    savePdf: () => { box.pdfs += 1 },
     openStandalone: () => { box.standaloneOpens += 1 }
   }
   return {
     deps, wcCalls, openedUrls, copiedTexts, probedPoints,
-    get standaloneOpens() { return box.standaloneOpens }
+    get standaloneOpens() { return box.standaloneOpens },
+    get prints() { return box.prints },
+    get pdfs() { return box.pdfs }
   }
 }
 
@@ -446,5 +450,25 @@ describe('右键菜单 · 翻译成 Electron 模板（enabled 契约 + id 透传
     click('强制重新加载（不使用缓存）')
     click('全选')
     expect(seen).toEqual(['reload', 'hardReload', 'selectAll'])
+  })
+})
+
+// ---------- 打印 / 另存为 PDF（2026-12-10 新增） ----------
+
+describe('右键菜单 · 打印与另存为 PDF', () => {
+  it('两个菜单项都在，文案与 Chrome 一致（带省略号表示会弹对话框）', () => {
+    const items = buildStoreContextMenu(makeInput())
+    expect(findByItemId(items, 'print')?.label).toBe('打印…')
+    expect(findByItemId(items, 'savePdf')?.label).toBe('另存为 PDF…')
+  })
+
+  it('点打印走 deps.print，点另存为走 deps.savePdf（不互相串）', () => {
+    const f = makeFakeDeps()
+    runStoreMenuAction('print', f.deps, { linkUrl: '' })
+    expect(f.prints).toBe(1)
+    expect(f.pdfs).toBe(0)
+    runStoreMenuAction('savePdf', f.deps, { linkUrl: '' })
+    expect(f.pdfs).toBe(1)
+    expect(f.wcCalls).toEqual([])
   })
 })

@@ -1,3 +1,4 @@
+import type { StoreHealthReport } from '@shared/schemas/store-health'
 import type { AgentUiStatus } from './job-status'
 
 export type ConversationTone = 'neutral' | 'info' | 'pending' | 'success' | 'danger'
@@ -9,6 +10,8 @@ export type ConversationMessage = {
   text: string
   thought?: boolean
   meta?: string
+  /** 只有只读全店体检的回复会带结构化报告。 */
+  report?: StoreHealthReport
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -73,6 +76,12 @@ export function displayMessageText(message: ConversationMessage): string {
 export function messageTone(message: ConversationMessage): ConversationTone {
   if (message.role === 'user') return 'info'
   if (message.thought) return 'neutral'
+  if (message.report) {
+    const { p0, p1, gaps } = message.report.counts
+    if (p0 > 0) return 'danger'
+    if (p1 > 0 || gaps > 0) return 'pending'
+    return 'success'
+  }
   const text = message.text.toLowerCase()
   if (/失败|未完成|错误|阻塞|恢复|未验证|not_verified/.test(text)) return 'danger'
   if (/确认|等待|待审核|需要你/.test(text)) return 'pending'

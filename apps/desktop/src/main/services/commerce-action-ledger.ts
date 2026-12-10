@@ -19,9 +19,9 @@ export interface CommerceActionLedgerEntry {
 }
 
 const TRACKED = new Set([
-  'collectInvoices', 'collectBusiness', 'collectEntity',
-  'businessMetricsCollect', 'invoiceCollect', 'entityCollect',
-  'businessMetricsCompare', 'commerceHealth', 'invoiceExport', 'entityApply',
+  'collectInvoices', 'collectEntity',
+  'invoiceCollect', 'entityCollect',
+  'invoiceExport', 'entityApply',
   'contentDraft', 'contentReview', 'contentPublish', 'campaignPlan', 'couponPlan', 'adPlan', 'adConfirm', 'customerInbox', 'customerDraftReply', 'customerSendReply'
 ])
 

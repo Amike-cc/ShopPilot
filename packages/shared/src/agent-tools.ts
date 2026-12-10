@@ -47,14 +47,7 @@ export const AGENT_TOOL_CATALOG: readonly AgentToolSpec[] = [
   { type: 'pauseTaskRun', label: '暂停任务运行', description: '暂停当前运行', example: '{"type":"pauseTaskRun","taskId":"..."}' },
   { type: 'resumeTaskRun', label: '恢复任务运行', description: '恢复已暂停的运行', example: '{"type":"resumeTaskRun","taskId":"..."}' },
   { type: 'cancelTaskRun', label: '取消任务运行', description: '取消当前运行', example: '{"type":"cancelTaskRun","taskId":"..."}' },
-  { type: 'collectInvoices', label: '采集发票', description: '按已实测锚点采集各店发票数据', example: '{"type":"collectInvoices","storeIds":[]}' },
-  { type: 'collectBusiness', label: '采集经营数据', description: '采集订单/销量/销售额/退款指标', example: '{"type":"collectBusiness","storeIds":[]}' },
   { type: 'collectEntity', label: '采集主体信息', description: '采集店铺营业执照主体', example: '{"type":"collectEntity","storeIds":[]}' },
-  { type: 'businessMetricsCollect', label: '采集经营指标', description: '读取有来源和周期的经营指标', example: '{"type":"businessMetricsCollect","storeIds":[]}' },
-  { type: 'businessMetricsCompare', label: '比较经营指标', description: '比较同一店铺不同周期的真实指标，缺失不补零', example: '{"type":"businessMetricsCompare","storeId":"..."}' },
-  { type: 'commerceHealth', label: '检查经营健康', description: '汇总店铺经营健康状态和缺失原因', example: '{"type":"commerceHealth","storeIds":[]}' },
-  { type: 'invoiceCollect', label: '采集发票记录', description: '只读采集发票记录', example: '{"type":"invoiceCollect","storeIds":[]}' },
-  { type: 'invoiceExport', label: '导出发票', description: '导出已采集发票记录，不自动付款或开票', example: '{"type":"invoiceExport","storeId":"...","invoiceIds":["..."]}' },
   { type: 'entityCollect', label: '采集经营主体', description: '读取主体信息并保留来源与冲突', example: '{"type":"entityCollect","storeIds":[]}' },
   { type: 'entityApply', label: '回填经营主体', description: '主体冲突保留原值并等待人工确认', example: '{"type":"entityApply","storeId":"..."}' },
   { type: 'contentDraft', label: '生成内容草稿', description: '创建待审核内容草稿，不发布', example: '{"type":"contentDraft","title":"...","body":"..."}' },
@@ -75,7 +68,7 @@ export const AGENT_TOOL_CATALOG: readonly AgentToolSpec[] = [
   { type: 'restoreBackup', label: '恢复备份', description: '从备份恢复数据', example: '{"type":"restoreBackup","backupId":"..."}' },
   { type: 'listTools', label: '查看工具', description: '列出 AI 可调用的所有工具', example: '{"type":"listTools"}' },
   { type: 'listSkills', label: '查看技能', description: '列出已创建的技能', example: '{"type":"listSkills"}' },
-  { type: 'createSkill', label: '制作技能', description: '用现有工具组合一个新技能（只能包含自动执行类工具）', example: '{"type":"createSkill","name":"每日巡检","description":"...","intent":"...","steps":[{"type":"collectBusiness","input":{"storeIds":[]}},{"type":"listJobs","input":{}}]}' },
+  { type: 'createSkill', label: '制作技能', description: '用现有工具组合一个新技能（只能包含自动执行类工具）', example: '{"type":"createSkill","name":"每日巡检","description":"...","intent":"...","steps":[{"type":"collectEntity","input":{"storeIds":[]}},{"type":"listJobs","input":{}}]}' },
   { type: 'runSkill', label: '运行技能', description: '按顺序执行技能里的工具', example: '{"type":"runSkill","skillId":"skill_..."}' },
   { type: 'updateSkill', label: '更新技能', description: '改名/改描述/启用或停用技能', example: '{"type":"updateSkill","skillId":"skill_...","status":"disabled"}' },
   { type: 'deleteSkill', label: '删除技能', description: '删除技能', example: '{"type":"deleteSkill","skillId":"skill_..."}' },
@@ -90,9 +83,6 @@ export const AGENT_TOOL_CATALOG: readonly AgentToolSpec[] = [
   { type: 'updatePlugin', label: '修改插件', description: '改插件名称、说明或成员技能（插件只是技能分组；需要用户确认）', example: '{"type":"updatePlugin","name":"店铺日报","skillNames":["每日巡检"]}' },
   { type: 'deletePlugin', label: '删除插件', description: '删除插件但保留成员技能（需要用户确认）', example: '{"type":"deletePlugin","name":"店铺日报"}' },
   { type: 'updateTask', label: '修改任务', description: '改任务名称、店铺范围、步骤或计划；有运行中记录时不能改步骤（需要用户确认）', example: '{"type":"updateTask","taskId":"task_...","name":"库存巡检（改）"}' },
-  { type: 'overviewStats', label: '查看概览统计', description: '读取首页概览统计（店铺/任务等本机计数）', example: '{"type":"overviewStats"}' },
-  { type: 'overviewDatacenter', label: '查看数据中心', description: '读取所有店铺的分布、指标快照与任务运行汇总', example: '{"type":"overviewDatacenter"}' },
-  { type: 'overviewInvoiceCenter', label: '查看发票中心', description: '读取待开票清单（来自发票页快照，没有采集就如实为空）', example: '{"type":"overviewInvoiceCenter"}' },
   { type: 'applyEntity', label: '回填店铺主体', description: '把已采到的营业执照主体写进店铺记录：空则填、一致不动、不一致不覆盖（需要用户确认）', example: '{"type":"applyEntity"}' },
   { type: 'qualityMetrics', label: '查看质量指标', description: '读取 Job、记忆、技能的本地质量指标', example: '{"type":"qualityMetrics"}' },
   { type: 'qualityReview', label: '生成质量复盘', description: '生成 CEO 质量复盘摘要并写入本地记录（不改业务数据）', example: '{"type":"qualityReview"}' },
@@ -127,7 +117,7 @@ export function toolApprovalRequired(type: string): boolean {
  * 只读采集：用户点过计划卡的确认即一次性消费了 Job 的人工确认门禁，
  * 因此它们虽然带副作用（派 Job）仍允许写进技能（§5.4）。
  */
-export const AGENT_SKILL_COLLECT_STEPS: readonly string[] = ['collectInvoices', 'collectBusiness', 'collectEntity']
+export const AGENT_SKILL_COLLECT_STEPS: readonly string[] = ['collectEntity']
 
 /**
  * 技能步骤资格：只有“自动执行类”工具能进技能。

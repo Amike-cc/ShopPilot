@@ -35,7 +35,7 @@ export function buildEntityCollectSteps(p: EntityProfile): EntityStepDraft[] {
   /**
    * 页面上读不到主体（隐藏浮层 / 打码）→ 走 readApi 读接口，再把两个值写成
    * `entity.name` / `entity.no` **标量快照**——与 readLabelValue 落的是同一个指标名，
-   * 所以下游的读取与写回（overview.entityApply）一行都不用改。
+   * 所以下游的读取与写回（services/store-entity-service.ts）一行都不用改。
    */
   if (p.api) {
     steps.push({

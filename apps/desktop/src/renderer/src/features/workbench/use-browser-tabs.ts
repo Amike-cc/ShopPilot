@@ -179,6 +179,13 @@ function reopenClosedFromMenu(): void {
   void ws.reopenClosedTab()
 }
 
+/** 右键菜单里的「静音 / 取消静音」：菜单先关，再按当前状态取反提交 */
+function toggleMuteFromMenu(): void {
+  const tab = menuTarget.value
+  closeTabMenu()
+  if (tab) void ws.setTabMuted(tab.id, tab.muted !== true)
+}
+
 /** 右键菜单里的「固定标签页 / 取消固定」：菜单先关，再按当前状态取反提交 */
 function togglePinFromMenu(): void {
   const tab = menuTarget.value
@@ -332,6 +339,7 @@ watch(pendingTabClose, value => {
     duplicateTabFromMenu,
     reopenClosedFromMenu,
     togglePinFromMenu,
+    toggleMuteFromMenu,
     onTabDragStart,
     onTabDrop,
     onTabDragEnd,

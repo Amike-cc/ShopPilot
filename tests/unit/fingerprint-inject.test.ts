@@ -22,7 +22,7 @@ vi.mock('../../apps/desktop/src/main/db/database', () => ({
 }))
 vi.mock('../../apps/desktop/src/main/services/logger', () => ({ logMain: vi.fn() }))
 
-import { buildAppliedProbeScript, buildInjectScript, buildWorkerInjectScript, parseUaClientHints, platformFromUa, registerFingerprintTarget, unregisterFingerprintTarget, waitForFingerprintReady } from '../../apps/desktop/src/main/browser/fingerprint-injector'
+import { buildAppliedProbeScript, buildInjectScript, buildWorkerInjectScript, highEntropyConstants, highEntropyValuesForPlatform, parseUaClientHints, platformFromUa, registerFingerprintTarget, unregisterFingerprintTarget, waitForFingerprintReady } from '../../apps/desktop/src/main/browser/fingerprint-injector'
 
 /**
  * 指纹注入脚本的回归网（2026-10-16 审查）。
@@ -255,6 +255,110 @@ describe('注入脚本真跑：值改对了，而且不像被改过', () => {
     // 未请求的键不许回（真实现的行为）
     expect(high.bitness).toBeUndefined()
   })
+
+  it('uaFullVersion 与 Sec-CH-UA-Full-Version 头同值（老风控脚本仍会请求）', async () => {
+    const run = runScript(PROFILE)
+    const high = await run.navigator.userAgentData.getHighEntropyValues(['uaFullVersion'])
+    expect(high.uaFullVersion).toBe('152.0.0.0')
+  })
+
+  it('ChromeOS 的 UA-CH 平台与 navigator.platform 自洽（CrOS 不能落到 Windows）', () => {
+    const cros = 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36'
+    const hints = parseUaClientHints(cros)
+    expect(hints?.platform).toBe('Chrome OS')
+    expect(platformFromUa(cros)).toBe('Linux x86_64')
+    expect(highEntropyConstants(cros)).toEqual({ architecture: 'x86', bitness: '64', platformVersion: '14500.0.0' })
+    const run = runScript({ ...PROFILE, userAgent: cros })
+    expect(run.navigator.userAgentData.platform).toBe('Chrome OS')
+    expect(run.navigator.userAgentData.mobile).toBe(false)
+  })
+
+  it('高熵常量按平台分档；JS 与请求头共用同一张表', () => {
+    expect(highEntropyValuesForPlatform('Windows')).toEqual({ architecture: 'x86', bitness: '64', platformVersion: '10.0.0', wow64: false })
+    expect(highEntropyValuesForPlatform('macOS')).toEqual({ architecture: 'arm', bitness: '64', platformVersion: '15.0.0', wow64: false })
+    expect(highEntropyValuesForPlatform('Chrome OS').platformVersion).toBe('14500.0.0')
+    // 未知/空平台保持原来的 Windows 口径，不能冒出 undefined
+    expect(highEntropyValuesForPlatform('Unknown').platformVersion).toBe('10.0.0')
+    expect(highEntropyValuesForPlatform(null).architecture).toBe('x86')
+  })
+
+  it('改写的属性与原生 WebIDL 同为 enumerable：键不能从枚举结果里消失（2026-12-08 修复）', () => {
+    // 真机 Chrome 158 实测：原型上的 WebIDL 属性都是 enumerable: true。
+    // 旧实现写 false，后果是**键整个从枚举结果里消失**（真机实测 Object.keys(Navigator.prototype)
+    // 由 71 个掉到 63 个、for...in navigator 同样少 8 个）——页面一行 for...in 即可检出。
+    class FakeNav { }
+    class FakeScreen { }
+    const nav = new FakeNav()
+    const screenStub = { width: 1920, height: 1080 } as Record<string, unknown>
+    const windowStub = { innerWidth: 800, innerHeight: 600, outerWidth: 0, outerHeight: 0 }
+    delete (globalThis as unknown as Record<string, unknown>).__fpReady
+    const script = buildInjectScript(PROFILE)
+    new Function('navigator', 'screen', 'window', 'Navigator', 'Screen', script)(
+      nav, screenStub, windowStub, FakeNav, FakeScreen
+    )
+    const navProto = Object.getPrototypeOf(nav)
+    const desc = Object.getOwnPropertyDescriptor(navProto, 'userAgent')
+    expect(desc).toBeTruthy()
+    expect(desc!.enumerable).toBe(true)
+    expect(desc!.configurable).toBe(true)
+    // 键必须仍在枚举结果里：for...in 与 Object.keys 都能看到它
+    const forIn: string[] = []
+    for (const k in nav) forIn.push(k)
+    expect(forIn).toContain('userAgent')
+    expect(forIn).toContain('platform')
+    expect(forIn).toContain('language')
+    expect(Object.keys(navProto)).toContain('userAgent')
+  })
+
+  it('Worker 里改写的属性同样 enumerable（键不能从枚举结果里消失）', () => {
+    class WorkerNavigator { }
+    const navigator = new WorkerNavigator()
+    const globals: Record<string, unknown> = {
+      WorkerNavigator, navigator, WebGLRenderingContext: undefined, WebGL2RenderingContext: undefined,
+      CanvasRenderingContext2D: undefined, OffscreenCanvas: undefined,
+      OffscreenCanvasRenderingContext2D: undefined, AudioBuffer: undefined
+    }
+    const fn = new Function(...Object.keys(globals), buildWorkerInjectScript(PROFILE as never))
+    fn(...Object.values(globals))
+    const proto = Object.getPrototypeOf(navigator)
+    const desc = Object.getOwnPropertyDescriptor(proto, 'userAgent')
+    expect(desc).toBeTruthy()
+    expect(desc!.enumerable).toBe(true)
+    const forIn: string[] = []
+    for (const k in navigator) forIn.push(k)
+    expect(forIn).toContain('userAgent')
+  })
+
+  it('visualViewport / screen.orientation 改写落在原型上；方向按屏幕而非窗口', () => {
+    // 用原型 getter 模拟原生对象；类字段会变成实例自有属性，反而干扰断言
+    class FakeVV {
+      get width() { return 0 }
+      get height() { return 0 }
+      get scale() { return 1 }
+    }
+    class FakeOrient {
+      get type() { return 'landscape-primary' }
+      get angle() { return 0 }
+    }
+    const vv = new FakeVV()
+    const orientation = new FakeOrient()
+    const screenStub = { width: 1920, height: 1080, orientation } as Record<string, unknown>
+    const windowStub = { innerWidth: 800, innerHeight: 1200, outerWidth: 0, outerHeight: 0, visualViewport: vv }
+    delete (globalThis as unknown as Record<string, unknown>).__fpReady
+    const script = buildInjectScript(PROFILE)
+    new Function('navigator', 'screen', 'window', 'VisualViewport', 'ScreenOrientation', script)(
+      {}, screenStub, windowStub, FakeVV, FakeOrient
+    )
+    // 原生 getter 在原型上；实例自有属性会被 hasOwnProperty 检出
+    expect(Object.getOwnPropertyDescriptor(FakeVV.prototype, 'width')).toBeTruthy()
+    expect(Object.getOwnPropertyDescriptor(vv, 'width')).toBeUndefined()
+    expect(Object.getOwnPropertyDescriptor(FakeOrient.prototype, 'type')).toBeTruthy()
+    expect(Object.getOwnPropertyDescriptor(orientation, 'type')).toBeUndefined()
+    // 屏幕 1920×1080 而窗口 800×1200：桌面 Chrome 的方向跟屏幕，不跟窗口
+    expect(orientation.type).toBe('landscape-primary')
+    expect(orientation.angle).toBe(0)
+    expect(vv.width).toBeGreaterThan(0)
+  })
 })
 
 describe('canvas 噪声：同店稳定、跨店不同（审查 P0 的去匿名化关键）', () => {
@@ -440,7 +544,7 @@ describe('验证口径：补全易矛盾项 + 失败原因如实呈现', () => {
 })
 
 describe('Worker 内环境注入（2026-12-05 审查：风控会拿 Worker 里的值与主线程比对）', () => {
-  function runWorkerScript(profile: Record<string, unknown>) {
+  function runWorkerScript(profile: Record<string, unknown>, extra: Record<string, unknown> = {}) {
     class WorkerNavigator {}
     class WebGLRenderingContext {
       getParameter(p: number) {
@@ -453,9 +557,15 @@ describe('Worker 内环境注入（2026-12-05 审查：风控会拿 Worker 里�
     }
     const navigator = new WorkerNavigator()
     const script = buildWorkerInjectScript(profile as never)
-    new Function('WorkerNavigator', 'navigator', 'WebGLRenderingContext', 'WebGL2RenderingContext', 'CanvasRenderingContext2D', 'OffscreenCanvas', 'AudioBuffer', script)(
-      WorkerNavigator, navigator, WebGLRenderingContext, undefined, undefined, undefined, undefined
-    )
+    const globals: Record<string, unknown> = {
+      WorkerNavigator, navigator, WebGLRenderingContext,
+      WebGL2RenderingContext: undefined, CanvasRenderingContext2D: undefined,
+      OffscreenCanvas: undefined, OffscreenCanvasRenderingContext2D: undefined,
+      AudioBuffer: undefined,
+      ...extra
+    }
+    const fn = new Function(...Object.keys(globals), script)
+    fn(...Object.values(globals))
     return { navigator: navigator as unknown as Record<string, unknown>, gl: WebGLRenderingContext.prototype as unknown as { getParameter: (p: number) => string } }
   }
 
@@ -488,6 +598,46 @@ describe('Worker 内环境注入（2026-12-05 审查：风控会拿 Worker 里�
     expect(navigator.userAgentData).toBe(uad)
   })
 
+  it('Worker 的 OffscreenCanvas 2D 读像素也加噪声，convertToBlob 只扰动一次', async () => {
+    const PIXELS = Array.from({ length: 256 }, (_, i) => (i * 5) % 256)
+    const base = Uint8ClampedArray.from(PIXELS)
+    let blobPixels: Uint8ClampedArray | null = null
+    class FakeOffCtx {
+      data = Uint8ClampedArray.from(base)
+      // 原生方法：返回副本（与 Chromium 行为一致）
+      getImageData() { return { data: Uint8ClampedArray.from(this.data) } }
+      putImageData(img: { data: Uint8ClampedArray }) { this.data = Uint8ClampedArray.from(img.data) }
+    }
+    class FakeOffscreen {
+      width = 16
+      height = 4
+      ctx = new FakeOffCtx()
+      getContext() { return this.ctx }
+      convertToBlob() { blobPixels = Uint8ClampedArray.from(this.ctx.data); return Promise.resolve('blob') }
+    }
+    // 关键：Worker 里 getContext('2d') 返回 OffscreenCanvasRenderingContext2D，
+    // 不传 CanvasRenderingContext2D，模拟真实 Worker 全局。
+    runWorkerScript({ ...PROFILE, noiseSeed: 424242 }, {
+      OffscreenCanvas: FakeOffscreen,
+      OffscreenCanvasRenderingContext2D: FakeOffCtx
+    })
+
+    const canvas = new FakeOffscreen()
+    const img = canvas.ctx.getImageData()
+    const diffs = Array.from(img.data as Uint8ClampedArray).map((v, i) => v - base[i]).filter(d => d !== 0)
+    expect(diffs.length).toBeGreaterThan(0)
+    expect(diffs.length).toBeLessThanOrEqual(4)
+    for (const d of diffs) expect(Math.abs(d)).toBe(1)
+
+    await canvas.convertToBlob()
+    expect(blobPixels).toBeTruthy()
+    const blobDiffs = Array.from(blobPixels as unknown as Uint8ClampedArray).map((v, i) => v - base[i]).filter(d => d !== 0)
+    expect(blobDiffs.length).toBeGreaterThan(0)
+    expect(blobDiffs.length).toBeLessThanOrEqual(4)
+    // 双扰动会变成 ±2：getImageData 与 convertToBlob 必须同幅度
+    for (const d of blobDiffs) expect(Math.abs(d)).toBe(1)
+  })
+
   it('Worker 里的 WebGL 只映射 UNMASKED_*，掩码字段保持浏览器原生值', () => {
     const { gl } = runWorkerScript(PROFILE)
     expect(gl.getParameter(37445)).toBe(PROFILE.webglVendor)
@@ -516,6 +666,18 @@ describe('Worker 内环境注入（2026-12-05 审查：风控会拿 Worker 里�
     expect(main.navigator.languages).toEqual(['en-US'])
     const { navigator } = runWorkerScript(en)
     expect(navigator.languages).toEqual(['en-US'])
+  })
+
+  it('Worker 与主线程的高熵值逐键一致（两份 makeUserAgentData 不能漂移）', async () => {
+    const keys = ['architecture', 'bitness', 'model', 'platformVersion', 'uaFullVersion', 'wow64']
+    const main = runScript(PROFILE)
+    const { navigator } = runWorkerScript(PROFILE)
+    const readHigh = (uad: unknown): Promise<Record<string, unknown>> =>
+      (uad as { getHighEntropyValues: (hints: string[]) => Promise<Record<string, unknown>> }).getHighEntropyValues(keys)
+    const mainHigh = await readHigh(main.navigator.userAgentData)
+    const workerHigh = await readHigh(navigator.userAgentData)
+    expect(workerHigh).toEqual(mainHigh)
+    expect(workerHigh.uaFullVersion).toBe('152.0.0.0')
   })
 })
 

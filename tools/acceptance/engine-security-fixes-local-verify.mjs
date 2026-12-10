@@ -218,19 +218,6 @@ async function main() {
     check('B3 通用通道拒绝读主密码键（新拼写）', g1.ok === false, JSON.stringify(g1.error || ''))
     check('B3 通用通道拒绝读主密码键（旧拼写）', g2.ok === false, JSON.stringify(g2.error || ''))
 
-    // ================= B5：生图保存边界 =================
-    const validB64 = Buffer.from('shopilot-b5-verify-bytes').toString('base64')
-    const tmpTarget = path.join(os.tmpdir(), 'shopilot-b5-' + Date.now())
-    const b5a = await evalJs(`return await window.shopilot.ai.saveImage(${JSON.stringify({ b64Json: '!!!not-base64!!!', mimeType: 'image/png', outputPath: tmpTarget })})`)
-    check('B5 非法 base64 被拒（AI_BAD_INPUT）', b5a.ok === false && b5a.error?.code === 'AI_BAD_INPUT', JSON.stringify(b5a.error || ''))
-    const outside = path.join(path.parse(ROOT).root, 'outside-root', 'b5-evil')
-    const b5b = await evalJs(`return await window.shopilot.ai.saveImage(${JSON.stringify({ b64Json: validB64, mimeType: 'image/png', outputPath: outside })})`)
-    check('B5 允许根之外的路径被拒（用户目录/临时目录/应用目录之外）', b5b.ok === false && b5b.error?.code === 'AI_BAD_INPUT', JSON.stringify(b5b.error || ''))
-    const b5c = await evalJs(`return await window.shopilot.ai.saveImage(${JSON.stringify({ b64Json: validB64, mimeType: 'image/png', outputPath: tmpTarget })})`)
-    check('B5 临时目录保存成功', b5c.ok === true && fs.existsSync(tmpTarget + '.png'), JSON.stringify(b5c.error || ''))
-    const inRepo = path.join(ROOT, 'artifacts', 'maintenance', 'b5-verify-' + Date.now())
-    const b5d = await evalJs(`return await window.shopilot.ai.saveImage(${JSON.stringify({ b64Json: validB64, mimeType: 'image/png', outputPath: inRepo })})`)
-    check('B5 开发态应用目录（仓库 artifacts/）保存成功（设计/验收脚本不受影响）', b5d.ok === true && fs.existsSync(inRepo + '.png'), JSON.stringify(b5d.error || ''))
   } catch (e) {
     fatal = e
   } finally {

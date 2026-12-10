@@ -11,7 +11,7 @@ import { join } from 'path'
 import { EVENT_CHANNELS } from '@shared/contracts/ipc'
 import { redactAgentText } from '@shared/agent-privacy'
 import { canRetryStepInPlace } from '@shared/agent-step-effects'
-import { TABLE_ROW_CLEAN_FN } from '@shared/constants/invoice'
+import { TABLE_ROW_CLEAN_FN } from '@shared/table-read'
 import { readApiResponse, readScalarValues } from './api-reader'
 import type { TaskStepDef, StepResultKind, TaskConfirmationEvent } from '@shared/schemas/task'
 import * as TaskStore from './task-store'
@@ -284,7 +284,7 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
         }
         if (body) out.push(...grab(body));
         // 清洗"不是数据的数据行"（重复表头行 / 「暂无数据」占位行）——实现见
-        // shared/constants/invoice.ts 的 TABLE_ROW_CLEAN_FN（与单测共用同一份源码）。
+        // shared/table-read.ts 的 TABLE_ROW_CLEAN_FN（与单测共用同一份源码）。
         // 词表用 thead 的全部表头行（合并表头的表有两行）；mergeHeaderTable 时把数据表的也并上。
         const vocabulary = headerVocabulary(target).concat(body ? headerVocabulary(body) : []);
         const cleaned = __cleanRows(out, vocabulary);
@@ -300,7 +300,7 @@ export async function execStep(run: RunHandle, step: TaskStepDef, ctx: StepConte
       if (rows === 'PICK_MISS') {
         // 预期内：档案声明该方向本来就可能没有表（实测微信「给买家开票」整页无表）
         if (emptyOk) return emptyResult(`页面上没有表头含「${pick}」的表格`, true)
-        throw new Error(`TASK_SELECTOR_CHANGED: 页面上没有表头含「${pick}」的表格（发票页可能改版或未加载完）`)
+        throw new Error(`TASK_SELECTOR_CHANGED: 页面上没有表头含「${pick}」的表格（页面可能改版或未加载完）`)
       }
       if (typeof rows === 'string' && rows.startsWith('HEAD_MISS:')) {
         // "表头缺列"= 页内切页签可能没生效、或平台改版——属于**可疑空**，必须报警，不能静默

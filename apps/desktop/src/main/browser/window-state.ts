@@ -43,6 +43,8 @@ export interface Tab {
   url: string
   title: string
   isPinned: boolean
+  /** 标签页静音（Chrome 的标签音频静音）：只作用于该标签页的 guest，不持久化到库 */
+  muted?: boolean
   orderIndex: number
   /**
    * 最近一次成为活动标签的时间（进程内 LRU 依据）。

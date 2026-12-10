@@ -7,10 +7,16 @@ import { redactAgentText } from '@shared/agent-privacy'
 import { writeAudit, auditRequestId } from '../services/audit-logger'
 import { generateAgentChat } from '../services/agent-chat-service'
 import { getAgentUiState, setAgentUiState } from '../services/agent-service'
+import { getLatestHealthReport, runStoreHealthCheck } from '../services/store-health/service'
+import { interpretStoreHealth } from '../services/store-health/interpret'
+import { buildHealthMarkdown } from '../services/store-health/markdown'
+import { storeHealthReportSchema } from '@shared/schemas/store-health'
 import { assertTrustedRenderer as assertTrustedIpc } from '../services/renderer-trust'
 import { ipcOk, ipcFail } from './envelope'
 
 const noArgumentsSchema = z.tuple([])
+/** 解读/转 Markdown 都只接受一份完整报告；renderer 不能借此传任意文本或路径。 */
+const healthReportPayloadSchema = z.object({ report: storeHealthReportSchema }).strict()
 const DISABLED_AGENT_OPERATION_CHANNELS = [
   IPC_CHANNELS.AGENT_PAGE_OBSERVE,
   IPC_CHANNELS.AGENT_PLAN_GENERATE,
@@ -32,7 +38,7 @@ function assertTrustedRenderer(event: IpcMainInvokeEvent): void {
   assertTrustedIpc(event, { forbiddenCode: 'AGENT_FORBIDDEN', feature: 'Agent' })
 }
 
-function errorResponse(error: unknown, requestId: string, auditAction?: 'agent.ui.update' | 'agent.chat' | 'agent.operation.rejected'): IPCResult {
+function errorResponse(error: unknown, requestId: string, auditAction?: 'agent.ui.update' | 'agent.chat' | 'agent.operation.rejected' | 'agent.health.run' | 'agent.health.interpret'): IPCResult {
   let code = 'AGENT_INTERNAL_ERROR'
   let message = 'Agent 对话失败'
   if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
@@ -92,6 +98,54 @@ export function registerAgentHandlers(): void {
       writeAudit('agent.chat', 'success', { requestId })
       return success(result, requestId)
     } catch (error) { return errorResponse(error, requestId, 'agent.chat') }
+  })
+
+  // 只读全店体检：不接参数、不读页面、不写平台数据；报告会留档到 store_health_reports。
+  ipcMain.handle(IPC_CHANNELS.AGENT_HEALTH_RUN, (event: IpcMainInvokeEvent, ...args: unknown[]): IPCResult => {
+    const requestId = randomUUID()
+    try {
+      assertTrustedRenderer(event)
+      noArgumentsSchema.parse(args)
+      const result = runStoreHealthCheck()
+      // 只记「跑过一次体检」与最小上下文（店数/P0 数），不记店铺名或报告正文。
+      writeAudit('agent.health.run', 'success', {
+        requestId: auditRequestId(requestId, `stores:${result.report.activeStoreCount},p0:${result.report.counts.p0}`)
+      })
+      return success(result, requestId)
+    } catch (error) { return errorResponse(error, requestId, 'agent.health.run') }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AGENT_HEALTH_LATEST, (event: IpcMainInvokeEvent, ...args: unknown[]): IPCResult => {
+    const requestId = randomUUID()
+    try {
+      assertTrustedRenderer(event)
+      noArgumentsSchema.parse(args)
+      return success(getLatestHealthReport(), requestId)
+    } catch (error) { return errorResponse(error, requestId) }
+  })
+
+  // AI 解读：用户点击才调用模型；只发送报告摘要（无页面正文/URL/主体代码/凭据）。
+  ipcMain.handle(IPC_CHANNELS.AGENT_HEALTH_INTERPRET, async (event: IpcMainInvokeEvent, raw: unknown): Promise<IPCResult> => {
+    const requestId = randomUUID()
+    try {
+      assertTrustedRenderer(event)
+      const input = healthReportPayloadSchema.parse(raw)
+      const result = await interpretStoreHealth(input.report)
+      writeAudit('agent.health.interpret', 'success', {
+        requestId: auditRequestId(requestId, `stores:${input.report.activeStoreCount},p0:${input.report.counts.p0}`)
+      })
+      return success(result, requestId)
+    } catch (error) { return errorResponse(error, requestId, 'agent.health.interpret') }
+  })
+
+  // 报告转 Markdown：纯字符串变换，不写文件、不接路径，复制动作交给渲染层。
+  ipcMain.handle(IPC_CHANNELS.AGENT_HEALTH_MARKDOWN, (event: IpcMainInvokeEvent, raw: unknown): IPCResult => {
+    const requestId = randomUUID()
+    try {
+      assertTrustedRenderer(event)
+      const input = healthReportPayloadSchema.parse(raw)
+      return success({ markdown: buildHealthMarkdown(input.report) }, requestId)
+    } catch (error) { return errorResponse(error, requestId) }
   })
 
   // Compatibility handlers intentionally reject older renderers. Hiding their

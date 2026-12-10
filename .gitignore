@@ -82,3 +82,7 @@ update-online-drill.log
 
 # 验收运行时产物（真机验收的 userData 副本与临时探针脚本，不进版本库）
 .acceptance/
+
+# 指纹注入脚本的本地导出（tests/unit/.tmp-emit.test.ts 每次运行都会重写，供真实 Chrome 校验）
+/.tmp-inject-main.js
+/.tmp-inject-worker.js

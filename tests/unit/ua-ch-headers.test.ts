@@ -27,4 +27,11 @@ describe('UA-CH 请求头与真 Chrome 行为一致（2026-12-07 审查 P1）', 
     expect(SOURCE).toContain("set('sec-ch-ua-mobile'")
     expect(SOURCE).toContain("set('sec-ch-ua-platform'")
   })
+
+  it('Accept-CH 不能只监听 document 响应（XHR/fetch 也会携带）', () => {
+    // 真 Chrome 对任意响应里的 Accept-CH 都会记住；只收 mainFrame/subFrame 会让
+    // “通过 API 响应索取高熵头”的源站永远收不到，反而成了可探测的差异。
+    expect(SOURCE).toContain("onHeadersReceived({ urls: ['https://*/*'] }")
+    expect(SOURCE).not.toMatch(/onHeadersReceived\([^\n]*types:/)
+  })
 })

@@ -3,6 +3,14 @@
 > **构建标签：INTERNAL_BUILD** — 当前未配置 Windows 代码签名证书，本包用于内部试用和验收（签名配置就绪说明见 docs/RELEASE_SIGNING.md）。
 ## 本次更新
 
+- **「经营总览」「数据分析」两个页面下线（含经营指标自动采集全链路，按用户要求彻底删除）**：
+  - 渲染层：删除两个页面、其组合式函数与经营指标监控卡；侧栏、应用商城、新标签页不再有入口，**启动默认落在「新标签页」**；
+  - 主进程：删除经营指标采集调度器 / 台账 / 仓储 / 采集服务 / 拼多多采集器，以及对应 IPC 通道、preload API、Zod schema 与共享契约；备份恢复不再需要暂停采集；
+  - 平台层：四个已实测平台仍保留**登录检测**（正向证据仍是实测锚点渲染），删除的是经营数据采集与证据自检；Adapter 版本号随之改为 `*-dom-v1`；
+  - Agent：删除 `overviewStats` / `overviewDatacenter` / `businessMetricsCompare` / `commerceHealth` 四个动作；`applyEntity` / `entityApply`（主体回填）搬到 `services/store-entity-service.ts` 继续可用；
+  - 任务式「经营数据采集」一并下线：删除 `collectBusiness` / `businessMetricsCollect` 动作与 `@shared/business-steps` 步骤构造，派单只保留主体采集（`collectEntity` / `entityCollect`）；平台档案 `BUSINESS_PROFILES` 保留（登录检测仍用它做正向证据）；
+  - 数据：迁移 44 删除 `sales_metrics` / `sales_metrics_raw` / `sales_collection_plans` / `sales_collection_runs` / `product_sales_metrics`；迁移 45 删除 `经营数据采集%` 任务与其 `biz.*` 快照。两处**均已采数据不可恢复**；`entity.*` 快照与用户自建任务不动。
+
 - **指纹：OffscreenCanvas 2D 噪声修复**：
   - 旧实现拿 `CanvasRenderingContext2D.getImageData` 去 call `OffscreenCanvasRenderingContext2D`，WebIDL brand check 抛 `Illegal invocation`，整条 Offscreen 噪声路径静默回落到宿主真实像素（风控可绕过 2D 画布噪声）；
   - 现按接口分别保存原生方法、分别打补丁，`toDataURL` / `convertToBlob` 走独立原生方法且只扰动一次；
@@ -23,11 +31,13 @@
 - **验收防线**：验收隔离单测改为按“启动调用 + 真实参数”扫描 `tools/**`；m2 阶段 1 固定源码运行器，避免生产包假失败；经营采集临时目录清理加 tmpdir 前缀校验。
 - **经营总览 / 通知 / 客服读数**：总览只认当前窗口的采集记录；客服未读在停止监控后保留最后读数并标注暂停；通知中心按店铺展开未读。
 - **代理凭据不再被站点 401 骗取（安全）**：认证挑战以 Electron 的 `authInfo.isProxy` 三态为准；站点自己返回 `Proxy-Authenticate` 且 `isProxy=false` 时绝不注入代理账号密码（此前会作为 Origin 凭据发给该站点）。
-- **UA-CH 请求头贴近真 Chrome**：低熵三项照常；架构/位数/完整版本/平台版本/wow64 等高熵头只在该源站 `Accept-CH` 明确索取且 HTTPS 时发送，不再每个请求全量伪造。
-- **会话导出/导入前先等代理与指纹就绪**：后台页首次导航前先完成 Session/代理配置与 document-start 钩子安装，避免平台 origin 在宿主 IP/宿主指纹下被打开一次；导出前先恢复会话快照再读 Cookie，导入时先恢复旧快照再清空并写入新 Cookie，避免旧 Cookie 覆盖导入结果。
-- **窗口大于档案屏幕时不再出现不可能几何**：`screen.width/height` 以当前窗口外框为下限实时抬高；环境校验用同一口径并在抬高时明确提示（建议缩小窗口或换更大的屏幕档案）。
+- **UA-CH 请求头贴近真 Chrome**：低熵三项照常；架构/位数/完整版本/平台版本/wow64 等高熵头只在该源站 `Accept-CH` 明确索取且 HTTPS 时发送，不再每个请求全量伪造。Accept-CH 记录覆盖 XHR/fetch 等任意 HTTPS 响应，空值按规范清空；`uaFullVersion` 与请求头同值，ChromeOS 的 UA-CH 平台/高熵常量不再与 `navigator.platform` 矛盾。
+- **会话导出/导入前先等代理与指纹就绪**：后台页首次导航前先完成 Session/代理配置与 document-start 钩子安装，避免平台 origin 在宿主 IP/宿主指纹下被打开一次；导出前先恢复会话快照再读 Cookie；导入时先清空 Cookie、立刻作废旧快照，再写入新 Cookie，避免旧 Cookie 在导入后回灌覆盖登录态。host-only Cookie 在导出/快照里携带显式 `hostOnly`，导入与重启恢复以此为准（旧包/旧快照回退到前导点推断），不再传 `domain`（避免被放宽到子域）；恢复 localStorage 先在页面内校验 `location.origin`，被鉴权重定向时不写入其它站点；全部写入失败按失败站点计；损坏包（cookies/profile/条目形状不对）明确拒绝。
+- **窗口大于档案屏幕时不再出现不可能几何**：`screen.width/height` 以当前窗口外框为下限实时抬高；环境校验用同一口径并在抬高时明确提示（建议缩小窗口或换更大的屏幕档案）。`visualViewport` / `screen.orientation` 的改写落在原型上（避免 `hasOwnProperty` 检出），方向按屏幕尺寸而非窗口形状判断。
 - **WebGL `readPixels` 也加店铺噪声**：仅对常见的 RGBA/UNSIGNED_BYTE、≤1M 像素读取加 ±1 确定性噪声，补上“绕过 2D canvas 直接读 WebGL 像素”的跨店关联路径。
-- **IPv6 代理可用**：创建/批量导入时校验主机名，IPv6 进 `proxyRules` 自动加方括号，避免体检通过但开店 `setProxy` 才失败。
+- **Worker 的 OffscreenCanvas 2D 也加噪声**：Worker 里 `getContext('2d')` 返回 `OffscreenCanvasRenderingContext2D`，旧代码只补 `CanvasRenderingContext2D`（Worker 中不可用），`getImageData` 仍读到宿主真值、可跨店关联；已单独打补丁，并让 `convertToBlob` 与 `getImageData` 同幅度（±1）。
+- **IPv6 代理可用**：创建/批量导入时校验主机名，IPv6 进 `proxyRules` 自动加方括号，避免体检通过但开店 `setProxy` 才失败；旧版带方括号的 IPv6 记录只改备注时不再被误判为换出口而清空已存凭据。凭据复用与出口冲突统一按“去空白/方括号/大小写”后的 host 比较。
+- **SOCKS5 体检解析支持拆包**：CONNECT 应答的域名长度/地址/端口未到齐时继续等待，不再把请求写进未读完的应答；非法 ATYP 明确报错。体检响应体与握手缓冲增加上限（256KB / 64KB），恶意代理不能用持续流绕过空闲超时。
 - **代理首次失败可恢复**：失败的 Session 配置不再永久缓存 rejection；再次打开会重配代理。扩展加载不再被代理失败连坐，开店失败时店铺状态从“启动中”收口为代理错误/离线。
 - **语言列表不再重复**：档案语言是 `en-US` 时，`navigator.languages` 与 `Accept-Language` 不再出现 `en-US,en-US`。
 - **主进程环境字段校验**：语言、分辨率、色深、核数、WebGL 字符串在 IPC 入口统一校验（表单可被绕过）；UA 只接受桌面 Chrome/Chromium，拒绝 Edge/Opera/iOS Chrome（UA-CH brands 会对不上）。
@@ -37,8 +47,8 @@
 ## 验证
 
 - `pnpm typecheck` / `pnpm typecheck:tests`：0 error。
-- `pnpm lint:ci`：0 error / 1014 warnings（预算 1145）。
-- `pnpm test`：**177 文件 / 1818 用例全绿**（新增 OffscreenCanvas/WebGL readPixels/UA-CH 等行为用例）。
+- `pnpm lint:ci`：0 error / 1010 warnings（预算 1145）。
+- `pnpm test`：**178 文件 / 1834 用例全绿**（新增 OffscreenCanvas/WebGL readPixels/UA-CH 等行为用例）。
 - `git diff --check`：干净。
 - 验收构建 + CDP 真机（2026-12-07，`release/win-unpacked` 验收构建）：Chrome 外壳 **23/23**、店铺严格隔离 **9/9**、店铺环境配置 **8/8**、客服工作区切换/导航守卫 **ALL_PASSED**。
 - **未做**：代码签名、打包态 CDP 全量验收、四家平台真实账号全链路验收。原定独立验收方 zcode 本轮因模型账户余额不足未能执行，以上为开发侧本地门禁结果。

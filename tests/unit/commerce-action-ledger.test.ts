@@ -61,9 +61,9 @@ describe('commerce agent action ledger', () => {
     ledger.record(action, { actionType: action.type, status: 'WAITING_CONFIRMATION', reasonCode: 'CONFIRMATION_REQUIRED', safeMessage: 'confirm', summary: { sideEffectStarted: false }, evidence: { source: 'test', capturedAt: 2 } })
     ledger.start(action)
     expect(ledger.list({ limit: 1 })[0]).toMatchObject({ status: 'running', sideEffectStarted: false })
-    const collection = { type: 'collectBusiness', storeIds: [] } as any
+    const collection = { type: 'collectEntity', storeIds: [] } as any
     ledger.start(collection)
-    expect(ledger.list({ limit: 10 }).find(entry => entry.actionType === 'collectBusiness')).toMatchObject({ actionType: 'collectBusiness', status: 'running' })
+    expect(ledger.list({ limit: 10 }).find(entry => entry.actionType === 'collectEntity')).toMatchObject({ actionType: 'collectEntity', status: 'running' })
     db.close()
   })
 })

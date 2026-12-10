@@ -9,13 +9,10 @@ import { computed, onMounted, ref } from 'vue'
 import aiAppIcon from '../../assets/icons/nav-ai.svg'
 import settingsAppIcon from '../../assets/icons/nav-settings.svg'
 import storesAppIcon from '../../assets/icons/app-stores.svg'
-import analyticsAppIcon from '../../assets/icons/app-analytics.svg'
-import invoicesAppIcon from '../../assets/icons/app-invoices.svg'
-import taxAppIcon from '../../assets/icons/app-tax.svg'
 import AppCenterExtensions from './AppCenterExtensions.vue'
 import { ensureAppModulesLoaded, isModuleInstalled, setModuleInstalled, type OptionalModuleKey } from './use-app-modules'
 
-type Page = 'stores' | 'analytics' | 'invoices' | 'tax' | 'settings' | 'assistant' | 'chat-image' | 'product-main' | 'assets'
+type Page = 'stores' | 'settings' | 'assistant'
 type AppTone = 'violet' | 'blue' | 'cyan' | 'orange' | 'indigo' | 'green' | 'pink' | 'slate' | 'amber'
 
 interface AppLink {
@@ -48,15 +45,6 @@ const appTones: Record<AppTone, { bg: string; fg: string }> = {
   amber: { bg: '#FFF7E6', fg: '#A56400' }
 }
 
-/**
- * 业务应用：内置业务模块，但不是产品底座（2026-11-09 产品口径：发票/涉税不算核心）。
- * 在商城按「内置可选」展示，提供入口但不提供安装/卸载；侧栏仍可直达。
- */
-const businessApps: AppLink[] = [
-  { key: 'invoices', label: '发票中心', description: '汇总待开票记录并导出 CSV，按主体与店铺核对。', note: '待开票 · CSV 导出', tone: 'orange', icon: invoicesAppIcon, page: 'invoices' },
-  { key: 'tax', label: '涉税信息', description: '查看平台按季度报送的涉税经营数据与主体汇总。', note: '季度报送 · 只读核对', tone: 'green', icon: taxAppIcon, page: 'tax' }
-]
-
 /** AI 工具：四个入口各自独立安装/卸载，不再由「AI 创作」整包控制。 */
 interface AiToolLink {
   key: OptionalModuleKey
@@ -64,22 +52,17 @@ interface AiToolLink {
   label: string
   description: string
   category: string
-  note: 'text' | 'image' | 'library'
+  note: 'text'
   tone: AppTone
   icon: string
   page: Page
 }
 const aiTools: AiToolLink[] = [
   { key: 'ai-assistant', testId: 'apps-ai-assistant', label: 'AI 电商助手', description: '经营诊断、商品文案、客服话术、活动策划与数据分析；可带入店铺名称/平台背景，不读取数据、不执行操作。', category: '对话', note: 'text', tone: 'violet', icon: aiAppIcon, page: 'assistant' },
-  { key: 'ai-chat-image', testId: 'apps-ai-chat-image', label: '对话生图', description: '用聊天描述画面，连续追问；可基于上一张结果继续修改并保存。', category: '内容创作', note: 'image', tone: 'cyan', icon: aiAppIcon, page: 'chat-image' },
-  { key: 'ai-product-main', testId: 'apps-ai-product-main', label: '商品主图', description: '上传商品实拍图，生成白底/场景/平铺/细节主图；保持商品原样，结果自动存入素材库。', category: '内容创作', note: 'image', tone: 'pink', icon: aiAppIcon, page: 'product-main' },
-  { key: 'ai-assets', testId: 'apps-ai-assets', label: '素材库', description: '集中管理上传与 AI 生成的图片，支持搜索、标签与一键作为生图参考。', category: '内容资产', note: 'library', tone: 'indigo', icon: aiAppIcon, page: 'assets' }
 ]
 const aiInstalledCount = computed(() => aiTools.filter(tool => isModuleInstalled(tool.key)).length)
-function aiToolNote(tool: AiToolLink): string {
-  if (tool.note === 'text') return textModelStatus.value
-  if (tool.note === 'image') return imageModelStatus.value
-  return '本地素材 · 可作生图参考'
+function aiToolNote(_tool: AiToolLink): string {
+  return textModelStatus.value
 }
 function openAiTool(tool: AiToolLink): void {
   emit('navigate', tool.page)
@@ -91,15 +74,12 @@ function openAiTool(tool: AiToolLink): void {
  */
 const systemApps: AppLink[] = [
   { key: 'stores', label: '店铺管理', description: '管理店铺、平台与登录状态，托管本机浏览器工作区。', note: '平台登录 · 浏览器工作区', tone: 'blue', icon: storesAppIcon, page: 'stores' },
-  { key: 'analytics', label: '数据分析', description: '查看真实快照、经营指标与数据采集入口。', note: '真实快照 · 采集口径', tone: 'violet', icon: analyticsAppIcon, page: 'analytics' },
   { key: 'settings', label: '设置中心', description: '平台地址、AI 配置、应用锁与数据维护。', note: '地址 · AI · 应用锁', tone: 'slate', icon: settingsAppIcon, page: 'settings' }
 ]
 
 interface AiConfigShape {
   model?: string
   hasKey?: boolean
-  imageModel?: string
-  hasImageKey?: boolean
 }
 
 const showSystem = ref(false)
@@ -107,38 +87,9 @@ const moduleNotice = ref('')
 const moduleError = ref('')
 const moduleBusy = ref('')
 
-function moduleKeyOf(item: AppLink): OptionalModuleKey {
-  return item.key as OptionalModuleKey
-}
-
 function sayModule(text: string): void {
   moduleNotice.value = text
   window.setTimeout(() => { if (moduleNotice.value === text) moduleNotice.value = '' }, 3000)
-}
-
-function activateBusinessApp(item: AppLink): void {
-  if (isModuleInstalled(item.key)) openApp(item)
-  else void installBusiness(item)
-}
-
-async function setBusinessInstalled(item: AppLink, next: boolean): Promise<void> {
-  moduleBusy.value = item.key
-  moduleError.value = ''
-  const result = await setModuleInstalled(moduleKeyOf(item), next)
-  if (!result.ok) moduleError.value = result.error || (next ? '下载安装失败' : '卸载失败')
-  else {
-    sayModule(next ? `已下载安装「${item.label}」，可在功能页面打开「设置」` : `已卸载「${item.label}」，业务数据保留`)
-  }
-  moduleBusy.value = ''
-}
-
-function installBusiness(item: AppLink): Promise<void> {
-  return setBusinessInstalled(item, true)
-}
-
-async function uninstallBusiness(item: AppLink): Promise<void> {
-  if (!window.confirm(`卸载「${item.label}」？\n入口会从左侧导航和商城隐藏，业务数据保留；可随时在应用商城重新下载安装。`)) return
-  await setBusinessInstalled(item, false)
 }
 
 async function setAiToolInstalled(tool: AiToolLink, next: boolean): Promise<void> {
@@ -162,7 +113,7 @@ function activateAiTool(tool: AiToolLink): void {
   if (isModuleInstalled(tool.key)) openAiTool(tool)
   else void installAiTool(tool)
 }
-const aiStatus = ref<{ text: AiConfigShape | null; image: AiConfigShape | null } | null>(null)
+const aiStatus = ref<AiConfigShape | null>(null)
 const aiStatusLoading = ref(false)
 const aiStatusError = ref('')
 
@@ -174,11 +125,7 @@ async function loadAiStatus(): Promise<void> {
   aiStatusLoading.value = true
   aiStatusError.value = ''
   try {
-    const [text, image] = await Promise.all([
-      window.shopilot.ai.configGet(),
-      window.shopilot.ai.imageConfigGet()
-    ])
-    aiStatus.value = { text: configOf(text), image: configOf(image) }
+    aiStatus.value = configOf(await window.shopilot.ai.configGet())
   } catch (e) {
     aiStatusError.value = String((e as Error)?.message || e)
   } finally {
@@ -192,8 +139,7 @@ function modelStatus(cfg: AiConfigShape | null, modelKey: keyof AiConfigShape, k
   return cfg[keyKey] ? String(cfg[modelKey] || '已配置') : '未配置密钥'
 }
 
-const textModelStatus = computed(() => modelStatus(aiStatus.value?.text ?? null, 'model', 'hasKey'))
-const imageModelStatus = computed(() => modelStatus(aiStatus.value?.image ?? null, 'imageModel', 'hasImageKey'))
+const textModelStatus = computed(() => modelStatus(aiStatus.value, 'model', 'hasKey'))
 
 function openApp(item: AppLink): void {
   emit('navigate', item.page)
@@ -264,46 +210,6 @@ function iconMask(url: string): Record<string, string> {
                   <button type="button" class="ac-action danger" :data-test="`apps-ai-uninstall-${tool.key}`" :disabled="moduleBusy === tool.key" @click.stop="uninstallAiTool(tool)">卸载</button>
                 </template>
                 <button v-else type="button" class="ac-action primary" :data-test="`apps-ai-install-${tool.key}`" :disabled="moduleBusy === tool.key" @click.stop="installAiTool(tool)">{{ moduleBusy === tool.key ? '安装中…' : '下载安装' }}</button>
-              </span>
-            </div>
-          </article>
-        </div>
-
-        <!-- 业务应用：内置模块，可下载安装/卸载，业务数据保留 -->
-        <div class="ac-section ac-section-row" data-test="apps-business">
-          <h2>业务应用</h2>
-          <span class="ac-kind">可下载/卸载</span>
-          <span class="ac-count">{{ businessApps.length }}</span>
-        </div>
-        <p class="ac-hint">内置模块，支持下载安装与卸载；卸载后入口从导航隐藏，业务数据保留。</p>
-        <div class="ac-grid" data-test="apps-business-grid">
-          <article
-            v-for="item in businessApps"
-            :key="item.key"
-            class="ac-card"
-            role="button"
-            tabindex="0"
-            :data-test="`apps-card-${item.key}`"
-            @click="activateBusinessApp(item)"
-            @keydown.enter="activateBusinessApp(item)"
-            @keydown.space.prevent="activateBusinessApp(item)"
-          >
-            <div class="ac-top">
-              <span class="ac-icon" :style="{ background: appTones[item.tone].bg, color: appTones[item.tone].fg }">
-                <i :style="iconMask(item.icon)"></i>
-              </span>
-              <span class="ac-cat" :class="{ off: !isModuleInstalled(item.key) }">{{ isModuleInstalled(item.key) ? '已安装' : '未安装' }}</span>
-            </div>
-            <h3>{{ item.label }}</h3>
-            <p class="ac-desc">{{ item.description }}</p>
-            <div class="ac-foot">
-              <span class="ac-note">{{ item.note }}</span>
-              <span class="ac-actions">
-                <template v-if="isModuleInstalled(item.key)">
-                  <button type="button" class="ac-action" @click.stop="openApp(item)">打开</button>
-                  <button type="button" class="ac-action danger" :data-test="'apps-module-uninstall-' + item.key" :disabled="moduleBusy === item.key" @click.stop="uninstallBusiness(item)">卸载</button>
-                </template>
-                <button v-else type="button" class="ac-action primary" :data-test="'apps-module-install-' + item.key" :disabled="moduleBusy === item.key" @click.stop="installBusiness(item)">{{ moduleBusy === item.key ? '安装中…' : '下载安装' }}</button>
               </span>
             </div>
           </article>

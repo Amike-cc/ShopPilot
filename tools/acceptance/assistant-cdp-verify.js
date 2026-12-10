@@ -158,7 +158,7 @@ async function main() {
     await ui.eval(`document.querySelector('[data-test="nav-assistant"]')?.click(); await new Promise(r => setTimeout(r, 900)); return true`)
     const pageReady = await waitFor(ui, `!!document.querySelector('[data-test="unified-assistant-page"]')`, 12000)
     check('从左侧导航进入 AI 电商助手页面', pageReady === true)
-    check('页面文案说明场景与能力边界', await ui.eval(`return /经营诊断/.test(document.querySelector('.assistant-page-head')?.innerText || '') && /不读取平台数据/.test(document.querySelector('.assistant-page-head')?.innerText || '')`))
+    check('页面文案说明场景与能力边界', await ui.eval(`return /经营诊断/.test(document.querySelector('.assistant-page-head')?.innerText || '') && /不读取平台后台/.test(document.querySelector('.assistant-page-head')?.innerText || '')`))
 
     const shape = await ui.eval(`return {
       modes: [...document.querySelectorAll('.mode-chip')].map(b => b.textContent.trim()),

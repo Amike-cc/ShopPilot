@@ -19,7 +19,7 @@
 
     <div v-if="state === 'error'" class="unified-alert error" role="alert">{{ errorMessage }} <button type="button" @click="refresh"><AppIcon name="refresh" :size="14" />重试</button></div>
     <div class="unified-toolbar-card">
-      <label class="unified-search"><AppIcon name="search" :size="15" /><input v-model="query" type="search" placeholder="搜索店铺、平台、分组或标签…" /></label>
+      <label class="unified-search"><AppIcon name="search" :size="15" /><input v-model="query" type="search" placeholder="搜索店铺、平台、地址、分组、标签、负责人、执照…" data-test="store-search" /></label>
       <select v-model="platformFilter" aria-label="平台筛选">
         <option value="">全部平台</option>
         <option v-for="platform in platforms" :key="platform" :value="platform">{{ platform }}</option>
@@ -58,15 +58,15 @@
     <div v-else-if="state === 'loading'" class="unified-state"><span class="loader"></span>正在读取店铺…</div>
     <div v-else-if="view === 'trash'" class="unified-card-grid">
       <article v-for="store in ws.trashStores" :key="store.id" class="unified-store-card">
-        <div class="unified-store-card-head"><PlatformIcon :name="store.platform" :size="34" /><div><strong>{{ store.name }}</strong><small>{{ store.platform }} · 已删除</small></div></div>
-        <p class="unified-muted">{{ store.adminUrl || '没有后台地址' }}</p>
+        <div class="unified-store-card-head"><PlatformIcon :name="store.platform" :size="34" /><div><strong :title="store.name">{{ store.name }}</strong><small>{{ store.platform }} · 已删除</small></div></div>
+        <p class="unified-muted">{{ store.adminUrl || '没有后台地址' }}<template v-if="store.deletedAt"> · 删除于 {{ new Date(store.deletedAt).toLocaleString('zh-CN') }}</template></p>
         <div class="unified-card-actions"><button type="button" class="unified-button ghost" @click="restore(store.id)"><AppIcon name="refresh" :size="15" />恢复</button><button type="button" class="unified-button danger" @click="purge(store)"><AppIcon name="trash" :size="15" />彻底删除</button></div>
       </article>
       <div v-if="!ws.trashStores.length" class="unified-empty">回收站为空</div>
     </div>
     <div v-else-if="view === 'archived'" class="unified-card-grid" data-test="store-archived-view">
       <article v-for="store in archivedStores" :key="store.id" class="unified-store-card">
-        <div class="unified-store-card-head"><label v-if="bulkMode" class="store-select"><input type="checkbox" :checked="isSelected(store.id)" @change="toggleSelect(store.id)" /></label><PlatformIcon :name="store.platform" :size="34" /><div><strong>{{ store.name }}</strong><small>{{ store.platform }} · 已归档</small></div><span class="unified-status warning"><i></i>已归档</span><button type="button" class="unified-icon-button" title="移入回收站" aria-label="移入回收站" @click="remove(store)"><AppIcon name="trash" :size="15" /></button></div>
+        <div class="unified-store-card-head"><label v-if="bulkMode" class="store-select"><input type="checkbox" :checked="isSelected(store.id)" @change="toggleSelect(store.id)" /></label><PlatformIcon :name="store.platform" :size="34" /><div><strong :title="store.name">{{ store.name }}</strong><small>{{ store.platform }} · 已归档</small></div><span class="unified-status warning"><i></i>已归档</span><button type="button" class="unified-icon-button" title="移入回收站" aria-label="移入回收站" @click="remove(store)"><AppIcon name="trash" :size="15" /></button></div>
         <div class="unified-store-meta"><span>分组：{{ store.groupName || '未分组' }}</span><span>标签：{{ store.tags.length ? store.tags.join('、') : '—' }}</span></div>
         <div class="unified-card-actions"><button type="button" class="unified-button primary" data-test="store-restore" @click="restore(store.id)"><AppIcon name="refresh" :size="15" />恢复使用</button><button type="button" class="unified-button ghost" data-test="store-edit-open" @click="openEdit(store)"><AppIcon name="edit" :size="15" />编辑</button></div>
       </article>
@@ -75,12 +75,12 @@
     <div v-else-if="!filteredStores.length" class="unified-empty">暂无匹配店铺<button type="button" class="inline-link" @click="openCreate"><AppIcon name="plus" :size="15" />添加第一家店铺</button></div>
     <div v-else class="unified-card-grid">
       <article v-for="store in filteredStores" :key="store.id" class="unified-store-card" :class="{ online: store.status === 'online' }" data-test="store-card" :data-store-id="store.id">
-        <div class="unified-store-card-head"><label v-if="bulkMode" class="store-select"><input type="checkbox" :checked="isSelected(store.id)" @change="toggleSelect(store.id)" /></label><PlatformIcon :name="store.platform" :size="34" /><div><strong>{{ store.name }}</strong><small>{{ store.platform }} · {{ shortUrl(store.adminUrl) }}</small></div><button type="button" class="unified-status status-check" :class="[statusClass(store.status), { checking: isLoginChecking(store.id) }]" :disabled="isLoginChecking(store.id)" :title="`点击检测「${store.name}」的登录状态`" :data-test="`store-login-check-${store.id}`" @click.stop="checkStoreLogin(store)"><span v-if="isLoginChecking(store.id)" class="status-spinner" aria-hidden="true"></span><i v-else></i>{{ isLoginChecking(store.id) ? '检测中…' : statusLabel(store.status) }}<AppIcon v-if="!isLoginChecking(store.id)" class="status-refresh" name="refresh" :size="10" /></button><button type="button" class="unified-icon-button" title="移入回收站" aria-label="移入回收站" @click="remove(store)"><AppIcon name="trash" :size="15" /></button></div>
+        <div class="unified-store-card-head"><label v-if="bulkMode" class="store-select"><input type="checkbox" :checked="isSelected(store.id)" @change="toggleSelect(store.id)" /></label><PlatformIcon :name="store.platform" :size="34" /><div><strong :title="store.name">{{ store.name }}</strong><small>{{ store.platform }} · {{ shortUrl(store.adminUrl) }}</small></div><button type="button" class="unified-status status-check" :class="[statusClass(store.status), { checking: isLoginChecking(store.id) }]" :disabled="isLoginChecking(store.id)" :title="`点击检测「${store.name}」的登录状态`" :data-test="`store-login-check-${store.id}`" @click.stop="checkStoreLogin(store)"><span v-if="isLoginChecking(store.id)" class="status-spinner" aria-hidden="true"></span><i v-else></i>{{ isLoginChecking(store.id) ? '检测中…' : statusLabel(store.status) }}<AppIcon v-if="!isLoginChecking(store.id)" class="status-refresh" name="refresh" :size="10" /></button><button type="button" class="unified-icon-button" title="移入回收站" aria-label="移入回收站" @click="remove(store)"><AppIcon name="trash" :size="15" /></button></div>
         <div class="unified-store-meta"><span>分组：{{ store.groupName || '未分组' }}</span><span>标签：{{ store.tags.length ? store.tags.join('、') : '—' }}</span><span class="store-recent" :title="store.lastActiveAt ? `最近活动：${new Date(store.lastActiveAt).toLocaleString('zh-CN')}` : '尚无活动记录'">最近活动：{{ storeLastActiveLabel(store.lastActiveAt) }}</span></div>
         <div class="isolation-strip" data-test="store-isolation">
           <span class="iso-pill ok" title="独立 persist:store_ 分区，Cookie / Storage / Cache 不与他人共用">独立分区</span>
           <span class="iso-pill" :class="isolationFor(store.id).fingerprintUnique === false ? 'warn' : 'ok'" :title="isolationFor(store.id).fingerprintTitle">{{ isolationFor(store.id).fingerprintLabel }}</span>
-          <span class="iso-pill" :class="isolationFor(store.id).proxyMode === 'direct' ? 'warn' : 'ok'" :title="isolationFor(store.id).proxyTitle">{{ isolationFor(store.id).proxyLabel }}</span>
+          <span class="iso-pill" :class="isolationFor(store.id).proxyMode === 'direct' ? 'neutral' : 'ok'" :title="isolationFor(store.id).proxyTitle">{{ isolationFor(store.id).proxyLabel }}</span>
           <button v-if="isolationFor(store.id).proxyMode === 'direct'" type="button" class="iso-link" data-test="store-isolation-proxy" @click="openEdit(store)">设置出口</button>
         </div>
         <div class="unified-card-actions"><button type="button" class="unified-button primary" data-test="store-open-workspace" :disabled="ws.openingStoreId === store.id" @click="emit('open-store', store.id)"><AppIcon :name="ws.openStoreIds.includes(store.id) ? 'panel' : 'external'" :size="15" />{{ ws.openingStoreId === store.id ? '正在打开…' : ws.openStoreIds.includes(store.id) ? '切回工作区' : store.status === 'needs_login' ? '去登录' : '打开工作区' }}</button><button v-if="sortMode" type="button" class="unified-button ghost" data-test="store-move-up" title="上移" @click="moveStore(store, -1)">↑</button><button v-if="sortMode" type="button" class="unified-button ghost" data-test="store-move-down" title="下移" @click="moveStore(store, 1)">↓</button><button type="button" class="unified-button ghost" data-test="store-read-name" :disabled="readingNameStoreId === store.id" @click="openEditAndReadName(store)"><AppIcon name="refresh" :size="15" />{{ readingNameStoreId === store.id ? '读取中…' : '获取名称' }}</button><button type="button" class="unified-button ghost" data-test="store-edit-open" @click="openEdit(store)"><AppIcon name="edit" :size="15" />编辑</button><button type="button" class="unified-button ghost" data-test="store-group-open" :disabled="!bridgeAvailable" :title="`设置分组（当前：${store.groupName || '未分组'}）`" @click="openGroupEditor(store)"><AppIcon name="folder" :size="15" />分组</button><button type="button" class="unified-button ghost" @click="toggleArchive(store)"><AppIcon name="archive" :size="15" />归档</button></div>
@@ -95,7 +95,7 @@
         <label>后台地址<input v-model="form.adminUrl" data-test="unified-admin-url" required placeholder="https://…" /></label>
         <StoreEnvironmentFields v-model="createEnv" :proxies="environmentProxies" mode="create" @randomize="randomizeCreateEnv" />
         <label>标签（逗号分隔）<input v-model="form.tags" placeholder="主账号, 售后组" /></label>
-        <label>营业执照主体名称（选填）<input v-model="form.licenseName" placeholder="用于发票中心分账" /></label>
+        <label>营业执照主体名称（选填）<input v-model="form.licenseName" placeholder="用于店铺主体识别" /></label>
         <label>统一社会信用代码（选填）<input v-model="form.licenseNo" placeholder="18 位信用代码" /></label>
         <label>备注<textarea v-model="form.notes" rows="2"></textarea></label>
         <div v-if="createError" class="unified-alert error">{{ createError }}</div>
@@ -124,6 +124,7 @@
           <small v-if="nameReadHint" class="store-name-hint" data-test="store-name-read-hint">{{ nameReadHint }}</small>
         </label>
         <label>平台<select v-model="editForm.platform" data-test="store-edit-platform"><option v-for="platform in platformDefs" :key="platform.name" :value="platform.name">{{ platform.name }}</option><option value="其他">其他（自定义平台）</option></select></label>
+        <p v-if="editPlatformChanged" class="unified-alert info" data-test="store-edit-platform-warn" role="alert">平台变更会影响登录检测、客服域名白名单与平台入口书签；保存后请重新检测登录状态。</p>
         <label>后台地址<input v-model="editForm.adminUrl" data-test="store-edit-admin-url" placeholder="https://…" /></label>
         <label>标签（逗号分隔）<input v-model="editForm.tags" data-test="store-edit-tags" placeholder="主账号, 售后组" /></label>
         <p v-if="editEnvLoading" class="unified-muted" data-test="store-edit-env-loading">正在读取已保存的环境配置…</p>
@@ -196,7 +197,13 @@
       <section class="unified-dialog" data-test="store-bulk-confirm">
         <div class="unified-dialog-head"><h2>{{ bulkConfirm.title }}</h2><button type="button" class="unified-icon-button" @click="closeBulkConfirm"><AppIcon name="close" :size="16" /></button></div>
         <p class="unified-muted">{{ bulkConfirm.detail }}</p>
-        <div class="unified-dialog-actions"><button type="button" class="unified-button ghost" data-test="store-bulk-confirm-cancel" :disabled="bulkBusy" @click="closeBulkConfirm">取消</button><button type="button" class="unified-button danger" data-test="store-bulk-confirm-ok" :disabled="bulkBusy" @click="confirmBulk">{{ bulkBusy ? '处理中…' : '确认' }}</button></div>
+        <label v-if="bulkConfirm.requireText">输入「{{ bulkConfirm.requireText }}」以确认
+          <input v-model="bulkConfirm.input" data-test="store-confirm-input" :placeholder="bulkConfirm.requireText" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="unified-dialog-actions">
+          <button type="button" class="unified-button ghost" data-test="store-bulk-confirm-cancel" :disabled="bulkBusy" @click="closeBulkConfirm">取消</button>
+          <button type="button" class="unified-button danger" data-test="store-bulk-confirm-ok" :disabled="bulkBusy || (!!bulkConfirm.requireText && bulkConfirm.input.trim() !== bulkConfirm.requireText)" @click="confirmBulk">{{ bulkBusy ? '处理中…' : '确认' }}</button>
+        </div>
       </section>
     </div>
   </section>
@@ -222,6 +229,7 @@ import {
   type StoreEnvironmentDraft
 } from '../stores/store-environment'
 import { randomStoreEnvironment } from '../stores/store-environment-random'
+import { matchesStoreFilters } from '../stores/store-filter'
 
 const emit = defineEmits<{ 'open-store': [storeId: string] }>()
 const ws = useWorkspaceStore()
@@ -236,7 +244,15 @@ const selectedIds = ref<string[]>([])
 const bulkBusy = ref(false)
 const bulkGroupOpen = ref(false)
 const bulkGroupDraft = ref('')
-const bulkConfirm = reactive({ open: false, title: '', detail: '', action: null as null | (() => Promise<void>) })
+const bulkConfirm = reactive({
+  open: false,
+  title: '',
+  detail: '',
+  action: null as null | (() => Promise<void>),
+  /** 非空时要求用户原样输入这段文字才能确认（彻底删除这类不可撤销操作） */
+  requireText: '',
+  input: ''
+})
 const bulkProxyOpen = ref(false)
 const bulkProxyId = ref('')
 const bulkProxyList = ref<Array<{ id: string; label: string | null; host: string; port: number; type: string }>>([])
@@ -272,6 +288,9 @@ const editEnvOriginal = ref<StoreEnvironmentDraft>(emptyStoreEnvironment())
 const editEnvOriginalProxy = ref('')
 const editEnvLocked = ref(false)
 const editEnvLoading = ref(false)
+/** 编辑前的平台：用来提示"改平台会影响登录检测/客服域名/入口书签"（P2-6） */
+const editOriginalPlatform = ref('')
+const editPlatformChanged = computed(() => !!editStoreId.value && editForm.value.platform !== editOriginalPlatform.value)
 async function refreshEnvironmentProxies(): Promise<void> {
   if (!bridgeAvailable) return
   const result = await window.shopilot.proxy.list()
@@ -280,13 +299,12 @@ async function refreshEnvironmentProxies(): Promise<void> {
 const platforms = computed(() => [...new Set(ws.stores.map(store => store.platform))].sort((a, b) => a.localeCompare(b, 'zh-CN')))
 const archivedStores = computed(() => ws.stores.filter(store => store.status === 'archived'))
 const activeStores = computed(() => ws.stores.filter(store => store.status !== 'archived'))
-const filteredStores = computed(() => activeStores.value.filter(store => {
-  const q = query.value.trim().toLowerCase()
-  const matchesQuery = !q || [store.name, store.platform, store.groupName || '', ...store.tags].join(' ').toLowerCase().includes(q)
-  const matchesGroup = !groupFilter.value
-    || (groupFilter.value === '__ungrouped__' ? !store.groupName : store.groupName === groupFilter.value)
-  return matchesQuery && matchesGroup && (!platformFilter.value || store.platform === platformFilter.value)
-}))
+// 搜索范围（含负责人/执照/备注）是纯模块里的产品决定，见 features/stores/store-filter.ts
+const filteredStores = computed(() => activeStores.value.filter(store => matchesStoreFilters(store, {
+  query: query.value,
+  platform: platformFilter.value,
+  group: groupFilter.value
+})))
 
 /* ---------------- 批量登录检测（2026-11-08） ----------------
  * 逐店调一次主进程（不是一次塞 N 家）：这样进度是真实的，而且每家用完的隐藏页
@@ -472,10 +490,12 @@ async function submitBulkProxy(): Promise<void> {
     bulkBusy.value = false
   }
 }
-function askBulk(title: string, detail: string, action: () => Promise<void>): void {
+function askBulk(title: string, detail: string, action: () => Promise<void>, requireText = ''): void {
   bulkConfirm.title = title
   bulkConfirm.detail = detail
   bulkConfirm.action = action
+  bulkConfirm.requireText = requireText
+  bulkConfirm.input = ''
   bulkConfirm.open = true
 }
 function confirmBulkRandomize(): void {
@@ -561,9 +581,12 @@ function bulkTrash(): void {
 }
 async function confirmBulk(): Promise<void> {
   if (bulkBusy.value || !bulkConfirm.action) return
+  // 不可撤销操作必须原样输入目标名称（P3）：只点一次确认容易误伤
+  if (bulkConfirm.requireText && bulkConfirm.input.trim() !== bulkConfirm.requireText) return
   const action = bulkConfirm.action
   bulkConfirm.open = false
   bulkConfirm.action = null
+  bulkConfirm.input = ''
   await action()
 }
 function closeBulkConfirm(): void {
@@ -576,7 +599,18 @@ function refresh() {
   state.value = 'loading'
   void ws.refreshStores().then(() => { state.value = 'ready'; void refreshIsolationSummary() }).catch(error => { state.value = 'error'; errorMessage.value = error instanceof Error ? error.message : String(error) })
 }
-async function exportStoreList(): Promise<void> {
+/**
+ * 导出清单：CSV 是明文，且含负责人/地区/营业执照主体与统一社会信用代码（store-csv 的列）。
+ * 先确认再落盘，避免用户以为"只是清单"就随手发到群里（P3）。
+ */
+function exportStoreList(): void {
+  if (!bridgeAvailable || exportingStores.value) return
+  askBulk('导出店铺清单？', '导出为明文 CSV，包含负责人、地区、营业执照主体与统一社会信用代码等敏感信息，请保存在可信位置。', async () => {
+    await doExportStoreList()
+  })
+}
+
+async function doExportStoreList(): Promise<void> {
   if (!bridgeAvailable || exportingStores.value) return
   exportingStores.value = true
   try {
@@ -680,9 +714,9 @@ async function remove(store: StoreRow) {
 }
 async function restore(id: string) { await ws.restoreStore(id) }
 async function purge(store: StoreRow) {
-  askBulk(`彻底删除「${store.name}」？`, '彻底删除后不可恢复，店铺数据与本地浏览器分区都会被清理。', async () => {
+  askBulk(`彻底删除「${store.name}」？`, '彻底删除后不可恢复：店铺数据、任务与本地浏览器分区都会被清理。请输入完整店铺名以确认。', async () => {
     await ws.purgeStore(store.id)
-  })
+  }, store.name)
 }
 
 /**
@@ -809,6 +843,7 @@ const editForm = ref({
 })
 async function openEdit(store: StoreRow): Promise<void> {
   editStoreId.value = store.id
+  editOriginalPlatform.value = store.platform
   nameReadHint.value = ''
   envVerifyText.value = ''
   editForm.value = {
@@ -1019,7 +1054,9 @@ onMounted(() => { if (bridgeAvailable) { refresh(); void ws.refreshTrash(); void
 
 <style scoped>
 .unified-page { min-width: 0; min-height: 0; height: 100%; overflow: auto; padding: 22px 24px 32px; color: var(--dash-text); }
-.unified-page-head { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; margin-bottom:18px; }.unified-page-head h1 { margin:5px 0 7px; font-size:25px; }.unified-page-head p { margin:0; color:var(--dash-text-muted); font-size:12px; }.unified-page-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}.unified-card-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.unified-button { display:inline-flex; align-items:center; gap:5px; min-height:32px; padding:0 11px; border:1px solid var(--dash-border); border-radius:9px; background:#ffffff; color:var(--dash-text-soft); cursor:pointer; }.unified-button:hover,.unified-button:focus-visible { border-color:rgba(151,120,255,.7); color:var(--dash-text); outline:none; }.unified-button.primary { border-color:#5b3df5; background:#6d4aff; color:#ffffff; }.unified-button.danger { border-color:rgba(217,45,32,.35); color:#d92d20; }.unified-button:disabled { opacity:.55; cursor:not-allowed; }.unified-toolbar-card { display:flex; align-items:center; gap:10px; padding:12px; margin-bottom:14px; border:1px solid var(--dash-border); border-radius:12px; background:#ffffff; }.unified-search .ui-icon { flex:0 0 auto; color:var(--dash-text-muted); }.unified-search { display:flex; align-items:center; gap:7px; min-width:260px; flex:1; height:34px; padding:0 10px; border:1px solid var(--dash-border); border-radius:8px; background:#f7f9fd; color:var(--dash-text-muted); }.unified-search input { min-width:0; flex:1; width:100%; border:0; outline:0; background:transparent; color:var(--dash-text-soft); }.unified-toolbar-card select,.unified-dialog input,.unified-dialog select,.unified-dialog textarea { min-width:0; border:0; outline:0; background:transparent; color:var(--dash-text-soft); }.unified-toolbar-card select { height:34px; padding:0 8px; border:1px solid var(--dash-border); border-radius:8px; background:#ffffff; }.unified-segment { display:flex; gap:3px; padding:3px; border-radius:9px; background:#ebeced; }.unified-segment button { height:28px; padding:0 10px; border:0; border-radius:6px; background:transparent; color:var(--dash-text-muted); cursor:pointer; }.unified-segment button.active { background:#ffffff; color:var(--brand-text); box-shadow:var(--e1); }.unified-segment span { color:var(--dash-cyan-text); }.unified-card-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; }.unified-store-card { padding:16px; border:1px solid var(--dash-border); border-radius:13px; background:#ffffff; box-shadow:var(--e1); transition:border-color .16s var(--ease, ease), box-shadow .16s var(--ease, ease), transform .16s var(--ease, ease); }.unified-store-card:hover { border-color:var(--brand-border); box-shadow:var(--e2); transform:translateY(-1px); }.unified-store-card-head { display:flex; align-items:center; gap:10px; min-width:0; }.unified-store-card-head > div { min-width:0; flex:1; }.unified-store-card-head strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; font-weight:600; }.unified-store-card-head small { display:block; margin-top:4px; color:var(--dash-text-muted); font-size:11px; }.unified-status { display:flex; align-items:center; gap:4px; flex:0 0 auto; color:var(--dash-text-muted); font-size:11px; }.unified-status i { width:7px; height:7px; border-radius:50%; background:#64748b; }.unified-status.online { color:#027a48; }.unified-status.online i { background:#12b76a; }.unified-status.warning { color:#b54708; }.unified-status.warning i { background:#f79009; }.unified-store-meta { display:flex; flex-wrap:wrap; gap:5px 14px; margin:14px 0; color:var(--dash-text-muted); font-size:11px; }.unified-icon-button { display:grid; place-items:center; width:30px; height:30px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--dash-text-muted); cursor:pointer; }.unified-icon-button .ui-icon { color:inherit; }.unified-icon-button:hover,.unified-icon-button:focus-visible { border-color:rgba(255,120,135,.45); color:#f04438; outline:none; }.unified-muted { min-height:30px; margin:13px 0; color:var(--dash-text-muted); font-size:11px; }.unified-empty,.unified-state { display:flex; min-height:190px; align-items:center; justify-content:center; gap:12px; flex-direction:column; color:var(--dash-text-muted); border:1px dashed var(--dash-border); border-radius:13px; background:var(--ui-surface-subtle); }.unified-alert { padding:10px 12px; border-radius:9px; margin-bottom:12px; font-size:12px; }.unified-alert.error { border:1px solid var(--danger-border); background:var(--danger-soft); color:var(--danger-text); }.unified-alert button { display:inline-flex; align-items:center; gap:4px; margin-left:9px; border:0; background:transparent; color:inherit; cursor:pointer; text-decoration:underline; }.unified-overlay { position:fixed; inset:0; z-index:110; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(15, 23, 41, .38); backdrop-filter:blur(7px); }.unified-dialog { width:min(560px,100%); max-height:calc(100vh - 40px); overflow:auto; padding:20px; border:1px solid var(--dash-border-strong); border-radius:16px; background:#ffffff; box-shadow:0 24px 80px rgba(0,0,0,.45); }.unified-dialog-head { display:flex; align-items:flex-start; justify-content:space-between; margin-bottom:15px; }.unified-dialog h2 { margin:4px 0 0; }.unified-dialog label { display:flex; flex-direction:column; gap:6px; margin:11px 0; color:var(--dash-text-soft); font-size:12px; }.unified-dialog input,.unified-dialog select,.unified-dialog textarea { width:100%; min-height:34px; padding:0 10px; border:1px solid var(--dash-border); border-radius:8px; background:#f7f9fd; }.unified-dialog textarea { padding:8px 10px; resize:vertical; }.unified-dialog input:focus,.unified-dialog select:focus,.unified-dialog textarea:focus { border-color:rgba(145,113,255,.78); box-shadow:0 0 0 2px rgba(145,113,255,.14); }.unified-dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:18px; }.inline-link { border:0; background:transparent; color:#5b3df5; cursor:pointer; }.store-name-field { display:flex; align-items:center; gap:8px; }.store-name-field input { flex:1; min-width:0; }.store-name-field .unified-button { flex:0 0 auto; white-space:nowrap; }.store-name-hint { color:var(--dash-text-muted); font-size:11px; }.isolation-strip { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:-4px 0 12px; }.iso-pill { display:inline-flex; align-items:center; min-height:22px; padding:0 8px; border-radius:999px; border:1px solid var(--dash-border); background:#f7f9fd; color:var(--dash-text-muted); font-size:10.5px; }.iso-pill.ok { border-color:rgba(18,183,106,.25); background:rgba(18,183,106,.07); color:#027a48; }.iso-pill.warn { border-color:rgba(247,144,9,.3); background:rgba(247,144,9,.08); color:#b54708; }.iso-link { border:0; background:transparent; color:#5b3df5; font-size:11px; cursor:pointer; padding:0 2px; }.env-verify-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:2px 0 8px; }.env-verify-row small { color:var(--dash-text-muted); font-size:11px; }.loader { width:18px; height:18px; border:2px solid rgba(163,143,255,.2); border-top-color:#7c5cff; border-radius:50%; animation:spin .8s linear infinite; }@keyframes spin{to{transform:rotate(360deg)}}
+.unified-page-head { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; margin-bottom:18px; }.unified-page-head h1 { margin:5px 0 7px; font-size:25px; }.unified-page-head p { margin:0; color:var(--dash-text-muted); font-size:12px; }.unified-page-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}.unified-card-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.unified-button { display:inline-flex; align-items:center; gap:5px; min-height:32px; padding:0 11px; border:1px solid var(--dash-border); border-radius:9px; background:#ffffff; color:var(--dash-text-soft); cursor:pointer; }.unified-button:hover,.unified-button:focus-visible { border-color:rgba(151,120,255,.7); color:var(--dash-text); outline:none; }.unified-button.primary { border-color:#5b3df5; background:#6d4aff; color:#ffffff; }.unified-button.danger { border-color:rgba(217,45,32,.35); color:#d92d20; }.unified-button:disabled { opacity:.55; cursor:not-allowed; }.unified-toolbar-card { display:flex; align-items:center; gap:10px; padding:12px; margin-bottom:14px; border:1px solid var(--dash-border); border-radius:12px; background:#ffffff; }.unified-search .ui-icon { flex:0 0 auto; color:var(--dash-text-muted); }.unified-search { display:flex; align-items:center; gap:7px; min-width:260px; flex:1; height:34px; padding:0 10px; border:1px solid var(--dash-border); border-radius:8px; background:#f7f9fd; color:var(--dash-text-muted); }.unified-search input { min-width:0; flex:1; width:100%; border:0; outline:0; background:transparent; color:var(--dash-text-soft); }.unified-toolbar-card select,.unified-dialog input,.unified-dialog select,.unified-dialog textarea { min-width:0; border:0; outline:0; background:transparent; color:var(--dash-text-soft); }.unified-toolbar-card select { height:34px; padding:0 8px; border:1px solid var(--dash-border); border-radius:8px; background:#ffffff; }.unified-segment { display:flex; gap:3px; padding:3px; border-radius:9px; background:#ebeced; }.unified-segment button { height:28px; padding:0 10px; border:0; border-radius:6px; background:transparent; color:var(--dash-text-muted); cursor:pointer; }.unified-segment button.active { background:#ffffff; color:var(--brand-text); box-shadow:var(--e1); }.unified-segment span { color:var(--dash-cyan-text); }.unified-card-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; }.unified-store-card { padding:16px; border:1px solid var(--dash-border); border-radius:13px; background:#ffffff; box-shadow:var(--e1); transition:border-color .16s var(--ease, ease), box-shadow .16s var(--ease, ease), transform .16s var(--ease, ease); }.unified-store-card:hover { border-color:var(--brand-border); box-shadow:var(--e2); transform:translateY(-1px); }.unified-store-card-head { display:flex; align-items:center; gap:10px; min-width:0; }.unified-store-card-head > div { min-width:0; flex:1; }.unified-store-card-head strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; font-weight:600; }.unified-store-card-head small { display:block; margin-top:4px; color:var(--dash-text-muted); font-size:11px; }.unified-status { display:flex; align-items:center; gap:4px; flex:0 0 auto; color:var(--dash-text-muted); font-size:11px; }.unified-status i { width:7px; height:7px; border-radius:50%; background:#64748b; }.unified-status.online { color:#027a48; }.unified-status.online i { background:#12b76a; }.unified-status.warning { color:#b54708; }.unified-status.warning i { background:#f79009; }.unified-store-meta { display:flex; flex-wrap:wrap; gap:5px 14px; margin:14px 0; color:var(--dash-text-muted); font-size:11px; }.unified-icon-button { display:grid; place-items:center; width:30px; height:30px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--dash-text-muted); cursor:pointer; }.unified-icon-button .ui-icon { color:inherit; }.unified-icon-button:hover,.unified-icon-button:focus-visible { border-color:rgba(255,120,135,.45); color:#f04438; outline:none; }.unified-muted { min-height:30px; margin:13px 0; color:var(--dash-text-muted); font-size:11px; }.unified-empty,.unified-state { display:flex; min-height:190px; align-items:center; justify-content:center; gap:12px; flex-direction:column; color:var(--dash-text-muted); border:1px dashed var(--dash-border); border-radius:13px; background:var(--ui-surface-subtle); }.unified-alert { padding:10px 12px; border-radius:9px; margin-bottom:12px; font-size:12px; }.unified-alert.error { border:1px solid var(--danger-border); background:var(--danger-soft); color:var(--danger-text); }.unified-alert button { display:inline-flex; align-items:center; gap:4px; margin-left:9px; border:0; background:transparent; color:inherit; cursor:pointer; text-decoration:underline; }.unified-overlay { position:fixed; inset:0; z-index:110; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(15, 23, 41, .38); backdrop-filter:blur(7px); }.unified-dialog { width:min(560px,100%); max-height:calc(100vh - 40px); overflow:auto; padding:20px; border:1px solid var(--dash-border-strong); border-radius:16px; background:#ffffff; box-shadow:0 24px 80px rgba(0,0,0,.45); }.unified-dialog-head { display:flex; align-items:flex-start; justify-content:space-between; margin-bottom:15px; }.unified-dialog h2 { margin:4px 0 0; }.unified-dialog label { display:flex; flex-direction:column; gap:6px; margin:11px 0; color:var(--dash-text-soft); font-size:12px; }.unified-dialog input,.unified-dialog select,.unified-dialog textarea { width:100%; min-height:34px; padding:0 10px; border:1px solid var(--dash-border); border-radius:8px; background:#f7f9fd; }.unified-dialog textarea { padding:8px 10px; resize:vertical; }.unified-dialog input:focus,.unified-dialog select:focus,.unified-dialog textarea:focus { border-color:rgba(145,113,255,.78); box-shadow:0 0 0 2px rgba(145,113,255,.14); }.unified-dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:18px; }.inline-link { border:0; background:transparent; color:#5b3df5; cursor:pointer; }.store-name-field { display:flex; align-items:center; gap:8px; }.store-name-field input { flex:1; min-width:0; }.store-name-field .unified-button { flex:0 0 auto; white-space:nowrap; }.store-name-hint { color:var(--dash-text-muted); font-size:11px; }.isolation-strip { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:-4px 0 12px; }.iso-pill { display:inline-flex; align-items:center; min-height:22px; padding:0 8px; border-radius:999px; border:1px solid var(--dash-border); background:#f7f9fd; color:var(--dash-text-muted); font-size:10.5px; }.iso-pill.ok { border-color:rgba(18,183,106,.25); background:rgba(18,183,106,.07); color:#027a48; }
+/* 直连是正常选择，不是告警：以前和"代理异常"同色，家家都是黄标等于没有警示（P3） */
+.iso-pill.neutral { border-color:rgba(100,116,139,.22); background:rgba(100,116,139,.06); color:#475569; }.iso-pill.warn { border-color:rgba(247,144,9,.3); background:rgba(247,144,9,.08); color:#b54708; }.iso-link { border:0; background:transparent; color:#5b3df5; font-size:11px; cursor:pointer; padding:0 2px; }.env-verify-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:2px 0 8px; }.env-verify-row small { color:var(--dash-text-muted); font-size:11px; }.loader { width:18px; height:18px; border:2px solid rgba(163,143,255,.2); border-top-color:#7c5cff; border-radius:50%; animation:spin .8s linear infinite; }@keyframes spin{to{transform:rotate(360deg)}}
 @media (max-width:900px){.unified-page{padding:16px}.unified-toolbar-card{flex-wrap:wrap}.unified-search{min-width:100%}.unified-segment{margin-left:auto}}
 @media (max-width:1360px){.unified-card-grid{grid-template-columns:repeat(auto-fill,minmax(340px,1fr))}}
 .unified-alert.info { border:1px solid rgba(76,157,255,.23); background:rgba(33,91,158,.08); color:var(--dash-text-soft); }

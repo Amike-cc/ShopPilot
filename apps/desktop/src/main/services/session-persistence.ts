@@ -37,12 +37,14 @@ function snapshotPath(storeId: string, scope: 'store' | 'customer-service' = 'st
 async function readSessionCookies(ses: Electron.Session): Promise<SessionCookieEntry[]> {
   const raw = await ses.cookies.get({})
   return raw
-    .filter((c: any) => !c.expirationDate)
-    .map((c: any) => ({
-      name: c.name, domain: c.domain, path: c.path || '/', value: c.value,
+    .filter(c => !c.expirationDate)
+    .map(c => ({
+      name: c.name, domain: c.domain ?? '', path: c.path || '/', value: c.value,
       secure: !!c.secure, httpOnly: !!c.httpOnly,
       expirationDate: null,
-      sameSite: c.sameSite || null
+      sameSite: c.sameSite || null,
+      // 显式保存 host-only：只靠 domain 前导点判断不可靠（见 session-package 注释）
+      hostOnly: typeof c.hostOnly === 'boolean' ? c.hostOnly : undefined
     }))
 }
 
@@ -172,7 +174,8 @@ async function restoreSession(
         // 若一律把 domain 传进去，Electron/Chromium 会把 host-only 存成域 Cookie——
         // 作用域被悄悄放宽（凭据可能被发到子域），实测踩过。
         // 所以：host-only 时不传 domain，让 url 决定（Chromium 就存成 host-only）。
-        const hostOnly = !String(c.domain).startsWith('.')
+        // 新快照带显式 hostOnly；旧快照没有该字段时回退到前导点推断
+        const hostOnly = c.hostOnly ?? !String(c.domain).startsWith('.')
         await ses.cookies.set({
           url, name: c.name, value: c.value, path: c.path || '/',
           ...(hostOnly ? {} : { domain: c.domain }),

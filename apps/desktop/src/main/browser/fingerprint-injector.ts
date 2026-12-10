@@ -15,6 +15,7 @@ import { getDatabase } from '../db/database'
 import { logMain } from '../services/logger'
 import { hashSeed } from '../stores/profile-seed'
 import type { ProfileVerifyItem } from '../stores/profile-manager'
+import { isNonChromeBrowserUa } from '../stores/profile-validation'
 import { acceptLanguages } from '@shared/browser-language'
 
 interface FpOverrides {
@@ -76,7 +77,8 @@ export function parseUaClientHints(ua: string): {
   // Edge/Opera/iOS Chrome 的 UA 里也带 Chrome/<版本>，但它们的 UA-CH brands 不是
   // Google Chrome；引擎又是 Chromium/Electron，无法真实模拟这些品牌。
   // 返回 null 让上层如实记录“UA-CH 未生效”，而不是伪造一份 Chrome 品牌清单。
-  if (/(?:Edg|EdgA|EdgiOS|OPR|OPT|CriOS|FxiOS|Brave)\//i.test(ua)) return null
+  // 名单与 profile-validation 共用，避免校验/注入两处口径漂移。
+  if (isNonChromeBrowserUa(ua)) return null
   const chromeMatch = ua.match(/Chrome\/(\d+)\.(\d+)\.(\d+)\.(\d+)/)
   if (!chromeMatch) return null
   const major = chromeMatch[1]
@@ -85,6 +87,9 @@ export function parseUaClientHints(ua: string): {
   if (/Android/i.test(ua)) platform = 'Android'
   else if (/iPhone|iPad/i.test(ua)) platform = 'iOS'
   else if (/Mac OS X/i.test(ua)) platform = 'macOS'
+  // CrOS 的 UA 里没有 "Linux"（形如 `X11; CrOS x86_64 14541.0.0`），若落到默认值
+  // 会报 platform=Windows，与 navigator.platform 的 Linux x86_64 自相矛盾。
+  else if (/CrOS/i.test(ua)) platform = 'Chrome OS'
   else if (/Linux/i.test(ua)) platform = 'Linux'
   const greaseBrand = platform === 'Windows' ? 'Not_A Brand' : 'Not)A;Brand'
   const brands = [
@@ -145,15 +150,33 @@ export function platformFromUa(userAgent: string | null | undefined): string | n
   return null // 认不出来就不覆盖（宁可保留真实值，也不给一个自相矛盾的常量）
 }
 
-/** 与 UA 平台自洽的高熵常量：macOS 不能报 x86（Apple Silicon 机型下自相矛盾） */
+/**
+ * 与 UA 平台自洽的高熵常量：macOS 不能报 x86（Apple Silicon 机型下自相矛盾）。
+ *
+ * **JS 注入与 HTTP 请求头共用这一张表**（session-manager 也导入本函数）：
+ * 两处各写一份常量，迟早出现“页面里报 A、Sec-CH-UA-* 头报 B”的可探测矛盾
+ * ——CrOS 之前就踩过（JS 报 14500、请求头落到 Windows 的 10.0.0）。
+ * 认不出的平台保持与 Windows 一致（原行为）。
+ */
+export function highEntropyValuesForPlatform(platform: string | null | undefined): { architecture: string; bitness: string; platformVersion: string; wow64: boolean } {
+  if (platform === 'macOS' || platform === 'iOS' || platform === 'Android') {
+    return { architecture: 'arm', bitness: '64', platformVersion: '15.0.0', wow64: false }
+  }
+  if (platform === 'Chrome OS') return { architecture: 'x86', bitness: '64', platformVersion: '14500.0.0', wow64: false }
+  if (platform === 'Linux') return { architecture: 'x86', bitness: '64', platformVersion: '0.0.0', wow64: false }
+  return { architecture: 'x86', bitness: '64', platformVersion: '10.0.0', wow64: false }
+}
+
+/** 从 UA 推平台键（与 parseUaClientHints 的取值保持一致），再取高熵常量。 */
 export function highEntropyConstants(userAgent: string | null | undefined): { architecture: string; bitness: string; platformVersion: string } {
   const ua = String(userAgent || '')
-  if (/Macintosh|Mac OS X|iPhone|iPad/i.test(ua)) return { architecture: 'arm', bitness: '64', platformVersion: '15.0.0' }
-  if (/Android/i.test(ua)) return { architecture: 'arm', bitness: '64', platformVersion: '15.0.0' }
-  if (/CrOS/i.test(ua)) return { architecture: 'x86', bitness: '64', platformVersion: '14500.0.0' }
-  if (/Linux/i.test(ua)) return { architecture: 'x86', bitness: '64', platformVersion: '0.0.0' }
-  // Windows 的 UA-CH 高熵版本必须和 session-manager 改写的请求头完全一致。
-  return { architecture: 'x86', bitness: '64', platformVersion: '10.0.0' }
+  const platform = /Macintosh|Mac OS X|iPhone|iPad/i.test(ua) ? 'macOS'
+    : /Android/i.test(ua) ? 'Android'
+      : /CrOS/i.test(ua) ? 'Chrome OS'
+        : /Linux/i.test(ua) ? 'Linux'
+          : 'Windows'
+  const { architecture, bitness, platformVersion } = highEntropyValuesForPlatform(platform)
+  return { architecture, bitness, platformVersion }
 }
 
 /** 注入主世界脚本：覆盖 navigator/screen/WebGL（不暴露任何 Electron/IPC 句柄，§10.1） */
@@ -196,8 +219,14 @@ export function buildInjectScript(o: FpOverrides): string {
     // 这样页面无法用 hasOwnProperty/自有 descriptor 识别注入层。
     const navigatorTarget = (typeof Navigator !== 'undefined' && navigator instanceof Navigator) ? Navigator.prototype : navigator;
     const screenTarget = (typeof Screen !== 'undefined' && screen instanceof Screen) ? Screen.prototype : screen;
+    // enumerable 必须与原生 WebIDL 一致（真机 Chrome 158 实测：原型上的属性都是
+    // enumerable: true）。旧实现写 false，后果比"描述符 enumerable 不对"严重得多：
+    // 被改写的键会**整个从枚举结果里消失**（Object.keys(Navigator.prototype) 由 71 个
+    // 掉到 63 个，for...in navigator 同样少 8 个）——页面一行 for...in 就能看出被改过，
+    // 比单个描述符标志明显得多（2026-12-08 修复）。
+    // 注意：本段注释位于注入脚本的模板字符串内，不能出现反引号。
     const define = (target, prop, getter, label) => {
-      try { Object.defineProperty(target, prop, { get: mask(getter, label || prop), configurable: true, enumerable: false }); } catch (e) {}
+      try { Object.defineProperty(target, prop, { get: mask(getter, label || prop), configurable: true, enumerable: true }); } catch (e) {}
     };
 
     if (P.userAgent) define(navigatorTarget, 'userAgent', () => P.userAgent, 'get userAgent');
@@ -276,17 +305,23 @@ export function buildInjectScript(o: FpOverrides): string {
     try {
       const vv = window.visualViewport;
       if (vv) {
-        define(vv, 'width', readLive(vv, 'width', viewportWidth), 'get width');
-        define(vv, 'height', readLive(vv, 'height', viewportHeight), 'get height');
-        define(vv, 'scale', readLive(vv, 'scale', 1), 'get scale');
+        // 原生 getter 在 VisualViewport.prototype 上；定义到实例会留下 hasOwnProperty 特征
+        const vvTarget = (typeof VisualViewport !== 'undefined' && vv instanceof VisualViewport) ? VisualViewport.prototype : vv;
+        define(vvTarget, 'width', readLive(vv, 'width', viewportWidth), 'get width');
+        define(vvTarget, 'height', readLive(vv, 'height', viewportHeight), 'get height');
+        define(vvTarget, 'scale', readLive(vv, 'scale', 1), 'get scale');
       }
     } catch (e) {}
     try {
       const orientation = screen.orientation;
       if (orientation) {
-        // 方向与角度同样按当前视口实时判断：桌面端横屏 angle=0、竖屏 angle=90。
-        define(orientation, 'type', () => Number(window.innerWidth) >= Number(window.innerHeight) ? 'landscape-primary' : 'portrait-primary', 'get type');
-        define(orientation, 'angle', () => Number(window.innerWidth) >= Number(window.innerHeight) ? 0 : 90, 'get angle');
+        // 方向跟随**屏幕**（显示器）而不是窗口形状：窗口拉高时桌面 Chrome 不会报 portrait。
+        // 用注入后的 screen 尺寸判断，保证与 screen.width/height 同源；angle 沿用
+        // 横屏 0 / 竖屏 90 的常见取值。
+        const orientTarget = (typeof ScreenOrientation !== 'undefined' && orientation instanceof ScreenOrientation) ? ScreenOrientation.prototype : orientation;
+        const isLandscape = () => Number(screen.width) >= Number(screen.height);
+        define(orientTarget, 'type', () => isLandscape() ? 'landscape-primary' : 'portrait-primary', 'get type');
+        define(orientTarget, 'angle', () => isLandscape() ? 0 : 90, 'get angle');
       }
     } catch (e) {}
     if (P.userAgent && P.clientHints) {
@@ -299,6 +334,9 @@ export function buildInjectScript(o: FpOverrides): string {
         const proto = (typeof NavigatorUAData !== 'undefined' && NavigatorUAData.prototype) ? NavigatorUAData.prototype : Object.prototype;
         const data = Object.create(proto);
         const brands = Object.freeze(parsed.brands.map(item => ({ ...item })));
+        // uaFullVersion 是弃用但仍会被老风控脚本请求的键；请求头有 Sec-CH-UA-Full-Version
+        // 时 JS 也必须给同一个值，否则一次比对就能发现“头是假的”。
+        const fullVersion = parsed.fullVersionList.find(item => item.brand === 'Google Chrome')?.version || parsed.fullVersionList[0]?.version || '';
         const all = {
           architecture: P.highEntropy.architecture,
           bitness: P.highEntropy.bitness,
@@ -308,6 +346,7 @@ export function buildInjectScript(o: FpOverrides): string {
           model: '',
           platform: parsed.platform,
           platformVersion: P.highEntropy.platformVersion,
+          uaFullVersion: fullVersion,
           wow64: false
         };
         Object.defineProperties(data, {
@@ -633,8 +672,10 @@ export function buildWorkerInjectScript(o: FpOverrides): string {
   });
   mask(toStringProxy, 'toString');
   try { Object.defineProperty(Function.prototype, 'toString', { value: toStringProxy, writable: true, configurable: true }); } catch (e) {}
+  // enumerable 与原生 WebIDL 一致（true）：写 false 会让被改写的键从
+  // Object.keys(WorkerNavigator.prototype) / for...in 里消失，一行即可检出（2026-12-08 修复）。
   const define = (target, prop, getter, label) => {
-    try { Object.defineProperty(target, prop, { get: mask(getter, label || prop), configurable: true, enumerable: false }); } catch (e) {}
+    try { Object.defineProperty(target, prop, { get: mask(getter, label || prop), configurable: true, enumerable: true }); } catch (e) {}
   };
   try {
     const proto = (typeof WorkerNavigator !== 'undefined' && WorkerNavigator.prototype) ? WorkerNavigator.prototype : Object.getPrototypeOf(navigator);
@@ -657,6 +698,9 @@ export function buildWorkerInjectScript(o: FpOverrides): string {
         const uadProto = (typeof NavigatorUAData !== 'undefined' && NavigatorUAData.prototype) ? NavigatorUAData.prototype : Object.prototype;
         const data = Object.create(uadProto);
         const brands = Object.freeze(parsed.brands.map(item => ({ ...item })));
+        // uaFullVersion 是弃用但仍会被老风控脚本请求的键；请求头有 Sec-CH-UA-Full-Version
+        // 时 JS 也必须给同一个值，否则一次比对就能发现“头是假的”。
+        const fullVersion = parsed.fullVersionList.find(item => item.brand === 'Google Chrome')?.version || parsed.fullVersionList[0]?.version || '';
         const all = {
           architecture: P.highEntropy.architecture,
           bitness: P.highEntropy.bitness,
@@ -666,6 +710,7 @@ export function buildWorkerInjectScript(o: FpOverrides): string {
           model: '',
           platform: parsed.platform,
           platformVersion: P.highEntropy.platformVersion,
+          uaFullVersion: fullVersion,
           wow64: false
         };
         Object.defineProperties(data, {
@@ -742,6 +787,21 @@ export function buildWorkerInjectScript(o: FpOverrides): string {
       if (typeof WebGLRenderingContext !== 'undefined') patchRead(WebGLRenderingContext.prototype);
       if (typeof WebGL2RenderingContext !== 'undefined') patchRead(WebGL2RenderingContext.prototype);
     } catch (e) {}
+    // Worker 里 getContext('2d') 返回的是 OffscreenCanvasRenderingContext2D，
+    // 与 CanvasRenderingContext2D 是两个不同的 WebIDL 接口（与主线程 Offscreen 同一坑）：
+    // 只补后者时 Worker 的 getImageData 仍读宿主真值。这里保存原生方法并单独打补丁。
+    let nativeOffGet = null;
+    try {
+      const offCtxProto = typeof OffscreenCanvasRenderingContext2D !== 'undefined' ? OffscreenCanvasRenderingContext2D.prototype : null;
+      if (offCtxProto && typeof offCtxProto.getImageData === 'function') {
+        nativeOffGet = offCtxProto.getImageData;
+        Object.defineProperty(offCtxProto, 'getImageData', { value: mask(function () {
+          const img = nativeOffGet.apply(this, arguments);
+          try { perturb(img.data) } catch (e) {}
+          return img;
+        }, 'getImageData'), writable: true, configurable: true });
+      }
+    } catch (e) {}
     try {
       const ctxProto = typeof CanvasRenderingContext2D !== 'undefined' ? CanvasRenderingContext2D.prototype : null;
       if (ctxProto) {
@@ -760,7 +820,10 @@ export function buildWorkerInjectScript(o: FpOverrides): string {
         try {
           const ctx = this.getContext && this.getContext('2d');
           if (!ctx || !this.width || !this.height) return offToBlob.apply(this, arguments);
-          const img = ctx.getImageData(0, 0, this.width, this.height);
+          // 用原生 getImageData：补丁版已扰动一次，再调一次会变成 ±2，与主线程不一致。
+          const img = nativeOffGet
+            ? nativeOffGet.call(ctx, 0, 0, this.width, this.height)
+            : ctx.getImageData(0, 0, this.width, this.height);
           perturb(img.data);
           const copy = new OffscreenCanvas(this.width, this.height);
           copy.getContext('2d').putImageData(img, 0, 0);

@@ -128,7 +128,7 @@ describe('浏览器：核心导航能力', () => {
   })
 
   it('地址栏既能开网址也能搜关键词，localhost 用 http', () => {
-    expect(surface).toContain('resolveBrowserAddress(urlDraft.value)')
+    expect(surface).toContain('resolveBrowserAddress(urlDraft.value, ws.searchEngine)')
     expect(surface).toContain("resolved.kind === 'invalid'")
     expect(surface).toContain('输入网址或搜索词')
   })
@@ -208,7 +208,7 @@ describe('Chrome 外壳：omnibox / 书签栏 / AI 侧面板', () => {
     expect(surface).toContain('data-test="omnibox-suggestions"')
     expect(surface).toContain("data-test=\"'omnibox-suggestion-' + item.kind\"")
     expect(surface).toContain('const suggestions = computed<OmniSuggestion[]>')
-    expect(surface).toContain('resolveBrowserAddress(query)')
+    expect(surface).toContain('resolveBrowserAddress(query, ws.searchEngine)')
     expect(surface).toContain('for (const row of switchableStores.value)')
     expect(surface).toContain('for (const bookmark of ws.bookmarks)')
     expect(surface).toContain('for (const app of props.appTabs || [])')
@@ -254,8 +254,8 @@ describe('Chrome 外壳：omnibox / 书签栏 / AI 侧面板', () => {
     expect(surface).toContain('data-test="chrome-site-info"')
     expect(surface).toContain('data-test="chrome-site-popover"')
     expect(surface).toContain('function toggleSiteInfo()')
-    // 打开时刷新一次环境（登录态与代理绑定不是常驻数据）
-    expect(surface).toContain('if (siteInfoOpen.value) void refreshEnvironment()')
+    // 打开时刷新一次环境（登录态与代理绑定不是常驻数据）与站点权限记录
+    expect(surface).toMatch(/function toggleSiteInfo\(\): void \{[\s\S]*?void refreshEnvironment\(\)[\s\S]*?void ws\.refreshSitePermissions\(\)/)
     expect(surface).toContain('const siteProxyLabel = computed')
     expect(surface).toContain('persist:store_${store.id}')
     expect(surface).toContain("openPanel('env')")
@@ -265,6 +265,29 @@ describe('Chrome 外壳：omnibox / 书签栏 / AI 侧面板', () => {
     expect(surface).toMatch(/onStoreMenuOutside[\s\S]*?siteInfoOpen\.value = false/)
   })
 
+  it('站点安全面板：连接协议、本站权限记录与清除本站数据都在地址栏弹层里', () => {
+    // 连接协议：绿=加密 / 黄=明文，判断口径来自共享纯函数（与主进程、单测同源）
+    expect(surface).toContain('data-test="site-connection"')
+    expect(surface).toContain("describeBrowserConnection(props.appActive ? 'shopilot://workbench'")
+    expect(surface).toContain('data-test="site-connection-label"')
+    // 本站权限：按当前 origin 过滤（同店不同站点是不同身份，混在一起会误删）
+    expect(surface).toContain('data-test="site-permissions"')
+    expect(surface).toContain('const originPermissions = computed')
+    expect(surface).toMatch(/ws\.sitePermissions\.filter\(row => row\.origin === origin\)/)
+    expect(surface).toContain('data-test="site-permissions-empty"')
+    expect(surface).toContain('data-test="site-permission-row"')
+    expect(surface).toContain('data-test="site-permission-remove"')
+    expect(surface).toContain('@click="removeSitePermission(row.permission)"')
+    expect(surface).toContain('data-test="site-permission-remove-all"')
+    // 清除本站数据：两段式确认（先按钮、再确认），并只清当前 origin
+    expect(surface).toContain('data-test="site-clear-data"')
+    expect(surface).toContain('data-test="site-clear-data-confirm"')
+    expect(surface).toContain('@click="confirmClearSiteData"')
+    expect(surface).toContain('const done = await ws.clearOriginData(origin)')
+    // 切店铺后旧店记录不能留在新店面板上
+    expect(surface).toMatch(/watch\(\(\) => ws\.displayedStoreId,[\s\S]*?ws\.refreshSitePermissions\(\)/)
+  })
+
   it('工具栏下载入口显示进行中数量并打开 Chrome 浮层', () => {
     expect(surface).toContain('data-test="chrome-downloads"')
     expect(surface).toContain('const activeDownloadCount = computed')
@@ -272,5 +295,106 @@ describe('Chrome 外壳：omnibox / 书签栏 / AI 侧面板', () => {
     expect(surface).toContain('function toggleDownloadBubble(): void')
     expect(surface).toContain('data-test="chrome-download-bubble"')
     expect(surface).toContain('chrome-count-badge')
+  })
+
+  it('下载全局视图：独立内部页承载全量，工具栏浮层只留入口', () => {
+    const page = readFileSync('apps/desktop/src/renderer/src/features/workbench/DownloadsPage.vue', 'utf8')
+    expect(page).toContain('data-test="downloads-page"')
+    // 筛选：状态 chips + 店铺下拉 + 关键词，全部走服务端参数
+    expect(page).toContain('downloads-chip-${chip.key}')
+    expect(page).toContain('data-test="downloads-store-filter"')
+    expect(page).toContain('data-test="downloads-search"')
+    expect(page).toContain('void ws.refreshAllDownloads()')
+    expect(page).toMatch(/ws\.downloadFilterGroup = key\s*\n\s*void ws\.refreshAllDownloads\(\)/)
+    // 逐条：预览 PDF / 打开 / 位置 / 移除记录；进行中给暂停取消
+    expect(page).toContain('data-test="download-row-preview"')
+    expect(page).toContain('data-test="download-row-open"')
+    expect(page).toContain('data-test="download-row-folder"')
+    expect(page).toContain('data-test="download-row-remove"')
+    expect(page).toContain('data-test="download-row-pause"')
+    // 清空必须两段确认，并说明"文件不删、进行中不动"
+    expect(page).toContain('data-test="downloads-clear-confirm"')
+    expect(page).toContain('data-test="downloads-clear-ok"')
+    expect(page).toContain('@click="clearRecords"')
+    expect(page).toContain('@click="removeRecord(item)"')
+    // 右侧栏仍不承载下载（既有决定），浮层给进入全量页的入口
+    expect(surface).not.toContain("panel === 'downloads'")
+    expect(surface).toContain('data-test="downloads-open-panel"')
+    expect(surface).toContain("emit('navigate-app', 'downloads')")
+    // 页面注册与标题
+    expect(dashboard).toContain("DownloadsPage v-else-if=\"activePage === 'downloads'\"")
+    expect(dashboard).toContain("downloads: '下载'")
+  })
+
+  it('书签全局视图：跨店铺分组 + 增删改，右侧栏只留入口', () => {
+    const page = readFileSync('apps/desktop/src/renderer/src/features/workbench/BookmarksPage.vue', 'utf8')
+    expect(page).toContain('data-test="bookmarks-page"')
+    expect(page).toContain('data-test="bookmarks-scope"')
+    expect(page).toContain('data-test="bookmarks-folder"')
+    expect(page).toContain('data-test="bookmarks-row"')
+    // 逐条：打开（带归属店铺）、行内编辑标题/网址/文件夹、删除
+    expect(page).toContain('data-test="bookmarks-open"')
+    expect(page).toContain("emit('open-bookmark', { url: item.url, storeId: item.storeId })")
+    expect(page).toContain('data-test="bookmarks-edit-title"')
+    expect(page).toContain('data-test="bookmarks-edit-folder"')
+    expect(page).toContain('data-test="bookmarks-remove"')
+    // 新建收藏 / 新建文件夹 / 文件夹重命名与删除
+    expect(page).toContain('data-test="bookmarks-create-form"')
+    expect(page).toContain('data-test="bookmarks-folder-form"')
+    expect(page).toContain('data-test="bookmarks-folder-rename"')
+    expect(page).toContain('data-test="bookmarks-folder-delete"')
+    // 筛选与空态
+    expect(page).toContain('data-test="bookmarks-search"')
+    expect(page).toContain('data-test="bookmarks-store-filter"')
+    expect(page).toContain('data-test="bookmarks-empty"')
+    expect(page).toContain('void ws.refreshAllBookmarks()')
+    // 右侧栏仍按当前店铺列，只加一个进全量页的入口
+    expect(surface).toContain('data-test="bookmarks-open-page"')
+    expect(surface).toContain("emit('navigate-app', 'bookmarks')")
+    // 页面注册、标题与"点开收藏"的宿主逻辑（先切店再导航）
+    expect(dashboard).toContain("BookmarksPage v-else-if=\"activePage === 'bookmarks'\"")
+    expect(dashboard).toContain("bookmarks: '收藏'")
+    expect(dashboard).toContain('async function openBookmarkFromPage(')
+    expect(dashboard).toMatch(/await ws\.showStore\(payload\.storeId\)[\s\S]*?await ws\.navigate\(payload\.url\)/)
+  })
+
+  it('重载恢复与浮层性能：state 带 muted、PDF 浮层不用毛玻璃', () => {
+    const handlers = readFileSync('apps/desktop/src/main/ipc/browser-handlers.ts', 'utf8')
+    const stateStart = handlers.indexOf('IPC_CHANNELS.BROWSER_STATE')
+    const stateBlock = handlers.slice(stateStart, stateStart + 2400)
+    // 渲染层重载后靠 browser:state 恢复；漏了 muted 会出现「静音着但图标消失」
+    expect(stateBlock).toContain('muted: t.muted === true')
+    const overlay = readFileSync('apps/desktop/src/renderer/src/features/workbench/PdfPreviewOverlay.vue', 'utf8')
+    // 整屏毛玻璃叠在几千像素的 canvas 上会卡住合成器（实测开着浮层时截图一直挂起）
+    expect(overlay).not.toMatch(/backdrop-filter\s*:/)
+    expect(overlay).toContain('will-change: transform')
+  })
+
+  it('PDF 走应用内自渲染：下载条目给预览入口，非 PDF 仍交给系统程序', () => {
+    // 运行时没有可用的 Chromium PDF 插件，改为 pdfjs 自渲染（组件见 PdfPreviewOverlay.vue）
+    expect(surface).toContain('download-preview-pdf')
+    expect(surface).toContain('function isPdfDownload(')
+    expect(surface).toContain('function openDownloadEntry(')
+    expect(surface).toContain('previewDownload(download)')
+    expect(surface).toContain('await ws.readPdfPreview({ downloadId:')
+    expect(surface).toContain('isPdfFileName(download?.fileName)')
+    expect(surface).toContain('<PdfPreviewOverlay v-if="pdfPreview"')
+    // 条目主文案要说明"预览"而不是"打开"，避免用户以为会弹外部程序
+    expect(surface).toContain('在应用内预览：')
+  })
+
+  it('PDF 预览浮层自带翻页/缩放/关闭，且 pdfjs 按需加载', () => {
+    const overlay = readFileSync('apps/desktop/src/renderer/src/features/workbench/PdfPreviewOverlay.vue', 'utf8')
+    expect(overlay).toContain('data-test="pdf-preview-overlay"')
+    expect(overlay).toContain('data-test="pdf-canvas"')
+    expect(overlay).toContain('data-test="pdf-prev"')
+    expect(overlay).toContain('data-test="pdf-next"')
+    expect(overlay).toContain('data-test="pdf-zoom-in"')
+    expect(overlay).toContain('data-test="pdf-close"')
+    // 按需加载：pdfjs 连主包会让启动包从 ~0.9MB 涨到 ~1.8MB
+    expect(overlay).toContain("import('pdfjs-dist')")
+    // 解析失败要给人话，不是空白画布
+    expect(overlay).toContain('PDF 打不开：')
+    expect(overlay).toContain('decodeBase64ToBytes')
   })
 })

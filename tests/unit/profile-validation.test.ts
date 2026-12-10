@@ -10,6 +10,10 @@ describe('环境配置主进程校验（2026-12-07 审查 P2）', () => {
     expect(isValidProfileUserAgent(CHROME_UA.replace('Chrome/152.0.0.0', 'OPR/120.0.0.0'))).toBe(false)
     expect(isValidProfileUserAgent(CHROME_UA.replace('Chrome/152.0.0.0', 'CriOS/152.0.0.0'))).toBe(false)
     expect(isValidProfileUserAgent('not a ua')).toBe(false)
+    // Chromium 派生浏览器：UA 里同样有 Chrome/ 与 Safari/，但 brands 不是 Google Chrome
+    for (const brand of ['Vivaldi', 'YaBrowser', 'SamsungBrowser', 'UCBrowser', 'Whale', 'Electron', 'DuckDuckGo', 'Qwant', 'Maxthon']) {
+      expect(isValidProfileUserAgent(CHROME_UA + ' ' + brand + '/1.0')).toBe(false)
+    }
   })
 
   it('语言只接受 BCP-47 形态，逗号/空格/中文都拒绝', () => {

@@ -52,7 +52,8 @@ async function readLocalStorage(wc: WebContents): Promise<{ origin: string; item
         for (let i = 0; i < localStorage.length; i++) {
           const name = localStorage.key(i)
           if (name == null) continue
-          items.push([name, localStorage.getItem(name) == null ? '' : localStorage.getItem(name)])
+          const value = localStorage.getItem(name)
+          items.push([name, value == null ? '' : value])
         }
         return { ok: true, origin: String(location.origin || ''), items }
       } catch (error) {
@@ -211,15 +212,24 @@ export async function restoreStoreLocalStorage(storeId: string, entries: Session
       if (!loaded) { failedOrigins.push(entry.origin); continue }
       const pairs = entry.items.map(item => [item.name, item.value] as [string, string])
       try {
+        // origin 必须在**写入前**校验：loadOrigin 检查完到 executeJavaScript 之间页面仍可能
+        // 被鉴权重定向跳走，先写再校验会把会话包的键写进另一个站点（2026-12-07 逐字审查）。
         const written = await wc.executeJavaScript(`(() => {
+          const expected = ${toScriptLiteral(entry.origin)}
+          const actual = String(location.origin || '')
+          if (actual !== expected) return { origin: actual, written: 0, skipped: true }
           const items = ${toScriptLiteral(pairs)}
           let written = 0
           for (let i = 0; i < items.length; i++) {
             try { localStorage.setItem(items[i][0], items[i][1]); written++ } catch (error) { /* 配额/被禁：按实际写入数计 */ }
           }
-          return { origin: String(location.origin || ''), written }
+          return { origin: actual, written }
         })()`, false)
-        if (!written || written.origin !== entry.origin) { failedOrigins.push(entry.origin); continue }
+        // 全部 setItem 都失败（配额/被禁）时 written===0：不能算这个 origin 恢复成功
+        if (!written || written.origin !== entry.origin || Number(written.written) <= 0) {
+          failedOrigins.push(entry.origin)
+          continue
+        }
         origins++
         items += Number(written.written) || 0
       } catch {

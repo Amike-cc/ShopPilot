@@ -7,7 +7,7 @@
 ## 项目状态
 
 **版本**: v0.9.79 · **构建标签**: `INTERNAL_BUILD`（未做代码签名，§21.5）
-**本地门禁**（2026-12-07 工作区实测）：`pnpm typecheck` / `pnpm typecheck:tests` 0 error；`pnpm lint:ci` 0 error / 1014 warnings（预算 1145）；`pnpm test` **177 文件 / 1818 用例全绿**；`git diff --check` 干净。
+**本地门禁**（2026-12-08 工作区实测）：`pnpm typecheck` / `pnpm typecheck:tests` / `pnpm typecheck:templates`（vue-tsc，含 .vue 模板）0 error；`pnpm lint:ci` 0 error / 848 warnings（预算 1145）；`pnpm test` **162 文件 / 1561 用例全绿**；`git diff --check` 干净。
 **商用边界**：Windows 桌面，国内四家平台（拼多多 / 微信小店 / 快手小店 / 抖店）+「其他」自定义平台。生产构建关闭验收钩子；未签名产物不得对外分发。时区/语言尚未与代理出口国家联动，WebRTC 只做了 `disable_non_proxied_udp` 策略、没有页面内泄漏体检。
 **最近审查**：[COMMERCIAL_READINESS_2026-12-07.md](./docs/COMMERCIAL_READINESS_2026-12-07.md)（商用差距与下一步）、[CODE_REVIEW_2026-12-06.md](./docs/CODE_REVIEW_2026-12-06.md)（P1 已修）、[CODE_REVIEW_2026-11-29.md](./docs/CODE_REVIEW_2026-11-29.md)、[STATUS_REPORT.md](./docs/STATUS_REPORT.md)（历史明细）。
 
@@ -62,8 +62,8 @@ Electron 44.7.2（ABI 149）· Vue 3.5.44 + TypeScript 5.9.3 + Pinia · better-s
 
 ```
 ├── apps/desktop/src
-│   ├── main/           # 主进程：db / stores / browser / tasks / services / ipc / sales-metrics
-│   ├── preload/        # 白名单 API（contextIsolation + sandbox，window.shopilot.* 共 25 个命名空间）
+│   ├── main/           # 主进程：db / stores / browser / tasks / services / ipc / platform-adapters
+│   ├── preload/        # 白名单 API（contextIsolation + sandbox，window.shopilot.* 命名空间）
 │   └── renderer/       # Vue 工作台（单屏，无路由）；features/ 分 workbench / tasks / customer-service / agent / stores
 ├── packages/shared/    # IPC 契约、枚举、错误码、Zod schema、平台档案（三端经 @shared 别名同源消费）
 ├── tests/unit/         # 纯逻辑单测（vitest）+ tests/fixtures/

@@ -37,6 +37,12 @@ describe('地址栏：网址 / 搜索 / 拒绝', () => {
     expect(first.kind).toBe('search')
     expect(first).toMatchObject({ query: '拼多多 商家后台' })
     expect((first as { url: string }).url).toBe(`${BROWSER_SEARCH_BASE}${encodeURIComponent('拼多多 商家后台')}`)
+    // 指定引擎：前缀跟随所选引擎，编码口径不变
+    const baidu = resolveBrowserAddress('抖店 后台', 'baidu')
+    expect(baidu.kind).toBe('search')
+    expect((baidu as { url: string }).url).toBe('https://www.baidu.com/s?wd=' + encodeURIComponent('抖店 后台'))
+    // 未知引擎回落默认（百度）
+    expect((resolveBrowserAddress('抖店', 'nope') as { url: string }).url).toBe(`${BROWSER_SEARCH_BASE}${encodeURIComponent('抖店')}`)
     const second = resolveBrowserAddress('抖店')
     expect(second.kind).toBe('search')
     expect(buildBrowserSearchUrl('a&b=c')).toContain('a%26b%3Dc')

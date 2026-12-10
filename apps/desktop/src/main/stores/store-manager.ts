@@ -14,6 +14,7 @@ import { closeStoreBrowser, getOpenStoreIds, getStandaloneWindowCount } from '..
 import * as ShopSessionManager from '../browser/shop-session-manager'
 import type { Store, StoreCreateInput, StoreUpdateInput } from '@shared/schemas/store'
 import { normalizeLicenseName, normalizeLicenseNo } from '@shared/store-license'
+import { storeIdentityKey } from '@shared/store-identity'
 import { StoreStatus } from '@shared/enums/store-status'
 
 // 店铺状态监听集合已移到叶子模块 store-status-bus.ts（2026-10-15 修复循环导入 TDZ：
@@ -85,6 +86,19 @@ function mapStoreRow(row: any): Store | null {
 }
 
 /**
+ * 同身份店铺（名称 + 平台 + 后台地址）查找：建店与改名共用。
+ *
+ * 为什么在内存里比而不是写 SQL：归一规则（trim + 小写）在 shared/store-identity 里，
+ * SQL 里再写一遍 LOWER(TRIM()) 就等于两套口径；店铺量级最多几百条，全量比一遍足够快。
+ * excludeId 用于"改名时排除自己"。
+ */
+function findDuplicateStore(input: { name: string; platform: string; adminUrl: string }, excludeId?: string): Store | null {
+  const key = storeIdentityKey(input)
+  const rows = getDatabase().prepare('SELECT * FROM stores WHERE deleted_at IS NULL AND id <> ?').all(excludeId || '') as any[]
+  const hit = rows.find(row => storeIdentityKey({ name: String(row.name), platform: String(row.platform), adminUrl: String(row.admin_url ?? '') }) === key)
+  return hit ? mapStoreRow(hit) : null
+}
+/**
  * 列出所有店铺
  */
 export function listStores(): Store[] {
@@ -127,8 +141,19 @@ export function getStore(storeId: string): Store | null {
 export function createStore(input: StoreCreateInput): Store {
   const db = getDatabase()
   const now = Date.now()
+  // 手工建店与 CSV 导入同一判据：同名 + 同平台 + 同地址就是同一家店。
+  // 此前只有导入判重，手工能建出一模一样的两家，环境/标签/统计全部分叉（2026-12-10 审查 P2-1）。
+  const duplicate = findDuplicateStore({
+    name: String(input.name || ''),
+    platform: String(input.platform || ''),
+    adminUrl: String(input.adminUrl || '')
+  })
+  if (duplicate) throw new Error(`STORE_DUPLICATE: 与已存在的店铺「${duplicate.name}」同平台、同后台地址且同名`)
   const storeId = generateStoreId()
   const avatarColor = generateAvatarColor(storeId)
+  // 新店排在最后：以前恒为 0，手动排序后新店会和第一位并列，顺序取决于创建时间（P2-3）
+  const maxOrder = (db.prepare('SELECT MAX(sort_order) AS max_order FROM stores WHERE deleted_at IS NULL').get() as { max_order?: number } | undefined)?.max_order
+  const nextSortOrder = (typeof maxOrder === 'number' ? maxOrder : -1) + 1
   
   const store = {
     id: storeId,
@@ -137,13 +162,13 @@ export function createStore(input: StoreCreateInput): Store {
     adminUrl: input.adminUrl || '',  // 规范 NOT NULL；向导中可选 → 空串兜底
     status: StoreStatus.INCOMPLETE,
     avatarColor,
-    sortOrder: 0,
+    sortOrder: nextSortOrder,
     groupName: null,
     externalCode: input.externalCode || null,
     owner: input.owner || null,
     region: input.region || null,
     // 归一化后再落库：否则"上海 XX 有限公司"与"上海XX有限公司"会被当成两个主体，
-    // 发票中心按主体分账就会拆成两份（归一化规则见 shared/store-license.ts）
+    // 同一主体必须按统一规则归一，否则会被拆成两份（归一化规则见 shared/store-license.ts）
     licenseName: normalizeLicenseName(input.licenseName) || null,
     licenseNo: normalizeLicenseNo(input.licenseNo) || null,
     tagsJson: JSON.stringify(input.tags || []),
@@ -190,6 +215,15 @@ export function updateStore(input: StoreUpdateInput): Store | null {
   
   if (!existing) {
     return null
+  }
+  // 改名/换平台/换地址都可能"改成和另一家一模一样"：与建店同一判据，排除自己（P2-1）
+  if (input.patch.name !== undefined || input.patch.platform !== undefined || input.patch.adminUrl !== undefined) {
+    const duplicate = findDuplicateStore({
+      name: input.patch.name ?? existing.name,
+      platform: input.patch.platform ?? existing.platform,
+      adminUrl: input.patch.adminUrl ?? existing.adminUrl
+    }, input.storeId)
+    if (duplicate) throw new Error(`STORE_DUPLICATE: 与已存在的店铺「${duplicate.name}」同平台、同后台地址且同名`)
   }
   
   const updates: string[] = []
@@ -271,7 +305,11 @@ export function restoreStore(storeId: string): boolean {
     SET status = ?, deleted_at = NULL, updated_at = ?
     WHERE id = ? AND (status = ? OR deleted_at IS NOT NULL)
   `).run(StoreStatus.OFFLINE, Date.now(), storeId, StoreStatus.ARCHIVED)
-  if (info.changes > 0) writeAudit('store.restore', 'success', { storeId })
+  if (info.changes > 0) {
+    writeAudit('store.restore', 'success', { storeId })
+    // 状态事件要发：侧栏/托盘/Agent 缓存都据它更新，不然恢复后仍显示"已归档"（P2-5）
+    emitStoreStatusChanged(storeId, StoreStatus.OFFLINE)
+  }
   return info.changes > 0
 }
 
@@ -280,14 +318,29 @@ export function restoreStore(storeId: string): boolean {
  */
 export function archiveStore(storeId: string): boolean {
   const db = getDatabase()
+  // 已归档/已删除直接拒绝：重复执行不该再关一次运行时、也不该再写一条审计
+  const existing = db.prepare('SELECT status, deleted_at FROM stores WHERE id = ?').get(storeId) as { status?: string; deleted_at?: number | null } | undefined
+  if (!existing || existing.deleted_at != null || existing.status === StoreStatus.ARCHIVED) return false
+
+  /**
+   * 归档 = 退出日常使用，必须**在主进程里**收口运行时（2026-12-10 审查 P1）。
+   *
+   * 以前只改 status：渲染层顺手关浏览器时看不出问题，但任何非界面调用方
+   * （Agent 动作、将来别的入口）直接归档，就会留下"已归档但页面还在跑、任务还能派单"
+   * 的店铺。关闭失败按 PROFILE_IN_USE 抛出，让调用方先关浏览器再重试。
+   */
+  releaseStoreRuntime(storeId)
+
   const stmt = db.prepare(`
     UPDATE stores 
     SET status = ?, updated_at = ?
     WHERE id = ? AND deleted_at IS NULL
   `)
-  
   const info = stmt.run(StoreStatus.ARCHIVED, Date.now(), storeId)
-  if (info.changes > 0) writeAudit('store.archive', 'success', { storeId })
+  if (info.changes > 0) {
+    writeAudit('store.archive', 'success', { storeId })
+    emitStoreStatusChanged(storeId, StoreStatus.ARCHIVED)
+  }
   return info.changes > 0
 }
 

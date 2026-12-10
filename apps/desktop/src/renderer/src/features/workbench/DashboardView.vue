@@ -3,6 +3,8 @@
     :class="['dashboard-shell', { 'workspace-hidden': !props.active }]"
     data-test="dashboard-home"
   >
+    <!-- 站点权限确认（摄像头/麦克风、通知）：全局一层，任何页面都能弹出 -->
+    <PermissionPrompt />
     <div class="dashboard-browser-host active" data-test="dashboard-browser-host">
     <DashboardBrowserSurface
       :active="props.active"
@@ -121,26 +123,12 @@
           @add-store="openStoreCreate"
         />
         <UnifiedStorePage v-else-if="activePage === 'stores'" @open-store="openStoreFromPage" />
-        <UnifiedDataPage v-else-if="activePage === 'analytics'" mode="analytics" @open-store="openStoreFromPage" />
-        <UnifiedDataPage v-else-if="activePage === 'invoices'" mode="invoices" @open-store="openStoreFromPage" />
-        <UnifiedDataPage v-else-if="activePage === 'tax'" mode="tax" @open-store="openStoreFromPage" />
         <UnifiedSettingsPage v-else-if="activePage === 'settings'" ref="settingsPageRef" :initial-tab="settingsTab" @close="closeSettings" />
-        <UnifiedChatImagePage v-else-if="activePage === 'chat-image'" @go-home="navigateTo('overview')" @busy-change="chatImageBusy = $event" />
-        <UnifiedProductMainImagePage v-else-if="activePage === 'product-main'" @go-home="navigateTo('overview')" @busy-change="productMainBusy = $event" />
-        <UnifiedAssetLibraryPage v-else-if="activePage === 'assets'" @go-home="navigateTo('overview')" @use-as-reference="navigateTo('chat-image')" />
         <UnifiedAssistantPage v-else-if="activePage === 'assistant'" />
         <UnifiedAppsPage v-else-if="activePage === 'apps'" @navigate="navigateTo" />
         <UnifiedExtensionsPage v-else-if="activePage === 'extensions'" />
-        <DashboardOverviewPage
-          v-else-if="activePage === 'overview'"
-          :invoice-todo-state="invoiceTodoState"
-          :pending-invoices="pendingInvoices"
-          @navigate="navigateTo"
-          @open-invoices="navigateTo('invoices')"
-          @open-assistant="openAssistant"
-          @notice="showNotice"
-          @refresh-invoice-todo="loadInvoiceTodo"
-        />
+        <DownloadsPage v-else-if="activePage === 'downloads'" />
+        <BookmarksPage v-else-if="activePage === 'bookmarks'" @open-bookmark="openBookmarkFromPage" />
       </template>
     </DashboardBrowserSurface>
     </div>
@@ -295,18 +283,24 @@ import DashboardBrowserSurface from './DashboardBrowserSurface.vue'
 // 首屏按需加载：这些页面级重资产（数据中心/设置）只在用户真正
 // 切到对应页签时才拉取对应 chunk，首屏 JS 不再把它们打进来。组件名与 props/emits 用法不变。
 const UnifiedStorePage = defineAsyncComponent(() => import('./UnifiedStorePage.vue'))
-const UnifiedDataPage = defineAsyncComponent(() => import('./UnifiedDataPage.vue'))
 const UnifiedSettingsPage = defineAsyncComponent(() => import('./UnifiedSettingsPage.vue'))
-const UnifiedChatImagePage = defineAsyncComponent(() => import('./UnifiedChatImagePage.vue'))
-const UnifiedProductMainImagePage = defineAsyncComponent(() => import('./UnifiedProductMainImagePage.vue'))
-const UnifiedAssetLibraryPage = defineAsyncComponent(() => import('./UnifiedAssetLibraryPage.vue'))
 const UnifiedAssistantPage = defineAsyncComponent(() => import('./UnifiedAssistantPage.vue'))
 const UnifiedAppsPage = defineAsyncComponent(() => import('./UnifiedAppsPage.vue'))
 const UnifiedExtensionsPage = defineAsyncComponent(() => import('./UnifiedExtensionsPage.vue'))
+// 下载全局视图：独立内部页（工具栏浮层只放最近几条，不占右侧栏）
+const DownloadsPage = defineAsyncComponent(() => import('./DownloadsPage.vue'))
+// 书签全局视图：跨店铺收藏与文件夹（右侧栏「收藏」只按当前店铺可见性列）
+const BookmarksPage = defineAsyncComponent(() => import('./BookmarksPage.vue'))
 const NewTabPage = defineAsyncComponent(() => import('./NewTabPage.vue'))
-import DashboardOverviewPage from './components/DashboardOverviewPage.vue'
-import { waitForWorkspaceReady } from './use-dashboard-overview'
+/** 等工作区就绪（原在 use-dashboard-overview，该页面删除后内联）。 */
+async function waitForWorkspaceReady(store: ReturnType<typeof useWorkspaceStore>) {
+  if (store.ready) return
+  await new Promise<void>(resolve => {
+    const stop = watch(() => store.ready, ready => { if (ready) { stop(); resolve() } })
+  })
+}
 import StoreEnvironmentFields from './StoreEnvironmentFields.vue'
+import PermissionPrompt from './PermissionPrompt.vue'
 import {
   applyStoreEnvironment,
   buildStoreEnvironmentPatch,
@@ -320,8 +314,6 @@ import { useAgentStore } from '../../stores/agent'
 import { useWorkspaceStore, type StoreRow } from '../../stores/workspace'
 import { EVENT_CHANNELS } from '@shared/contracts/ipc'
 import type { BrowserExtensionItem, BrowserExtensionListResult } from '@shared/contracts/extensions'
-
-type LoadState = 'loading' | 'ready' | 'empty' | 'error'
 
 const emit = defineEmits<{
   'open-store': [storeId: string]
@@ -337,29 +329,17 @@ const agent = useAgentStore()
  */
 type NavItem = { key: string; label: string; icon: string }
 const navItems: NavItem[] = [
-  { key: 'overview', label: '经营总览', icon: 'home' },
   { key: 'stores', label: '店铺管理', icon: 'store' },
-  { key: 'analytics', label: '数据分析', icon: 'chart' },
-  { key: 'invoices', label: '发票中心', icon: 'receipt' },
-  { key: 'tax', label: '涉税信息', icon: 'percent' },
   { key: 'assistant', label: 'AI 电商助手', icon: 'sparkles' },
-  { key: 'chat-image', label: '对话生图', icon: 'message' },
-  { key: 'product-main', label: '商品主图', icon: 'box' },
-  { key: 'assets', label: '素材库', icon: 'image' },
   { key: 'apps', label: '应用商城', icon: 'grid' }
 ]
-const activeNav = ref('经营总览')
+const activeNav = ref('新标签页')
 /**
- * 可选模块（发票/涉税/两个 AI 工具）支持在应用商城下载安装/卸载；
+ * 可选模块（AI 电商助手）支持在应用商城下载安装/卸载；
  * 卸载后只隐藏入口与路由，数据保留。核心功能（总览/店铺/数据/商城/设置）不在过滤范围。
  */
 const OPTIONAL_PAGE_MODULE: Record<string, OptionalModuleKey> = {
-  invoices: 'invoices',
-  tax: 'tax',
   assistant: 'ai-assistant',
-  'chat-image': 'ai-chat-image',
-  'product-main': 'ai-product-main',
-  assets: 'ai-assets'
 }
 const visibleNavItems = computed(() => navItems.filter((item) => {
   const moduleKey = OPTIONAL_PAGE_MODULE[item.key]
@@ -367,10 +347,12 @@ const visibleNavItems = computed(() => navItems.filter((item) => {
 }))
 void ensureAppModulesLoaded()
 const PAGE_TITLES: Record<string, string> = {
-  overview: '经营总览', browser: '店铺工作台', stores: '店铺管理',
-  assistant: 'AI 电商助手', analytics: '数据分析', invoices: '发票中心', tax: '涉税信息', apps: '应用商城', settings: '设置中心',
+  browser: '店铺工作台', stores: '店铺管理',
+  assistant: 'AI 电商助手', apps: '应用商城', settings: '设置中心',
   extensions: '扩展程序',
-  'chat-image': '对话生图', 'product-main': '商品主图', assets: '素材库', newtab: '新标签页'
+  downloads: '下载',
+  bookmarks: '收藏',
+  newtab: '新标签页'
 }
 /**
  * 客服未读总数（2026-10-16「实时检测店铺消息」）：侧栏客服入口红点用。
@@ -390,18 +372,14 @@ function tickClock() {
   const pad = (n: number) => String(n).padStart(2, '0')
   nowLabel.value = `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
-type DashboardPage = 'overview' | 'browser' | 'stores' | 'analytics' | 'apps' | 'extensions' | 'settings' | 'invoices' | 'tax' | 'assistant' | 'chat-image' | 'product-main' | 'assets' | 'newtab'
+type DashboardPage = 'browser' | 'stores' | 'apps' | 'extensions' | 'settings' | 'assistant' | 'downloads' | 'bookmarks' | 'newtab'
 type SettingsTab = 'entry' | 'ai' | 'security' | 'extensions' | 'maintenance' | 'about'
-const activePage = ref<DashboardPage>('overview')
-/** 对话生图生成中：消息与结果只在页面内存里，切走会丢。 */
-const chatImageBusy = ref(false)
-/** 商品主图生成中：同样只在页面内存里；结果虽然会入库，但生成中的请求切页就白等了。 */
-const productMainBusy = ref(false)
-const settingsReturnPage = ref<DashboardPage>('overview')
+const activePage = ref<DashboardPage>('newtab')
+const settingsReturnPage = ref<DashboardPage>('newtab')
 const settingsReturnStoreId = ref<string | null>(null)
 const settingsTab = ref<SettingsTab>('entry')
-/** Chrome 应用页签：经营总览/数据/发票/AI 工具/商城/设置都以内部页签存在。 */
-const chromeAppTabKeys = ref<DashboardPage[]>(['overview'])
+/** Chrome 应用页签：经营总览/数据/AI 工具/商城/设置都以内部页签存在。 */
+const chromeAppTabKeys = ref<DashboardPage[]>(['newtab'])
 const chromeAppTabs = computed(() => chromeAppTabKeys.value.map(key => ({ key, label: PAGE_TITLES[key] || key })))
 /** 当前显示的是否为应用页签（webview 宿主隐藏但保持挂载）。 */
 const chromeAppActive = computed(() => props.active && activePage.value !== 'browser')
@@ -449,8 +427,6 @@ const availablePlatforms = (((window as Window & { shopilot?: Window['shopilot']
  */
 const settingsPageRef = ref<{ confirmLeave?: () => boolean } | null>(null)
 const notice = ref('')
-const invoiceTodoState = ref<LoadState>('loading')
-const invoiceTodoRows = ref<Array<{ storeId: string; storeName: string; count: number }>>([])
 let noticeTimer: number | undefined
 
 
@@ -478,49 +454,7 @@ async function runNotification(item: WorkbenchNotificationItem) {
 }
 const canOpenStandalone = computed(() => !!storeContext.store && ws.displayedStoreId === storeContext.store.id && !!ws.activeTab)
 
-type PendingInvoiceItem = { id: string; name: string; badge: string; tone: string }
-const pendingInvoices = computed((): PendingInvoiceItem[] => invoiceTodoRows.value.map(row => ({
-    id: `invoice:${row.storeId}`,
-    name: `${row.storeName} · 待开发票`,
-    badge: `${row.count} 条`,
-    tone: 'urgent'
-  })).slice(0, 3))
-
-
-async function loadInvoiceTodo() {
-  if (!isModuleInstalled('invoices')) { invoiceTodoRows.value = []; invoiceTodoState.value = 'empty'; return }
-  invoiceTodoState.value = 'loading'
-  try {
-    const response = await window.shopilot.overview.invoiceCenter()
-    if (!response.ok) { invoiceTodoRows.value = []; invoiceTodoState.value = 'error'; return }
-    const rows = (response.data as { rows?: Array<{ storeId?: unknown; storeName?: unknown; count?: unknown }> } | undefined)?.rows || []
-    invoiceTodoRows.value = rows
-      .map(row => ({ storeId: String(row.storeId || ''), storeName: String(row.storeName || '未命名店铺'), count: Number(row.count) || 0 }))
-      .filter(row => row.storeId && row.count > 0)
-    invoiceTodoState.value = invoiceTodoRows.value.length ? 'ready' : 'empty'
-  } catch {
-    invoiceTodoRows.value = []
-    invoiceTodoState.value = 'error'
-  }
-}
 function showNotice(message: string) { notice.value = message; if (noticeTimer) window.clearTimeout(noticeTimer); noticeTimer = window.setTimeout(() => { notice.value = '' }, 3600) }
-/**
- * 生图页面正在请求接口时拦截离开：结果只在当前页面内存里，
- * 切页会卸载组件、丢掉已经拿到的图片与文案。
- */
-function preventBusyAiStudioExit() {
-  if (activePage.value === 'chat-image' && chatImageBusy.value) {
-    activeNav.value = '对话生图'
-    showNotice('对话仍在生成图片，完成后再离开，避免丢失结果。')
-    return true
-  }
-  if (activePage.value === 'product-main' && productMainBusy.value) {
-    activeNav.value = '商品主图'
-    showNotice('商品主图仍在生成，完成后再离开，避免白等这一次请求。')
-    return true
-  }
-  return false
-}
 function canLeaveSettings(): boolean {
   if (activePage.value !== 'settings') return true
   return settingsPageRef.value?.confirmLeave?.() !== false
@@ -534,17 +468,13 @@ function navigateTo(page: DashboardPage) {
     showNotice(`「${PAGE_TITLES[page] || '该功能'}」未安装，可在应用商城下载安装`)
     page = 'apps'
   }
-  if (page !== activePage.value && preventBusyAiStudioExit()) return
-  // B4：回到经营总览时补一次发票待办——「待开发票」那几行只在挂载与"停在总览页时的任务终态事件"
-  // 里刷新；从发票中心采集完再回来，数字会停在这一轮之前（看起来像"采集没生效"）。
-  if (page === 'overview' && activePage.value !== 'overview') void loadInvoiceTodo()
   if (page === 'settings' && activePage.value !== 'settings') {
     settingsReturnPage.value = activePage.value
     settingsReturnStoreId.value = ws.displayedStoreId
   }
   if (page === 'browser') {
     activePage.value = 'browser'
-    activeNav.value = '经营总览'
+    activeNav.value = '新标签页'
     // 没有显示店铺时补一次（例如从应用页签点“回到浏览器”）
     if (!ws.displayedStoreId && ws.openStoreIds.length) void ws.showStore(ws.openStoreIds[0])
     return
@@ -553,14 +483,25 @@ function navigateTo(page: DashboardPage) {
   // 只由外壳用 CSS 隐藏，这样切回浏览器页时页面状态、表单与滚动位置都还在。
   if (!chromeAppTabKeys.value.includes(page)) chromeAppTabKeys.value.push(page)
   activePage.value = page
-  activeNav.value = PAGE_TITLES[page] || '经营总览'
+  activeNav.value = PAGE_TITLES[page] || '新标签页'
 }
 function openAppTab(key: string): void {
   navigateTo(key as DashboardPage)
 }
+/** 收藏全局页点开一条：切到它归属的店铺（全局收藏用当前店铺），再回浏览器页导航过去 */
+async function openBookmarkFromPage(payload: { url: string; storeId: string | null }): Promise<void> {
+  if (payload.storeId && payload.storeId !== ws.displayedStoreId) {
+    await ws.showStore(payload.storeId)
+  }
+  if (!ws.displayedStoreId) { ws.toast('先在浏览器里选择一家店铺，再打开收藏', 'info'); return }
+  navigateTo('browser')
+  await nextTick()
+  await ws.navigate(payload.url)
+}
+
 function showBrowserPage(): void {
   activePage.value = 'browser'
-  activeNav.value = '经营总览'
+  activeNav.value = '新标签页'
   if (!ws.displayedStoreId && ws.openStoreIds.length) void ws.showStore(ws.openStoreIds[0])
 }
 function navigateFromNewTab(key: string): void {
@@ -582,7 +523,6 @@ function openNewTab(): void {
 }
 function closeAppTab(key: string): void {
   if (key === 'settings' && !canLeaveSettings()) return
-  if (key === activePage.value && preventBusyAiStudioExit()) return
   const index = chromeAppTabKeys.value.indexOf(key as DashboardPage)
   chromeAppTabKeys.value = chromeAppTabKeys.value.filter(item => item !== key)
   if (activePage.value !== key) return
@@ -590,7 +530,7 @@ function closeAppTab(key: string): void {
     || (ws.displayedStoreId || ws.openStoreIds.length ? 'browser' : 'newtab')
   if (fallback === 'newtab' && !chromeAppTabKeys.value.includes('newtab')) chromeAppTabKeys.value.push('newtab')
   activePage.value = fallback as DashboardPage
-  activeNav.value = PAGE_TITLES[fallback] || '经营总览'
+  activeNav.value = PAGE_TITLES[fallback] || '新标签页'
 }
 function chooseAppFromMenu(key: string): void {
   appLauncherOpen.value = false
@@ -697,7 +637,7 @@ async function importExtensionFromMenu(): Promise<void> {
 /** 应用页签的地址栏输入/书签点击：切回浏览器页并在当前店铺导航（没有店铺时先打开一家）。 */
 async function openUrlFromChrome(url: string): Promise<void> {
   activePage.value = 'browser'
-  activeNav.value = '经营总览'
+  activeNav.value = '新标签页'
   if (!ws.displayedStoreId) {
     const storeId = ws.openStoreIds[0] || ws.stores.find(item => item.status !== 'archived')?.id
     if (!storeId) {
@@ -718,26 +658,25 @@ function openSettingsTab(tab?: string) {
   navigateTo('settings')
 }
 function closeSettings() {
-  const returnPage = settingsReturnPage.value === 'settings' ? 'overview' : settingsReturnPage.value
-  settingsReturnPage.value = 'overview'
+  const returnPage = settingsReturnPage.value === 'settings' ? 'newtab' : settingsReturnPage.value
+  settingsReturnPage.value = 'newtab'
   settingsReturnStoreId.value = null
   chromeAppTabKeys.value = chromeAppTabKeys.value.filter(key => key !== 'settings')
   // 返回原来的应用页签；原页签已被关掉时回总览，避免关设置后落到空白
   const target: DashboardPage = returnPage !== 'browser' && chromeAppTabKeys.value.includes(returnPage)
     ? returnPage
-    : (returnPage === 'browser' && (ws.displayedStoreId || ws.openStoreIds.length) ? 'browser' : 'overview')
+    : (returnPage === 'browser' && (ws.displayedStoreId || ws.openStoreIds.length) ? 'browser' : 'newtab')
   if (target !== 'browser' && !chromeAppTabKeys.value.includes(target)) chromeAppTabKeys.value.push(target)
   activePage.value = target
-  activeNav.value = PAGE_TITLES[target] || '经营总览'
+  activeNav.value = PAGE_TITLES[target] || '新标签页'
 }
 async function openStoreFromPage(storeId: string) {
-  if (preventBusyAiStudioExit()) return
   if (!canLeaveSettings()) return
   // 从"设置页进入的店铺"不算设置页业务：把返回目标清掉，否则之后点关闭设置会把用户拽回旧状态
-  settingsReturnPage.value = 'overview'
+  settingsReturnPage.value = 'newtab'
   settingsReturnStoreId.value = null
   activePage.value = 'browser'
-  activeNav.value = '经营总览'
+  activeNav.value = '新标签页'
   // 保险：清掉可能残留的弹层遮挡标志。它一旦为真，mountTab 会被 viewsHiddenForOverlay 拦住，
   // 页面表现就是"标签栏在、中栏全白"（这条路径正是 2026-09-28 审查实测到的复现步骤）。
   void window.shopilot.browser.setViewsObscured(false)
@@ -865,15 +804,6 @@ async function syncStoreContextOcclusion() {
   const overlap = !(m.right <= v.left || m.left >= v.right || m.bottom <= v.top || m.top >= v.bottom)
   await bridge.browser.setViewsObscured(overlap)
 }
-async function openAssistant() {
-  if (!isModuleInstalled('ai-assistant')) {
-    showNotice('「AI 电商助手」未安装，可在应用商城下载安装')
-    navigateTo('apps')
-    return
-  }
-  // 助手是独立功能页；右下角悬浮球仍保留为不离开当前页的快捷入口。
-  navigateTo('assistant')
-}
 function onKeydown(event: KeyboardEvent) {
   // 两个工作区共存时，快捷键只归当前可见的经营工作台处理。
   if (!props.active) return
@@ -905,12 +835,6 @@ watch(() => ws.trashOpen, open => {
   const bridge = (window as Window & { shopilot?: Window['shopilot'] }).shopilot
   if (bridge) void bridge.browser.setViewsObscured(!!open)
 })
-function onTaskProgress(event: any) {
-  // 原 isOnOverview 的等价写法：容器仍然常驻，「待开发票」卡片只在总览页显示。
-  if (activePage.value === 'overview' && (event?.phase === 'finished' || event?.phase === 'failed')) {
-    void loadInvoiceTodo()
-  }
-}
 // 主进程**单方面**显示店铺时（Agent 动作 / 开店后自动显示 → BROWSER_DISPLAY_CHANGED，
 // workspace 已更新 displayedStoreId 与 displaySource）才把页面切过去：不切的话原生店铺视图
 // 会盖住当前页（数据分析/设置…），而用户没有任何界面入口能纠正。
@@ -926,14 +850,12 @@ watch([() => ws.displayedStoreId, () => ws.displaySource], ([storeId, source]) =
       showNotice('设置页有未保存的修改，已暂时保留当前页面；保存或放弃后再切换。')
       return
     }
-    if (preventBusyAiStudioExit()) return
     activePage.value = 'browser'
-    activeNav.value = '经营总览'
+    activeNav.value = '新标签页'
   }
   // 最后一个标签/店铺关闭后 displayedStoreId 变 null：切到新标签页/总览，避免空白中栏。
   if (!storeId && activePage.value === 'browser') {
-    openAppTab('overview')
-    void loadInvoiceTodo()
+    openAppTab('newtab')
   }
 })
 
@@ -950,17 +872,14 @@ onMounted(async () => {
     clockTimer = window.setInterval(tickClock, 1000)
     return
   }
-  window.shopilot.on(EVENT_CHANNELS.TASK_PROGRESS, onTaskProgress)
   tickClock()
   clockTimer = window.setInterval(tickClock, 1000)
   // DashboardView 现在是应用的真实入口，必须自行完成工作区初始化，不能依赖旧 WorkbenchView 的生命周期。
   await ws.init()
   await waitForWorkspaceReady(ws)
-  if (ws.displayedStoreId) { activePage.value = 'browser'; activeNav.value = '经营总览' }
+  if (ws.displayedStoreId) { activePage.value = 'browser'; activeNav.value = '新标签页' }
 })
-// 概览数据（快照/采集指标/趋势）的加载、定时刷新与采集完成监听都在子组件 + use-dashboard-overview 里，
-// 容器只在总览页事件（任务终态）时刷新「待开发票」卡片。
-onBeforeUnmount(() => { window.removeEventListener('keydown', onKeydown); document.removeEventListener('mousedown', onDocumentMouseDown); window.removeEventListener(EXTENSIONS_CHANGED_EVENT, onExtensionsChanged); window.shopilot?.off(EVENT_CHANNELS.BROWSER_GUEST_FOCUSED, closeHostPopovers); window.shopilot?.off(EVENT_CHANNELS.BROWSER_DISMISS_OVERLAYS, closeHostPopovers); if (window.shopilot) { window.shopilot.off(EVENT_CHANNELS.TASK_PROGRESS, onTaskProgress); void window.shopilot.browser.setViewsObscured(false) } if (noticeTimer) window.clearTimeout(noticeTimer); if (clockTimer) window.clearInterval(clockTimer) })
+onBeforeUnmount(() => { window.removeEventListener('keydown', onKeydown); document.removeEventListener('mousedown', onDocumentMouseDown); window.removeEventListener(EXTENSIONS_CHANGED_EVENT, onExtensionsChanged); window.shopilot?.off(EVENT_CHANNELS.BROWSER_GUEST_FOCUSED, closeHostPopovers); window.shopilot?.off(EVENT_CHANNELS.BROWSER_DISMISS_OVERLAYS, closeHostPopovers); if (window.shopilot) { void window.shopilot.browser.setViewsObscured(false) } if (noticeTimer) window.clearTimeout(noticeTimer); if (clockTimer) window.clearInterval(clockTimer) })
 </script>
 
 <style scoped>

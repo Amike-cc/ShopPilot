@@ -14,7 +14,6 @@ import * as RetentionService from './retention'
 import { logMain } from './logger'
 import * as ProxyManager from '../browser/proxy-manager'
 import { emitToRenderer, onStoreBrowserOpened } from '../browser/window-manager'
-import { startSalesMetricsScheduler } from '../sales-metrics/sales-metrics-scheduler'
 
 const SWEEP_INTERVAL_MS = 5 * 60 * 1000
 const STALE_MS = 10 * 60 * 1000
@@ -58,9 +57,6 @@ function healthEmit(payload: unknown): void {
 }
 
 export function startBackgroundServices(): void {
-  // 经营指标是只读采集，按店铺独立每 10 分钟运行；解析失败只记录状态，
-  // 不会进入需要人工确认的通用任务队列。
-  startSalesMetricsScheduler()
   // 备份保留策略（§28：最近 7 个）——此前 pruneBackups 从未被调用，backups 目录只增不减；
   // 启动时收口一次（restoreBackup 结束后也会再收口）。
   try { BackupManager.pruneBackups() } catch { /* 清理失败不影响启动 */ }

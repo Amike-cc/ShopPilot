@@ -10,43 +10,14 @@
 export const DEFAULT_AI_ENDPOINT = 'https://api.deepseek.com/v1/chat/completions'
 export const DEFAULT_AI_MODEL = 'deepseek-chat'
 export const DEFAULT_AI_TIMEOUT_MS = 30000
-/**
- * 生图链路单独给更宽的超时。
- *
- * 为什么不能共用 30000（2026-10-03 实测）：一次生图实测 25~40 秒，
- * 30 秒默认值正好卡在边界上，用户看到的是"生图超时"，但配置其实完全正确。
- */
-export const DEFAULT_AI_IMAGE_TIMEOUT_MS = 600000
-/** 生图接口必须显式配置，避免把文本 API 或文本 Key 当成图片服务使用。 */
-export const DEFAULT_AI_IMAGE_ENDPOINT = ''
-export const DEFAULT_AI_IMAGE_MODEL = ''
 /** 超时可配范围（毫秒） */
 export const AI_TIMEOUT_MIN_MS = 3000
 export const AI_TIMEOUT_MAX_MS = 120000
-/** 图片生成可能等待较慢的异步上游，单独允许最多 10 分钟。 */
-export const AI_IMAGE_TIMEOUT_MAX_MS = 600000
-
-/** 兼容旧版本保存的 120 秒默认值，同时保留用户主动设置的更短值。 */
-export function normalizeAiImageTimeoutMs(value: unknown): number {
-  const timeout = Number(value)
-  if (!Number.isFinite(timeout)) return DEFAULT_AI_IMAGE_TIMEOUT_MS
-  const rounded = Math.round(timeout)
-  if (rounded === AI_TIMEOUT_MAX_MS) return AI_IMAGE_TIMEOUT_MAX_MS
-  return Math.min(Math.max(rounded, AI_TIMEOUT_MIN_MS), AI_IMAGE_TIMEOUT_MAX_MS)
-}
-
 /** 设置键（非敏感项走明文 app_settings；key 走 safeStorage 的 ai_cred.key） */
 export const AI_SETTING_KEYS = {
   endpoint: 'ai.endpoint',
   model: 'ai.model',
   timeoutMs: 'ai.timeoutMs'
-} as const
-
-/** 图片生成配置与文本配置完全分离；地址可以填基础地址或 /images/generations。 */
-export const AI_IMAGE_SETTING_KEYS = {
-  endpoint: 'ai.image.endpoint',
-  model: 'ai.image.model',
-  timeoutMs: 'ai.image.timeoutMs'
 } as const
 
 /**
@@ -72,15 +43,6 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
   { key: 'siliconflow', label: '硅基流动 SiliconFlow', baseUrl: 'https://api.siliconflow.cn/v1', models: [] },
   { key: 'openrouter', label: 'OpenRouter（聚合）', baseUrl: 'https://openrouter.ai/api/v1', models: [] },
   { key: 'relay', label: '中转站 / 自定义（任意 OpenAI 兼容地址）', baseUrl: '', models: [] }
-]
-
-/**
- * 生图服务商预设：只收录**明确提供 OpenAI 兼容 /images/generations** 的入口。
- * 模型名同样只是参考，实际可用性以账号为准；「测试生图接口」会做只读 /models 校验。
- */
-export const AI_IMAGE_PROVIDER_PRESETS: readonly AiProviderPreset[] = [
-  { key: 'openai', label: 'OpenAI 官方', baseUrl: 'https://api.openai.com/v1', models: ['gpt-image-1', 'dall-e-3'] },
-  { key: 'relay', label: '中转站 / 自定义（OpenAI 兼容生图地址）', baseUrl: '', models: [] }
 ]
 
 /**
@@ -121,50 +83,4 @@ export function modelsUrlFromChat(chatUrl: string): string | null {
   const m = /^(.*)\/chat\/completions$/i.exec(ep) || /^(.*)\/completions$/i.exec(ep)
   if (!m) return null
   return `${m[1]}/models`
-}
-
-/**
- * 由 OpenAI 兼容的 chat/completions 地址推导图片生成地址。
- * 这里只做明确的路径替换，不猜测供应商私有路径；无法推导时返回 null。
- */
-export function imageUrlFromChat(chatUrl: string): string | null {
-  const raw = String(chatUrl ?? '').trim().replace(/\/+$/, '')
-  if (/(^|\/)images\/generations$/i.test(raw)) return raw
-  if (/completions/i.test(raw) && !/\/(chat\/)?completions$/i.test(raw)) return null
-  const ep = normalizeAiEndpoint(chatUrl)
-  if (!ep) return null
-  const m = /^(.*)\/chat\/completions$/i.exec(ep) || /^(.*)\/completions$/i.exec(ep)
-  if (!m) return null
-  return `${m[1]}/images/generations`
-}
-
-/**
- * 规范化图片生成地址。图片服务可以单独填写完整的 `/images/generations`，
- * 也可以填写 OpenAI 兼容基础地址或 `/chat/completions` 地址；空值保持空值，
- * 不会回退到文本端点。
- */
-export function normalizeImageEndpoint(raw: string): string {
-  const s = String(raw ?? '').trim().replace(/\s+/g, '').replace(/\/+$/, '')
-  if (!s) return ''
-  // 不把供应商的编辑端点或其它私有图片路径猜成生成地址。
-  if (/(^|\/)images\//i.test(s) && !/(^|\/)images\/generations$/i.test(s)) return ''
-  return imageUrlFromChat(s) || ''
-}
-
-/** 从独立图片端点推导只读 `/models` 地址。 */
-export function modelsUrlFromImageEndpoint(raw: string): string | null {
-  const endpoint = normalizeImageEndpoint(raw)
-  if (!endpoint) return null
-  return endpoint.replace(/\/images\/generations$/i, '/models')
-}
-
-/**
- * 由 OpenAI 兼容的图片生成地址推导图片编辑地址。
- * 只有明确的 `/images/generations` 路径才允许替换，避免把供应商私有路径
- * 猜成一个看似可用但实际错误的上传端点。
- */
-export function imageEditUrlFromGeneration(generationUrl: string): string | null {
-  const raw = String(generationUrl ?? '').trim().replace(/\/+$/, '')
-  if (!/(^|\/)images\/generations$/i.test(raw)) return null
-  return raw.replace(/\/images\/generations$/i, '/images/edits')
 }

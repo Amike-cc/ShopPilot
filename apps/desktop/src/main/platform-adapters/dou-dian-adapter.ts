@@ -1,6 +1,6 @@
 import type { PlatformDef } from '@shared/constants/platforms'
 import { businessProfileFor } from '@shared/constants/business'
-import { SalesMetricsDomAdapter } from './sales-metrics-dom-adapter'
+import { DomPlatformAdapter } from './dom-platform-adapter'
 
 const DOUYIN_HOST = 'fxg.jinritemai.com'
 /** 项目里已实测的抖店未登录/选角色文案。 */
@@ -17,12 +17,12 @@ const LOGIN_PATH = /roles-select|\/login\//i
  *
  * 注意：后台首页能打开**不代表**经营数据能力已验证，所以本 Adapter 只认"锚点真的读到值"。
  */
-export class DouDianAdapter extends SalesMetricsDomAdapter {
+export class DouDianAdapter extends DomPlatformAdapter {
   constructor(platform: PlatformDef) {
     super(platform, {
       profile: businessProfileFor(platform.name),
       probe: { hosts: [DOUYIN_HOST], expiredText: KNOWN_LOGIN_TEXT, loginPath: LOGIN_PATH },
-      adapterVersion: 'doudian-sales-v1'
+      adapterVersion: 'doudian-dom-v1'
     })
   }
 }

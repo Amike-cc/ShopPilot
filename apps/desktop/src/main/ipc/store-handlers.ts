@@ -21,7 +21,6 @@ import * as StoreManager from '../stores/store-manager'
 import * as TaskStore from '../tasks/task-store'
 import * as Runner from '../tasks/task-runner'
 import { buildStoreCsv, parseStoreCsv } from '@shared/store-csv'
-import { ensureCsvExtension } from '@shared/invoice-csv'
 import { platformAdminUrl } from '@shared/constants/platforms'
 import { writeAudit } from '../services/audit-logger'
 import { acceptanceHooksEnabled } from '../services/acceptance-gate'
@@ -48,14 +47,26 @@ function invalidInput(requestId: string, issues: Array<{ path: PropertyKey[]; me
 }
 
 /**
+ * 店铺域的可识别错误（前缀协议）：重复 / 已归档 / 浏览器运行中。
+ *
+ * 这些都不是"内部错误"，界面要按码给出可行动提示（改名、先恢复、先关浏览器），
+ * 所以必须在这里翻译，不能统一吞成 INTERNAL_ERROR（2026-12-10 审查 P1/P2-1）。
+ */
+function storeDomainError(err: any, requestId: string): IPCResult | null {
+  const msg = String(err?.message || err)
+  if (msg.startsWith('STORE_DUPLICATE: ')) return error(ERROR_CODES.STORE_DUPLICATE.code, msg.slice('STORE_DUPLICATE: '.length).trim(), requestId)
+  if (msg.startsWith('STORE_ARCHIVED: ')) return error(ERROR_CODES.STORE_ARCHIVED.code, msg.slice('STORE_ARCHIVED: '.length).trim(), requestId)
+  if (msg.includes('PROFILE_IN_USE')) return error(ERROR_CODES.PROFILE_IN_USE.code, msg.replace(/^PROFILE_IN_USE:\s*/, ''), requestId)
+  return null
+}
+
+/**
  * 删除/彻底删除时浏览器运行时没收敛：按店铺浏览器运行中的错误码返回，
  * 让界面提示"先关闭该店铺浏览器"而不是 INTERNAL_ERROR 这种没法行动的错误
  */
 function runtimeCloseError(err: any, requestId: string): IPCResult {
-  const msg = String(err?.message || err)
-  if (msg.includes('PROFILE_IN_USE')) {
-    return error(ERROR_CODES.PROFILE_IN_USE.code, msg.replace(/^PROFILE_IN_USE:\s*/, ''), requestId)
-  }
+  const mapped = storeDomainError(err, requestId)
+  if (mapped) return mapped
   // 兜底走共享脱敏（P1-2）：浏览器运行时异常可能带内部路径/进程错误串
   return ipcErrFromUnknown(err, requestId, { fallback: '店铺操作失败' })
 }
@@ -93,7 +104,7 @@ export function registerStoreHandlers(): void {
         filters: [{ name: 'CSV 表格', extensions: ['csv'] }]
       })
       if (res.canceled || !res.filePath) return success({ canceled: true }, requestId)
-      const filePath = ensureCsvExtension(res.filePath)
+      const filePath = /\.csv$/i.test(res.filePath) ? res.filePath : res.filePath + '.csv'
       writeFileSync(filePath, '\uFEFF' + csv, 'utf8')
       writeAudit('store.export', 'success', { requestId: JSON.stringify({ rows }) })
       return success({ path: filePath, rows }, requestId)
@@ -227,6 +238,8 @@ export function registerStoreHandlers(): void {
       
       return success(store, requestId)
     } catch (err: any) {
+      const mapped = storeDomainError(err, requestId)
+      if (mapped) return mapped
       return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
     }
   })
@@ -246,6 +259,8 @@ export function registerStoreHandlers(): void {
       
       return success(store, requestId)
     } catch (err: any) {
+      const mapped = storeDomainError(err, requestId)
+      if (mapped) return mapped
       return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
     }
   })
@@ -265,7 +280,8 @@ export function registerStoreHandlers(): void {
       
       return { ok: true, data: { success: true }, requestId }
     } catch (err: any) {
-      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
+      // 归档会先关运行时：关不掉时按 PROFILE_IN_USE 给出可行动提示
+      return runtimeCloseError(err, requestId)
     }
   })
   

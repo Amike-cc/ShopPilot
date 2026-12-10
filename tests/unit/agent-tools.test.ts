@@ -20,7 +20,7 @@ describe('Agent tool catalog', () => {
 
   it('skill steps exclude nested skill/plugin management and stay declarative', () => {
     expect(isSkillStepAllowed('listStores')).toBe(true)
-    expect(isSkillStepAllowed('collectBusiness')).toBe(true)
+    expect(isSkillStepAllowed('collectEntity')).toBe(true)
     expect(isSkillStepAllowed('createSkill')).toBe(false)
     expect(isSkillStepAllowed('runSkill')).toBe(false)
     expect(isSkillStepAllowed('deleteSkill')).toBe(false)
@@ -31,7 +31,7 @@ describe('Agent tool catalog', () => {
   it('marks money and irreversible tools as approval required', () => {
     expect(toolApprovalRequired('deleteStorePermanent')).toBe(true)
     expect(toolApprovalRequired('listStores')).toBe(false)
-    expect(toolApprovalRequired('collectBusiness')).toBe(false)
+    expect(toolApprovalRequired('collectEntity')).toBe(false)
   })
 
   it('exposes the commerce ledger as a read-only root-ceo tool', () => {
@@ -60,7 +60,7 @@ describe('Agent tool catalog', () => {
   it('skill step eligibility keeps read-only tools and drops approval-gated ones', () => {
     expect(skillStepEligible('listStores')).toBe(true)
     expect(skillStepEligible('listJobs')).toBe(true)
-    expect(skillStepEligible('collectBusiness')).toBe(true)
+    expect(skillStepEligible('collectEntity')).toBe(true)
     expect(skillStepEligible('createTask')).toBe(false)
     expect(skillStepEligible('closeTab')).toBe(false)
     expect(skillStepEligible('deleteStorePermanent')).toBe(false)
@@ -105,7 +105,7 @@ describe('Agent tool catalog', () => {
   // 第二批工具的门禁分类必须与「只读自动、变更需确认」这条线一致：
   // 一旦把 approveJob/deletePlugin 这类动作漏出确认门，智能体就能自我批准或直接删插件。
   it('second batch of tools splits auto-run reads from approval-gated changes', () => {
-    const autoRun = ['getJobDetail', 'jobFeedback', 'resumeJob', 'qualityMetrics', 'qualityReview', 'overviewStats', 'overviewDatacenter', 'overviewInvoiceCenter', 'memoryRebuild', 'memorySnapshot']
+    const autoRun = ['getJobDetail', 'jobFeedback', 'resumeJob', 'qualityMetrics', 'qualityReview', 'memoryRebuild', 'memorySnapshot']
     const gated = ['approveJob', 'reviewJobResult', 'cancelJob', 'updatePlugin', 'deletePlugin', 'updateTask', 'applyEntity']
     for (const type of autoRun) expect(toolApprovalRequired(type), `${type} 不应要求确认`).toBe(false)
     for (const type of gated) expect(toolApprovalRequired(type), `${type} 必须要求确认`).toBe(true)
@@ -130,7 +130,7 @@ describe('Agent tool catalog', () => {
       expect(softwareActionHasSideEffect(type), `${type} 在确认名单里就必须算副作用`).toBe(true)
     }
     // 只读动作两边都不在
-    for (const type of ['listStores', 'collectBusiness', 'overviewStats']) {
+    for (const type of ['listStores', 'collectEntity', 'listTasks']) {
       expect(softwareActionHasSideEffect(type), `${type} 不该算副作用`).toBe(false)
       expect(AGENT_CONFIRM_REQUIRED_ACTIONS.has(type), `${type} 不该要求确认`).toBe(false)
     }
@@ -139,7 +139,7 @@ describe('Agent tool catalog', () => {
   })
 
   it('skill steps still exclude job control, plugin/task management and memory maintenance', () => {
-    for (const type of ['getJobDetail', 'qualityMetrics', 'qualityReview', 'overviewStats', 'overviewDatacenter', 'overviewInvoiceCenter']) {
+    for (const type of ['getJobDetail', 'qualityMetrics', 'qualityReview']) {
       expect(skillStepEligible(type), `${type} 是只读工具，应可用于技能`).toBe(true)
     }
     for (const type of ['approveJob', 'reviewJobResult', 'cancelJob', 'updatePlugin', 'deletePlugin', 'updateTask', 'applyEntity', 'jobFeedback', 'resumeJob', 'memoryRebuild', 'memorySnapshot']) {

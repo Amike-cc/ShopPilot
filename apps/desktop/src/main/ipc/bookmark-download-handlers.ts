@@ -13,18 +13,48 @@ import * as StoreManager from '../stores/store-manager'
 import { randomUUID } from 'crypto'
 import { ipcOk as success, ipcFail as error } from './envelope'
 import { assertNavigableUrl } from '@shared/navigation'
+import { writeAudit } from '../services/audit-logger'
 import { z } from 'zod'
 
 function generateRequestId(): string {
   return randomUUID()
 }
+/** 编辑书签：三个字段都可选（undefined=不改，folderId 显式 null=移到根级） */
+const bookmarkUpdateInputSchema = z.object({
+  bookmarkId: z.string().trim().min(1).max(80),
+  title: z.string().trim().min(1).max(300).optional(),
+  url: z.string().trim().min(1).max(4096).optional(),
+  folderId: z.string().trim().min(1).max(80).nullable().optional()
+}).strict()
+const bookmarkFolderListSchema = z.object({ storeId: z.string().trim().min(1).max(128).optional() }).strict()
+const bookmarkFolderCreateSchema = z.object({
+  storeId: z.string().trim().min(1).max(128).optional(),
+  name: z.string().trim().min(1).max(80)
+}).strict()
+const bookmarkFolderRenameSchema = z.object({ folderId: z.string().trim().min(1).max(80), name: z.string().trim().min(1).max(80) }).strict()
+const bookmarkFolderDeleteSchema = z.object({ folderId: z.string().trim().min(1).max(80) }).strict()
 const bookmarkCreateInputSchema = z.object({
   storeId: z.string().trim().min(1).max(128).optional(),
   title: z.string().trim().min(1).max(200),
   url: z.string().trim().min(1).max(2048)
 }).strict()
 const downloadListInputSchema = z.object({ storeId: z.string().trim().min(1).max(200), limit: z.number().int().min(1).max(200).optional() }).strict()
+const bookmarkListAllSchema = z.object({
+  storeId: z.string().trim().min(1).max(200).optional(),
+  query: z.string().trim().max(200).optional()
+}).strict()
 const downloadControlInputSchema = z.object({ downloadId: z.string().trim().min(1).max(200) }).strict()
+const downloadGlobalListInputSchema = z.object({
+  storeId: z.string().trim().min(1).max(200).optional(),
+  group: z.enum(['active', 'done', 'failed']).optional(),
+  query: z.string().trim().max(200).optional(),
+  limit: z.number().int().min(1).max(500).optional()
+}).strict()
+/** 清空只接受已结束的分组：进行中的记录一删，用户就再也停不掉那个下载 */
+const downloadClearInputSchema = z.object({
+  storeId: z.string().trim().min(1).max(200).optional(),
+  group: z.enum(['done', 'failed']).optional()
+}).strict()
 
 /**
  * 下载控制通道的统一外壳（暂停 / 继续 / 取消）。
@@ -68,6 +98,21 @@ export function registerBookmarkAndDownloadHandlers(): void {
     }
   })
   
+
+  // bookmark:listAll —— 书签全局视图：跨店铺全部书签 + 全部文件夹（只读）
+  handle(IPC_CHANNELS.BOOKMARK_LIST_ALL, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = bookmarkListAllSchema.safeParse(input ?? {})
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '书签查询参数不合法', requestId)
+    try {
+      return success({
+        items: BookmarkManager.listAllBookmarks(parsed.data),
+        folders: BookmarkManager.listAllBookmarkFolders()
+      }, requestId)
+    } catch (err: any) {
+      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
+    }
+  })
   // bookmark:entryRoutes —— 平台入口（§16，只读展示，不写库）
   handle(IPC_CHANNELS.BOOKMARK_ENTRY_ROUTES, async (_event: IpcMainInvokeEvent, input: { storeId: string }): Promise<IPCResult> => {
     const requestId = generateRequestId()
@@ -103,6 +148,70 @@ export function registerBookmarkAndDownloadHandlers(): void {
     }
   })
   
+  // bookmark:update —— 编辑标题/网址/所属文件夹
+  handle(IPC_CHANNELS.BOOKMARK_UPDATE, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    try {
+      const parsed = bookmarkUpdateInputSchema.safeParse(input)
+      if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '收藏编辑参数不合法', requestId)
+      // 网址改动必须仍可导航：javascript:/data: 存进库会在后续点击时被当成页面打开
+      if (parsed.data.url) {
+        try { assertNavigableUrl(parsed.data.url) } catch {
+          return error(ERROR_CODES.INVALID_ARGUMENT.code, '收藏网址必须是 http(s) 等可导航地址', requestId)
+        }
+      }
+      const bookmark = BookmarkManager.updateBookmark(parsed.data.bookmarkId, {
+        ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}),
+        ...(parsed.data.url !== undefined ? { url: parsed.data.url } : {}),
+        ...(parsed.data.folderId !== undefined ? { folderId: parsed.data.folderId } : {})
+      })
+      if (!bookmark) return error(ERROR_CODES.INVALID_ARGUMENT.code, '收藏不存在或没有可修改的字段', requestId)
+      return success({ bookmark }, requestId)
+    } catch (err: any) {
+      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
+    }
+  })
+
+  // bookmark:folder:list
+  handle(IPC_CHANNELS.BOOKMARK_FOLDER_LIST, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = bookmarkFolderListSchema.safeParse(input ?? {})
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '文件夹查询参数不合法', requestId)
+    try { return success(BookmarkManager.listBookmarkFolders(parsed.data.storeId), requestId) } catch (err: any) {
+      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
+    }
+  })
+
+  // bookmark:folder:create
+  handle(IPC_CHANNELS.BOOKMARK_FOLDER_CREATE, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = bookmarkFolderCreateSchema.safeParse(input)
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '文件夹名称不合法（1–80 字）', requestId)
+    try { return success(BookmarkManager.createBookmarkFolder(parsed.data), requestId) } catch (err: any) {
+      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
+    }
+  })
+
+  // bookmark:folder:rename
+  handle(IPC_CHANNELS.BOOKMARK_FOLDER_RENAME, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = bookmarkFolderRenameSchema.safeParse(input)
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '文件夹重命名参数不合法', requestId)
+    try { return success({ renamed: BookmarkManager.renameBookmarkFolder(parsed.data.folderId, parsed.data.name) }, requestId) } catch (err: any) {
+      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
+    }
+  })
+
+  // bookmark:folder:delete —— 删除文件夹，里面的书签回到根级
+  handle(IPC_CHANNELS.BOOKMARK_FOLDER_DELETE, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = bookmarkFolderDeleteSchema.safeParse(input)
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '文件夹删除参数不合法', requestId)
+    try { return success({ deleted: BookmarkManager.deleteBookmarkFolder(parsed.data.folderId) }, requestId) } catch (err: any) {
+      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
+    }
+  })
+
   // bookmark:delete
   handle(IPC_CHANNELS.BOOKMARK_DELETE, async (_event: IpcMainInvokeEvent, input: { bookmarkId: string }): Promise<IPCResult> => {
     const requestId = generateRequestId()
@@ -157,6 +266,44 @@ export function registerBookmarkAndDownloadHandlers(): void {
     }
   })
 
+
+  // download:listAll —— 下载全局视图（跨店铺 + 状态/关键词）
+  handle(IPC_CHANNELS.DOWNLOAD_LIST_ALL, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = downloadGlobalListInputSchema.safeParse(input ?? {})
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '下载查询参数不合法', requestId)
+    try {
+      return success({ items: DownloadManager.listAllDownloads(parsed.data) }, requestId)
+    } catch (err: any) {
+      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
+    }
+  })
+
+  // download:delete —— 从列表移除一条记录（不删文件）
+  handle(IPC_CHANNELS.DOWNLOAD_DELETE, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = downloadControlInputSchema.safeParse(input)
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '下载参数不合法', requestId)
+    try {
+      return success({ deleted: DownloadManager.deleteDownloadRecord(parsed.data.downloadId) }, requestId)
+    } catch (err: any) {
+      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
+    }
+  })
+
+  // download:clear —— 清空已结束的下载记录（写审计；进行中的不动）
+  handle(IPC_CHANNELS.DOWNLOAD_CLEAR, async (_event: IpcMainInvokeEvent, input: unknown): Promise<IPCResult> => {
+    const requestId = generateRequestId()
+    const parsed = downloadClearInputSchema.safeParse(input ?? {})
+    if (!parsed.success) return error(ERROR_CODES.INVALID_ARGUMENT.code, '清空下载记录参数不合法', requestId)
+    try {
+      const cleared = DownloadManager.clearDownloadRecords(parsed.data)
+      writeAudit('browser.downloadClear', 'success', { storeId: parsed.data.storeId, requestId: JSON.stringify({ cleared, group: parsed.data.group }) })
+      return success({ cleared }, requestId)
+    } catch (err: any) {
+      return error(ERROR_CODES.INTERNAL_ERROR.code, err.message, requestId)
+    }
+  })
   // download:pause / resume / cancel（2026-11-08）
   // 只操控仍在跑的实例；重启后的历史记录没有句柄，一律如实回 not-active。
   registerDownloadControl(

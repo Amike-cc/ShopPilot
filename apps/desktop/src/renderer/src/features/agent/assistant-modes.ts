@@ -17,8 +17,8 @@ export interface AssistantModeOption {
 /**
  * AI 电商助手的场景入口。
  *
- * 场景只影响**提示词与回答结构**，不改变能力边界：助手仍然只给文字建议，
- * 不读取店铺数据、不操作页面、不运行任务。
+ * 场景只影响**提示词与回答结构**，不改变能力边界：助手以文字建议为主；
+ * 唯一的本地能力是「只读全店体检」（读本机数据库，不打开页面、不写平台数据）。
  */
 export const ASSISTANT_MODES: readonly AssistantModeOption[] = [
   {
@@ -45,6 +45,11 @@ export const ASSISTANT_MODES: readonly AssistantModeOption[] = [
     hint: '流量、转化、客单价、复购逐项排查',
     placeholder: '例如：最近转化率从 2.1% 掉到 1.4%，帮我排查…',
     starters: [
+      {
+        label: '全店体检',
+        detail: '只读本机数据，给出带证据的清单',
+        prompt: '帮我做一次全店体检，按影响排序列出每个店的待处理问题和 7 日行动。'
+      },
       {
         label: '转化下滑排查',
         detail: '按影响排序的排查清单',

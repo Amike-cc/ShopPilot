@@ -125,3 +125,32 @@ describe('runRetention 按真实列名清理', () => {
     expect(Number((db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get() as { n: number }).n)).toBe(0)
   })
 })
+
+describe('只读采集快照（P2.2）：90 天 / 每店每指标 30 条', () => {
+  it('按指标前缀清理超额与过期行，不碰手动行与其他指标', () => {
+    if (!DatabaseSyncCtor) throw new Error('node:sqlite 不可用：引擎要求 Node >= 22.13')
+    const db = new DatabaseSyncCtor(':memory:')
+    state.db = db
+    for (const migration of migrations) migration.up(db as never)
+    db.exec('PRAGMA foreign_keys = OFF')
+
+    const now = Date.now()
+    const insert = db.prepare('INSERT INTO store_snapshots (id, store_id, metric, value_json, source_run_id, captured_at) VALUES (?,?,?,?,?,?)')
+    for (let index = 0; index < 35; index += 1) {
+      insert.run('gmv-' + index, 'store-1', 'sales.kuaishou.7d.gmv_minor', '0', 'collect_' + index, now - index * 1000)
+    }
+    insert.run('paid-old', 'store-1', 'sales.kuaishou.7d.paid_orders', '0', 'collect_old', now - 200 * 86400000)
+    insert.run('paid-new', 'store-1', 'sales.kuaishou.7d.paid_orders', '0', 'collect_new', now - 1000)
+    insert.run('manual', 'store-1', 'sales.kuaishou.7d.units', '0', null, now)
+    insert.run('entity-old', 'store-1', 'entity.name', '"x"', 'run-1', now - 200 * 86400000)
+
+    const result = runRetention()
+
+    // 35 条 gmv 只留最新 30 条（删 5）+ 200 天前的 paid_orders（删 1）
+    expect(result.readonlySnapshots).toBe(6)
+    expect(Number((db.prepare("SELECT COUNT(*) AS n FROM store_snapshots WHERE metric = 'sales.kuaishou.7d.gmv_minor'").get() as { n: number }).n)).toBe(30)
+    expect(Number((db.prepare("SELECT COUNT(*) AS n FROM store_snapshots WHERE metric = 'sales.kuaishou.7d.paid_orders'").get() as { n: number }).n)).toBe(1)
+    // 手动行（source_run_id IS NULL）与其他命名空间的老快照不在本规则范围内
+    expect(Number((db.prepare("SELECT COUNT(*) AS n FROM store_snapshots WHERE id IN ('manual','entity-old')").get() as { n: number }).n)).toBe(2)
+  })
+})

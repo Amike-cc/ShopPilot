@@ -10,7 +10,7 @@ import { ref } from 'vue'
 import UnifiedSettingsPage from './UnifiedSettingsPage.vue'
 
 type SettingsTabKey = 'entry' | 'ai' | 'security' | 'extensions' | 'maintenance' | 'about'
-type AiConfigSectionKey = 'text' | 'image'
+type AiConfigSectionKey = 'text'
 
 defineProps<{
   title: string

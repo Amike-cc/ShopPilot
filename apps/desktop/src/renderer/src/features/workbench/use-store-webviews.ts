@@ -35,7 +35,7 @@ export interface StoreWebviewsOptions {
   /** 当前活动 guest 列表（组件用 ws 状态算出来的 computed）。 */
   openWebviews: ComputedRef<OpenWebviewEntry[]>
   /** 右侧面板切换与刷新（诊断动作「检查代理」用）。 */
-  selectPanel: (key: 'bookmarks' | 'downloads' | 'env') => void
+  selectPanel: (key: 'bookmarks' | 'env') => void
   refreshEnvironment: () => Promise<void>
   /** 平台首页地址表（诊断动作「重新登录」回首页用）。 */
   platformHomeUrls: Ref<Record<string, string>>

@@ -1,0 +1,3 @@
+# .gitignore 在本仓库以 CRLF 入库（84 行全部 CRLF）；diff --check 默认把行尾 CR 当空白错误。
+# 仅对该文件的 CRLF 放宽，其它文件仍按默认规则检查。
+/.gitignore whitespace=cr-at-eol

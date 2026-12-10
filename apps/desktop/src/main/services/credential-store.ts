@@ -115,8 +115,6 @@ export function credentialRefs(proxyId: string): { usernameRef: string; password
 
 /** 单一 AI Key 的存储键；已在 diagnostics 的 SETTING_DENY 中排除，不会进诊断包 */
 export const AI_KEY_SETTING = 'ai_cred.key'
-/** 生图 API 独立凭据；不能复用文本 AI Key，避免误发到不同供应商。 */
-export const AI_IMAGE_KEY_SETTING = 'ai_cred.imageKey'
 
 export function saveAiKey(key: string): void {
   putSetting(AI_KEY_SETTING, key ? encrypt(key) : '')
@@ -144,29 +142,6 @@ export function hasAiKey(): boolean {
   }
 }
 
-export function saveAiImageKey(key: string): void {
-  putSetting(AI_IMAGE_KEY_SETTING, key ? encrypt(key) : '')
-}
-
-export function getAiImageKey(): string | null {
-  return decrypt(getSetting(AI_IMAGE_KEY_SETTING))
-}
-
-/** 启动期安全探针：只回传是否配置，不把生图 Key 暴露给渲染层。 */
-export function hasAiImageKey(): boolean {
-  try {
-    const k = getAiImageKey()
-    return !!(k && k.trim())
-  } catch (error: any) {
-    logMain('error', `[credential] 无法确认生图 API Key 是否已配置：${String(error?.message || error)}`)
-    return false
-  }
-}
-
 export function deleteAiKey(): void {
   getDatabase().prepare('DELETE FROM app_settings WHERE key = ?').run(AI_KEY_SETTING)
-}
-
-export function deleteAiImageKey(): void {
-  getDatabase().prepare('DELETE FROM app_settings WHERE key = ?').run(AI_IMAGE_KEY_SETTING)
 }

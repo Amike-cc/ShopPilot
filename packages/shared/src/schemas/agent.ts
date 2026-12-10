@@ -66,14 +66,7 @@ export const AGENT_SOFTWARE_ACTION_TYPES = [
   'cancelTaskRun',
   'pauseTaskRun',
   'resumeTaskRun',
-  'collectInvoices',
-  'collectBusiness',
   'collectEntity',
-  'businessMetricsCollect',
-  'businessMetricsCompare',
-  'commerceHealth',
-  'invoiceCollect',
-  'invoiceExport',
   'entityCollect',
   'entityApply',
   'contentDraft',
@@ -113,9 +106,6 @@ export const AGENT_SOFTWARE_ACTION_TYPES = [
   'deletePlugin',
   'updateTask',
   // 数据中心只读汇总与主体回填
-  'overviewStats',
-  'overviewDatacenter',
-  'overviewInvoiceCenter',
   'applyEntity',
   // 质量复盘与记忆维护
   'qualityMetrics',
@@ -125,7 +115,7 @@ export const AGENT_SOFTWARE_ACTION_TYPES = [
 ] as const
 
 /** 主 Agent 可以打开的应用面板；不包含任何数据写入。 */
-export const AGENT_SOFTWARE_PANELS = ['settings', 'agentTeam', 'aiConfig', 'tasks', 'invoiceCenter', 'dataCenter'] as const
+export const AGENT_SOFTWARE_PANELS = ['settings', 'agentTeam', 'aiConfig', 'tasks', 'dataCenter'] as const
 
 /** 历史岗位枚举，仅为旧数据/旧 IPC 解析保留；当前运行时不创建岗位。 */
 export const AGENT_CREATABLE_ROLES = ['operator', 'analyst', 'reviewer', 'content', 'support'] as const
@@ -441,15 +431,8 @@ export const agentSoftwareActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('listBookmarks'), storeId: agentStoreIdSchema.optional() }).strict(),
   z.object({ type: z.literal('createBookmark'), storeId: agentStoreIdSchema, title: z.string().trim().min(1).max(120), url: z.string().trim().min(1).max(500) }).strict(),
   z.object({ type: z.literal('deleteBookmark'), bookmarkId: z.string().min(1).max(100) }).strict(),
-  z.object({ type: z.literal('collectInvoices'), storeIds: z.array(agentStoreIdSchema).max(50).default([]) }).strict(),
-  z.object({ type: z.literal('collectBusiness'), storeIds: z.array(agentStoreIdSchema).max(50).default([]) }).strict(),
   z.object({ type: z.literal('collectEntity'), storeIds: z.array(agentStoreIdSchema).max(50).default([]) }).strict(),
   // ── 经营、财务、主体、内容、广告、优惠券与客服 ──
-  z.object({ type: z.literal('businessMetricsCollect'), storeIds: z.array(agentStoreIdSchema).max(50).default([]) }).strict(),
-  z.object({ type: z.literal('businessMetricsCompare'), storeId: agentStoreIdSchema, period: z.string().trim().max(40).optional() }).strict(),
-  z.object({ type: z.literal('commerceHealth'), storeIds: z.array(agentStoreIdSchema).max(50).default([]) }).strict(),
-  z.object({ type: z.literal('invoiceCollect'), storeIds: z.array(agentStoreIdSchema).max(50).default([]) }).strict(),
-  z.object({ type: z.literal('invoiceExport'), storeId: agentStoreIdSchema, invoiceIds: z.array(z.string().trim().min(1).max(128)).min(1).max(200) }).strict(),
   z.object({ type: z.literal('entityCollect'), storeIds: z.array(agentStoreIdSchema).max(50).default([]) }).strict(),
   z.object({ type: z.literal('entityApply'), storeId: agentStoreIdSchema, confirmationId: z.string().trim().max(160).optional() }).strict(),
   z.object({ type: z.literal('contentDraft'), storeId: agentStoreIdSchema.optional(), title: z.string().trim().min(1).max(200), body: z.string().trim().min(1).max(20000) }).strict(),
@@ -533,10 +516,7 @@ export const agentSoftwareActionSchema = z.discriminatedUnion('type', [
     schedule: agentScheduleSchema.nullable().optional()
   }).strict(),
 
-  // ── 数据中心只读汇总与主体回填 ──
-  z.object({ type: z.literal('overviewStats') }).strict(),
-  z.object({ type: z.literal('overviewDatacenter') }).strict(),
-  z.object({ type: z.literal('overviewInvoiceCenter') }).strict(),
+  // ── 主体回填 ──
   /** 把已采到的店铺主体写进营业执照字段（空则填，不一致不覆盖，由 Main 判定）。 */
   z.object({ type: z.literal('applyEntity') }).strict(),
 

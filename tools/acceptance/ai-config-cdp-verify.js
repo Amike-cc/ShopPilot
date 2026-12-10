@@ -2,11 +2,10 @@
  * AI 配置页验收（2026-11-20 / 0.9.51）
  *
  * 真机启动应用（独立 userData + CDP）+ 本地假 AI 端点，验证：
- *   1) 文本/生图两张卡片、服务商预设、秒级超时、Key 显示/隐藏；
+ *   1) 文本配置卡片、服务商预设、秒级超时、Key 显示/隐藏；
  *   2) 未保存修改提示、放弃更改、空地址被拒；
- *   3) 保存文本/生图配置（含 Key、超时换算）；
+ *   3) 保存文本配置（含 Key、超时换算）；
  *   4) 获取模型列表、筛选模型、测试连通性；
- *   5) 生图沿用文本地址；
  *   6) 切页签时未保存修改会确认，确认离开后草稿回滚。
  *
  * 运行：node tools/acceptance/ai-config-cdp-verify.js
@@ -148,21 +147,17 @@ async function main() {
     await ui.eval(`document.querySelector('[data-test="settings-open-btn"]')?.click(); await new Promise(r => setTimeout(r, 800)); return true`)
     await ui.eval(`document.querySelector('[data-test="settings-tab-ai"]')?.click(); await new Promise(r => setTimeout(r, 700)); return true`)
     const ready = await waitFor(ui, `!!document.querySelector('[data-test="text-ai-config"]') && !document.querySelector('[data-test="ai-endpoint"]')?.disabled`, 15000)
-    check('AI 配置页加载出文本/生图两张卡片', ready && await ui.eval(`return !!document.querySelector('[data-test="image-ai-config"]')`))
+    check('AI 配置页加载出文本卡片', ready && await ui.eval(`return !!document.querySelector('[data-test="text-ai-config"]')`))
 
     const shape = await ui.eval(`return {
       providers: [...document.querySelectorAll('[data-test="ai-provider"] option')].map(o => o.textContent.trim()),
-      imageProviders: [...document.querySelectorAll('[data-test="image-ai-provider"] option')].map(o => o.textContent.trim()),
       textTimeout: document.querySelector('[data-test="ai-timeout"]')?.value,
-      imageTimeout: document.querySelector('[data-test="image-ai-timeout"]')?.value,
       keyType: document.querySelector('[data-test="ai-key"]')?.type,
       hasReveal: !!document.querySelector('[data-test="ai-key-reveal"]'),
-      hasImageReveal: !!document.querySelector('[data-test="image-ai-key-reveal"]'),
       saveDisabled: document.querySelector('[data-test="settings-save"]')?.disabled
     }`)
     check('文本服务商预设齐备，默认超时以秒展示', shape.providers.length >= 8 && shape.textTimeout === '30', JSON.stringify({ providers: shape.providers.length, textTimeout: shape.textTimeout }))
-    check('生图有独立服务商预设与秒级超时', shape.imageProviders.length >= 2 && Number(shape.imageTimeout) >= 3, JSON.stringify({ imageProviders: shape.imageProviders, imageTimeout: shape.imageTimeout }))
-    check('两个 Key 默认隐藏且可切换显示', shape.keyType === 'password' && shape.hasReveal && shape.hasImageReveal)
+    check('Key 默认隐藏且可切换显示', shape.keyType === 'password' && shape.hasReveal)
     check('无改动时保存按钮禁用', shape.saveDisabled === true, String(shape.saveDisabled))
 
     await ui.eval(setInputExpr('[data-test="ai-endpoint"]', 'http://127.0.0.1:' + AI_PORT + '/v1'))
@@ -217,36 +212,6 @@ async function main() {
     // 不只看界面文案：假端点必须真的收到 /chat/completions 请求，否则"硬编码成功文案"也能过。
     check('文本测试真的打到了 /chat/completions', aiRequests.some(item => item.method === 'POST' && item.url.startsWith('/v1/chat/completions')), JSON.stringify(aiRequests.slice(-4)))
 
-    await ui.eval(`const s=document.querySelector('[data-test="image-ai-provider"]'); s.value='openai'; s.dispatchEvent(new Event('change',{bubbles:true})); await new Promise(r => setTimeout(r, 200)); return true`)
-    const presetImageEndpoint = await ui.eval(`return document.querySelector('[data-test="image-ai-endpoint"]')?.value || ''`)
-    check('选择生图服务商预设会填入地址与参考模型', presetImageEndpoint === 'https://api.openai.com/v1', presetImageEndpoint)
-    await ui.eval(`document.querySelector('[data-test="image-use-text-endpoint"]')?.click(); await new Promise(r => setTimeout(r, 200)); return true`)
-    const copiedEndpoint = await ui.eval(`return document.querySelector('[data-test="image-ai-endpoint"]')?.value || ''`)
-    check('「沿用文本地址」把文本 API 地址填入生图配置', copiedEndpoint.includes(':' + AI_PORT), copiedEndpoint)
-
-    await ui.eval(setInputExpr('[data-test="image-ai-model"]', 'fixture-image'))
-    await ui.eval(setInputExpr('[data-test="image-ai-timeout"]', '180'))
-    await ui.eval(setInputExpr('[data-test="image-ai-key"]', 'image-key-12345'))
-    await ui.eval(`document.querySelector('[data-test="image-ai-save"]')?.click(); return true`)
-    const savedImage = await waitFor(ui, `document.querySelector('[data-test="image-ai-config"] .settings-note.ok')?.innerText.includes('已保存')`, 10000)
-    const imageCfg = await ui.eval(`return await window.shopilot.ai.configGet()`)
-    check('生图配置独立保存（地址/模型/超时/Key）',
-      savedImage && imageCfg.ok && imageCfg.data.imageEndpoint.includes(':' + AI_PORT) &&
-      imageCfg.data.imageModel === 'fixture-image' && imageCfg.data.imageTimeoutMs === 180000 && imageCfg.data.hasImageKey === true,
-      JSON.stringify(imageCfg.data && { endpoint: imageCfg.data.imageEndpoint, model: imageCfg.data.imageModel, timeout: imageCfg.data.imageTimeoutMs, key: imageCfg.data.hasImageKey }))
-
-    await ui.eval(`document.querySelector('[data-test="image-ai-models-btn"]')?.click(); return true`)
-    const imageModelsReady = await waitFor(ui, `!!document.querySelector('[data-test="image-ai-model-filter"]')`, 15000)
-    check('获取生图模型列表可用', imageModelsReady === true)
-    const modelRequestsBeforeImageTest = aiRequests.filter(item => item.method === 'GET' && item.url.startsWith('/v1/models')).length
-    await ui.eval(`document.querySelector('[data-test="image-ai-test"]')?.click(); return true`)
-    const imageTestOk = await waitFor(ui, `document.querySelector('[data-test="image-ai-config"]')?.innerText.includes('生图接口可用')`, 15000)
-    check('生图接口测试成功（只读 /models）', imageTestOk === true)
-    check('生图测试真的发出了 GET /models（未调用付费生图端点）',
-      aiRequests.filter(item => item.method === 'GET' && item.url.startsWith('/v1/models')).length > modelRequestsBeforeImageTest &&
-      !aiRequests.some(item => item.method === 'POST' && item.url.includes('/images/')),
-      JSON.stringify(aiRequests.slice(-4)))
-
     // 未保存修改离开确认：先拒绝、再同意，并确认草稿回滚到已保存值
     await ui.eval(setInputExpr('[data-test="ai-endpoint"]', 'http://127.0.0.1:' + AI_PORT + '/v1/changed'))
     await ui.eval(`window.confirm = () => false; document.querySelector('[data-test="settings-tab-security"]')?.click(); await new Promise(r => setTimeout(r, 300)); return true`)
@@ -263,7 +228,7 @@ async function main() {
      * 不经过页内「关闭」。0.9.51 的草稿保护在这里是漏的，本版补了外层守卫。
      */
     await ui.eval(setInputExpr('[data-test="ai-endpoint"]', 'http://127.0.0.1:' + AI_PORT + '/v1/sidebar'))
-    await ui.eval(`window.confirm = () => false; document.querySelector('[data-test="nav-overview"]')?.click(); await new Promise(r => setTimeout(r, 400)); return true`)
+    await ui.eval(`window.confirm = () => false; document.querySelector('[data-test="nav-stores"]')?.click(); await new Promise(r => setTimeout(r, 400)); return true`)
     const stayedAfterSidebar = await ui.eval(`return {
       stillSettings: !!document.querySelector('[data-test="settings-ai"]'),
       endpoint: document.querySelector('[data-test="ai-endpoint"]')?.value || ''
@@ -271,7 +236,7 @@ async function main() {
     check('侧栏导航离开时拒绝确认会留在设置页且草稿保留',
       stayedAfterSidebar.stillSettings === true && stayedAfterSidebar.endpoint.endsWith('/v1/sidebar'), JSON.stringify(stayedAfterSidebar))
 
-    await ui.eval(`window.confirm = () => true; document.querySelector('[data-test="nav-overview"]')?.click(); await new Promise(r => setTimeout(r, 600)); return true`)
+    await ui.eval(`window.confirm = () => true; document.querySelector('[data-test="nav-stores"]')?.click(); await new Promise(r => setTimeout(r, 600)); return true`)
     check('确认后侧栏导航可以离开设置页', await ui.eval(`return !document.querySelector('[data-test="settings-ai"]')`) === true)
     await ui.eval(`document.querySelector('[data-test="settings-open-btn"]')?.click(); await new Promise(r => setTimeout(r, 300)); document.querySelector('[data-test="settings-tab-ai"]')?.click(); await new Promise(r => setTimeout(r, 700)); return true`)
     const reopenedEndpoint = await ui.eval(`return document.querySelector('[data-test="ai-endpoint"]')?.value || ''`)

@@ -28,6 +28,62 @@ export interface SessionCookieEntry {
   secure: boolean; httpOnly: boolean
   expirationDate: number | null
   sameSite: string | null
+  /**
+   * Electron `cookies.get()` 的显式 host-only 标志。旧包/旧快照没有该字段，
+   * 读取方回退到“domain 是否带前导点”的推断。
+   */
+  hostOnly?: boolean
+}
+
+/** 会话包里的 Cookie 必须是可用的形状：否则确认框/导入循环只能得到 TypeError。 */
+export function isCookieEntryLike(value: unknown): value is SessionCookieEntry {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const c = value as Record<string, unknown>
+  if (typeof c.name !== 'string' || typeof c.domain !== 'string' || typeof c.value !== 'string') return false
+  if (c.path !== undefined && typeof c.path !== 'string') return false
+  if (c.secure !== undefined && typeof c.secure !== 'boolean') return false
+  if (c.httpOnly !== undefined && typeof c.httpOnly !== 'boolean') return false
+  if (c.expirationDate !== undefined && c.expirationDate !== null && typeof c.expirationDate !== 'number') return false
+  if (c.sameSite !== undefined && c.sameSite !== null && typeof c.sameSite !== 'string') return false
+  if (c.hostOnly !== undefined && typeof c.hostOnly !== 'boolean') return false
+  return true
+}
+
+/** 会话包 Cookie → `Session.cookies.set` 的参数（type 与 Electron 的 `CookiesSetDetails` 兼容）。 */
+export interface CookieSetDetailsLike {
+  url: string
+  name: string
+  value: string
+  domain?: string
+  path: string
+  secure: boolean
+  httpOnly: boolean
+  expirationDate?: number
+  sameSite?: string
+}
+
+/**
+ * **host-only Cookie 必须省略 domain**：Electron 文档明确“传 domain 会规范化成带前导点的
+ * 域 Cookie（对子域也生效）”。会话包里不带前导点的 Cookie 是 host-only（微信小店的登录
+ * 凭据就是这种），导入时若照搬 domain，会把凭据作用域悄悄放宽到子域——与 2026-11-30
+ * `restoreSession` 修过的是同一个坑，导入路径此前漏了（2026-12-07 逐字审查）。
+ */
+export function cookieSetDetailsFromPackage(c: SessionCookieEntry): CookieSetDetailsLike {
+  const domain = String(c.domain || '')
+  // 以显式 hostOnly 为准：Electron 的 domain 文档说会被“规范化成带前导点”，
+  // 单看前导点可能把 host-only 判成域 Cookie；旧包没有该字段时才回退到前导点推断。
+  const hostOnly = c.hostOnly ?? !domain.startsWith('.')
+  return {
+    url: `${c.secure ? 'https' : 'http'}://${domain.replace(/^\./, '')}${c.path || '/'}`,
+    name: c.name,
+    value: c.value,
+    path: c.path || '/',
+    ...(hostOnly ? {} : { domain }),
+    secure: c.secure,
+    httpOnly: c.httpOnly,
+    expirationDate: c.expirationDate ?? undefined,
+    sameSite: c.sameSite || undefined
+  }
 }
 
 export interface SessionPackagePayload {
@@ -152,6 +208,14 @@ export function unpackSession(password: string, buf: Buffer, now: number = Date.
   try { payload = JSON.parse(plain) } catch { throw invalid('载荷无法解析') }
   // 包头与载荷版本必须一致：否则 AAD 保护的版本号与实际内容可以各说各话
   if (Number(payload.v) !== Number(h.v)) throw invalid('载荷版本异常')
+  // 包是不可信输入：确认框会直接读 payload.cookies.length，updateProfile 也只接受对象。
+  // 形状不对时在这里给明确错误，不要等到 TypeError 被外层吞成"包解析失败"。
+  if (!Array.isArray(payload.cookies)) throw invalid('缺少 Cookie 段')
+  if (!payload.cookies.every(isCookieEntryLike)) throw invalid('Cookie 段不合法')
+  if (payload.profile !== undefined && payload.profile !== null &&
+      (typeof payload.profile !== 'object' || Array.isArray(payload.profile))) {
+    throw invalid('指纹段不合法')
+  }
   if (payload.storage !== undefined) {
     if (!Array.isArray(payload.storage) || payload.storage.length > MAX_STORAGE_ORIGINS) throw invalid('本地存储段不合法')
     // 二次收口：包可能是别人手工造的，超大值/超多站点在这里挡住，别等到写进目标店铺才发现

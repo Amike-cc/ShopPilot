@@ -98,10 +98,6 @@ const TASK_RUNNER = [
   'task-step-dom.ts',
   'task-step-executor.ts'
 ].map(f => readFileSync(resolve('apps/desktop/src/main/tasks', f), 'utf8')).join('\n')
-  const COLLECTION_SERVICE = readFileSync(
-    resolve('apps/desktop/src/main/sales-metrics/sales-metrics-collection-service.ts'),
-    'utf8'
-  )
 
   it('定时任务后台开店：借页面而不是"开完就不管"，并在 run 终态归还', () => {
     expect(TASK_RUNNER).toContain('borrowedPageReleases.set(runId, borrowStorePage(storeId))')
@@ -111,10 +107,5 @@ const TASK_RUNNER = [
     expect(TASK_RUNNER).toContain('releaseBorrowedPage(run.runId)')
     // 不能再退回"直接开店、从不归还"的写法
     expect(TASK_RUNNER).not.toContain('openStoreBrowser(storeId, { display: false, source: \'main\' })')
-  })
-
-  it('无人值守采集：无论成功/失败/异常都归还专用页（finally）', () => {
-    expect(COLLECTION_SERVICE).toContain('borrowedPage = this.runtime.borrowCollectionPage(input.storeId)')
-    expect(COLLECTION_SERVICE).toMatch(/finally\s*\{[\s\S]{0,700}borrowedPage\.release\(\)/)
   })
 })
